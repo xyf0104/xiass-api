@@ -182,6 +182,13 @@ func selectAPIKeyGroupForModel(
 				return true
 			}
 		}
+		if admission, ok := catalog.(service.APIKeyGroupCarbonTierAdmission); ok {
+			allowed, err := admission.AllowsAPIKeyGroupCarbonTier(ctx, groupForCatalogPlatform(group, forcedPlatform), requestedModel)
+			if err == nil && allowed {
+				applySelectedAPIKeyGroup(c, apiKey, group)
+				return true
+			}
+		}
 	}
 	// Image-only groups often expose a native image model whose catalog is
 	// intentionally hidden from text model listings. Prefer that group for an

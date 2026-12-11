@@ -36,6 +36,102 @@ func (s apiKeyGroupRoutingCatalogStub) ModelsForAPIKeyGroup(_ context.Context, g
 	return append([]string(nil), s.models[group.ID]...), nil
 }
 
+type carbonRoutingCatalogStub struct {
+	apiKeyGroupRoutingCatalogStub
+	eligible map[int64]bool
+}
+
+func (s carbonRoutingCatalogStub) AllowsAPIKeyGroupCarbonTier(_ context.Context, group *service.Group, _ string) (bool, error) {
+	return s.eligible[group.ID], nil
+}
+
+func TestSelectAPIKeyGroupCarbonTierPreservesOrderAndAllowlist(t *testing.T) {
+	first := hydratedRoutingGroup(1, "first")
+	second := hydratedRoutingGroup(2, "second")
+	first.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{"other"}}
+	key := &service.APIKey{Group: first, GroupID: &first.ID, Groups: []*service.Group{first, second}}
+	catalog := carbonRoutingCatalogStub{apiKeyGroupRoutingCatalogStub: apiKeyGroupRoutingCatalogStub{models: map[int64][]string{2: {"gemini-4-carbon-medium"}}}, eligible: map[int64]bool{1: true}}
+	require.True(t, selectAPIKeyGroupForModel(context.Background(), newAPIKeyGroupRoutingContext(), key, "gemini-4-carbon-medium", catalog, false))
+	require.Same(t, second, key.Group)
+	first.ModelAllowlist.Models = []string{"gemini-4-carbon-medium"}
+	key.Group, key.GroupID = first, &first.ID
+	require.True(t, selectAPIKeyGroupForModel(context.Background(), newAPIKeyGroupRoutingContext(), key, "gemini-4-carbon-medium", catalog, false))
+	require.Same(t, first, key.Group)
+}
+
+func carbonRoutingFixture() (*GatewayHandler, *service.APIKey, *gatewayModelsAccountRepoStub) {
+	const model = "gemini-4-carbon-medium"
+	primary := hydratedRoutingGroup(1, "primary")
+	target := hydratedRoutingGroup(22, "antigravity")
+	target.Platform = service.PlatformAntigravity
+	target.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{model}}
+	key := &service.APIKey{Group: primary, GroupID: &primary.ID, Groups: []*service.Group{primary, target}, User: &service.User{ID: 1}}
+	account := service.Account{ID: 611, Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{model: model}}}
+	account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{Models: map[string]service.UpstreamModelMetadata{model: {ID: model}}})
+	repo := &gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{22: {account}}}
+	h := newGatewayModelsHandlerForTest(repo)
+	h.cfg = &config.Config{RunMode: config.RunModeSimple}
+	return h, key, repo
+}
+
+func TestAPIKeyGroupCarbonTierProtocolAdmission(t *testing.T) {
+	const model = "gemini-4-carbon-medium"
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses", "/v1/responses/compact", "/v1beta/models/" + model + ":generateContent", "/v1beta/models/" + model + ":streamGenerateContent"} {
+		for _, allowed := range []bool{true, false} {
+			t.Run(path+map[bool]string{true: "/allowed", false: "/denied"}[allowed], func(t *testing.T) {
+				h, key, _ := carbonRoutingFixture()
+				if !allowed {
+					key.Groups[1].ModelAllowlist.Models = []string{"gemini-4-carbon"}
+				}
+				r := gin.New()
+				r.Use(func(c *gin.Context) { c.Set(string(middleware.ContextKeyAPIKey), key); c.Next() })
+				route := path
+				if strings.Contains(path, "/v1beta/") {
+					route = "/v1beta/models/*modelAction"
+				}
+				r.POST(route, h.APIKeyGroupRouting(), middleware.GroupModelAllowlist(), func(c *gin.Context) {
+					selected, _ := middleware.GetAPIKeyFromContext(c)
+					require.Equal(t, int64(22), *selected.GroupID)
+					c.Status(http.StatusNoContent)
+				})
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"`+model+`"}`)))
+				status := http.StatusNotFound
+				if allowed {
+					status = http.StatusNoContent
+				}
+				require.Equal(t, status, w.Code, w.Body.String())
+			})
+		}
+	}
+}
+
+func TestAPIKeyGroupCarbonTierWebSocketFirstFrame(t *testing.T) {
+	_, key, repo := carbonRoutingFixture()
+	h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)
+	h.cfg = &config.Config{RunMode: config.RunModeSimple}
+	h.gatewayService = service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, h.cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(string(middleware.ContextKeyAPIKey), key)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1, Concurrency: 1})
+		c.Next()
+	})
+	r.GET("/v1/responses", h.ResponsesWebSocket)
+	server := httptest.NewServer(r)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gemini-4-carbon-medium","input":[]}`)))
+	_, _, err = conn.Read(ctx)
+	require.Equal(t, coderws.StatusPolicyViolation, coderws.CloseStatus(err))
+	require.Contains(t, err.Error(), "only supports OpenAI-compatible")
+	require.Equal(t, int64(1), *key.GroupID)
+}
+
 func newAPIKeyGroupRoutingContext() *gin.Context {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())

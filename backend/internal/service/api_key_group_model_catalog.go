@@ -26,6 +26,51 @@ type APIKeyGroupModelPassthrough interface {
 	AllowsAPIKeyGroupModelPassthrough(context.Context, *Group, string) (bool, error)
 }
 
+// APIKeyGroupCarbonTierAdmission checks routable tier IDs without exposing them
+// in the canonical public model catalog.
+type APIKeyGroupCarbonTierAdmission interface {
+	AllowsAPIKeyGroupCarbonTier(context.Context, *Group, string) (bool, error)
+}
+
+func (s *GatewayService) AllowsAPIKeyGroupCarbonTier(ctx context.Context, group *Group, model string) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	return allowsAPIKeyGroupCarbonTier(ctx, s.accountRepo, group, model, s.filterAccountCandidates)
+}
+
+func (s *OpenAIGatewayService) AllowsAPIKeyGroupCarbonTier(ctx context.Context, group *Group, model string) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	return allowsAPIKeyGroupCarbonTier(ctx, s.accountRepo, group, model, s.filterAccountCandidates)
+}
+
+func allowsAPIKeyGroupCarbonTier(ctx context.Context, repo AccountRepository, group *Group, model string, filter func(context.Context, *int64, []Account) ([]Account, error)) (bool, error) {
+	switch model {
+	case "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low":
+	default:
+		return false, nil
+	}
+	if group == nil || group.Platform != PlatformAntigravity || repo == nil || (group.ModelAllowlistEnabled() && !group.ModelAllowlist.Allows(model)) {
+		return false, nil
+	}
+	accounts, err := repo.ListSchedulableByGroupID(ctx, group.ID)
+	if err != nil {
+		return false, err
+	}
+	accounts, err = filter(ctx, &group.ID, accounts)
+	if err != nil {
+		return false, err
+	}
+	for i := range accounts {
+		if accounts[i].Platform == PlatformAntigravity && accounts[i].IsModelSupported(model) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // APIKeyGroupGeminiModelCatalog checks the actual destination of composite
 // aliases before admitting them to a native Gemini endpoint.
 type APIKeyGroupGeminiModelCatalog interface {

@@ -2,10 +2,93 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestAPIKeyGroupCarbonTierAdmission(t *testing.T) {
+	const model = "gemini-4-carbon-medium"
+	for _, tc := range []struct {
+		name                                                   string
+		mapping                                                map[string]any
+		models                                                 []string
+		disabled                                               []string
+		stale, unschedulable, deny, policyError, wrongPlatform bool
+		want                                                   bool
+	}{
+		{name: "exact", mapping: map[string]any{model: model}, models: []string{model}, want: true},
+		{name: "wildcard", mapping: map[string]any{"gemini-4-carbon-*": model}, models: []string{model}, want: true},
+		{name: "base upstream", mapping: map[string]any{model: model}, models: []string{"gemini-4-carbon"}, want: true},
+		{name: "base mapping only", mapping: map[string]any{"gemini-4-carbon": "gemini-4-carbon"}, models: []string{model}},
+		{name: "different mapping", mapping: map[string]any{"gemini-4-carbon-high": "gemini-4-carbon-high"}, models: []string{model}},
+		{name: "different capability", mapping: map[string]any{model: model}, models: []string{"gemini-4-carbon-high"}},
+		{name: "missing capability", mapping: map[string]any{model: model}},
+		{name: "disabled tier", mapping: map[string]any{model: model}, models: []string{model}, disabled: []string{model + "-disabled"}},
+		{name: "disabled family", mapping: map[string]any{model: model}, models: []string{model}, disabled: []string{"gemini-4-carbon-disabled"}},
+		{name: "stale identity", mapping: map[string]any{model: model}, models: []string{model}, stale: true},
+		{name: "unschedulable", mapping: map[string]any{model: model}, models: []string{model}, unschedulable: true},
+		{name: "policy deny", mapping: map[string]any{model: model}, models: []string{model}, deny: true},
+		{name: "policy error", mapping: map[string]any{model: model}, models: []string{model}, policyError: true},
+		{name: "wrong platform", mapping: map[string]any{model: model}, models: []string{model}, wrongPlatform: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := Account{ID: 1, Platform: PlatformAntigravity, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: !tc.unschedulable, Credentials: map[string]any{"model_mapping": tc.mapping, "access_token": "test-token"}}
+			models := make(map[string]UpstreamModelMetadata)
+			for _, id := range tc.models {
+				models[id] = UpstreamModelMetadata{ID: id}
+			}
+			account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Source: "upstream", Models: models, DisabledModels: tc.disabled})
+			if tc.stale {
+				account.Credentials["access_token"] = "changed"
+			}
+			if tc.wrongPlatform {
+				account.Platform = PlatformOpenAI
+			}
+			repo := &gatewayModelsCatalogRepoStub{accounts: []Account{account}}
+			policy := &codexSearchCapabilityPolicy{allowed: map[int64]struct{}{1: {}}}
+			if tc.deny {
+				policy.allowed = nil
+			}
+			if tc.policyError {
+				policy.err = errors.New("policy unavailable")
+			}
+			group := &Group{ID: 22, Platform: PlatformAntigravity}
+			gateway := &GatewayService{accountRepo: repo, candidatePolicy: policy}
+			openAI := &OpenAIGatewayService{accountRepo: repo, candidatePolicy: policy}
+			for _, svc := range []APIKeyGroupCarbonTierAdmission{gateway, openAI} {
+				allowed, err := svc.AllowsAPIKeyGroupCarbonTier(context.Background(), group, model)
+				if tc.policyError {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+				require.Equal(t, tc.want, allowed)
+			}
+		})
+	}
+}
+
+func TestAPIKeyGroupCarbonTierAdmissionRespectsGroupAllowlist(t *testing.T) {
+	const model = "gemini-4-carbon-medium"
+	account := Account{ID: 1, Platform: PlatformAntigravity, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{model: model}}}
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{model: {ID: model}}})
+	svc := &GatewayService{accountRepo: &gatewayModelsCatalogRepoStub{accounts: []Account{account}}}
+	group := &Group{ID: 22, Platform: PlatformAntigravity, ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gemini-4-carbon"}}}
+	allowed, err := svc.AllowsAPIKeyGroupCarbonTier(context.Background(), group, model)
+	require.NoError(t, err)
+	require.False(t, allowed)
+	group.ModelAllowlist.Models = []string{model}
+	allowed, err = svc.AllowsAPIKeyGroupCarbonTier(context.Background(), group, model)
+	require.NoError(t, err)
+	require.True(t, allowed)
+	for _, other := range []string{"gemini-4-carbon", "gemini-4-carbon-unknown", "gemini-3.7-flash-high"} {
+		allowed, err = svc.AllowsAPIKeyGroupCarbonTier(context.Background(), group, other)
+		require.NoError(t, err)
+		require.False(t, allowed)
+	}
+}
 
 func TestModelsForAPIKeyGroupUsesExistingAvailableModelSource(t *testing.T) {
 	groupID := int64(41)
