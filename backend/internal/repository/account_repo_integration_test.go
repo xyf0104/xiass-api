@@ -1709,6 +1709,10 @@ func (s *AccountRepoSuite) TestUpdateUpstreamModelMetadataIfIdentityMatchesRejec
 
 func (s *AccountRepoSuite) TestAntigravityCapabilityRefreshAndSyncRaces() {
 	proxy := mustCreateProxy(s.T(), s.client, &service.Proxy{Name: "capability-proxy"})
+	// Use the persisted revision, which has PostgreSQL's timestamp precision.
+	persistedProxy, err := s.client.Proxy.Get(s.ctx, proxy.ID)
+	s.Require().NoError(err)
+	proxy.UpdatedAt = persistedProxy.UpdatedAt
 	old := map[string]any{
 		"access_token": "old-access", "refresh_token": "old-refresh", "expires_at": "100",
 		"project_id": "project", "model_mapping": map[string]any{"gemini-4-carbon": "gemini-4-carbon"},
