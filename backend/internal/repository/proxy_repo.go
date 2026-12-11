@@ -184,13 +184,14 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 	if err != nil {
 		return nil, err
 	}
-	if currentIdentity == proxyProbeIdentityFromService(proxyIn) {
-		return updated, nil
+	probeIdentityChanged := currentIdentity != proxyProbeIdentityFromService(proxyIn)
+	if probeIdentityChanged {
+		if _, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID); err != nil {
+			return nil, err
+		}
 	}
-	if _, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID); err != nil {
-		return nil, err
-	}
-	accountIDs, err := listAccountIDsByProxyID(ctx, client, proxyIn.ID)
+	// Even a rename changes the proxy revision used by Antigravity OAuth capabilities.
+	accountIDs, err := listAccountIDsByProxyID(ctx, client, proxyIn.ID, !probeIdentityChanged)
 	if err != nil {
 		return nil, err
 	}
@@ -200,13 +201,14 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 	return updated, nil
 }
 
-func listAccountIDsByProxyID(ctx context.Context, exec sqlExecutor, proxyID int64) ([]int64, error) {
+func listAccountIDsByProxyID(ctx context.Context, exec sqlExecutor, proxyID int64, antigravityOAuthOnly bool) ([]int64, error) {
 	rows, err := exec.QueryContext(ctx, `
 		SELECT id
 		FROM accounts
 		WHERE proxy_id = $1 AND deleted_at IS NULL
+			AND (NOT $2 OR (platform = 'antigravity' AND type = 'oauth'))
 		ORDER BY id
-	`, proxyID)
+	`, proxyID, antigravityOAuthOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -824,7 +826,7 @@ func (r *proxyRepository) sweepOneExpiredProxyOnExec(ctx context.Context, exec s
 		if _, err := invalidateProxyProbeSnapshots(ctx, exec, proxyID); err != nil {
 			return nil, err
 		}
-		accountIDs, err := listAccountIDsByProxyID(ctx, exec, proxyID)
+		accountIDs, err := listAccountIDsByProxyID(ctx, exec, proxyID, false)
 		if err != nil {
 			return nil, err
 		}

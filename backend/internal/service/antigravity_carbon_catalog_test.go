@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +61,8 @@ func TestPelicanAntigravityCarbonCatalogRoutes(t *testing.T) {
 	for _, id := range []string{"gemini-4-carbon", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"} {
 		t.Run(id, func(t *testing.T) {
 			a, upstream, svc := pelicanAdapterFixture(pelicanAdapterCase{platform: PlatformAntigravity, typ: AccountTypeOAuth, wire: "wrapped"}, "<html></html>")
-			a.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Source: "upstream", Models: map[string]UpstreamModelMetadata{id: {ID: id, MaxOutputTokens: 16384}}})
+			a.Proxy.UpdatedAt = time.Now().UTC()
+			a.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Source: "upstream", ProxyUpdatedAt: a.Proxy.UpdatedAt.Format(time.RFC3339Nano), Models: map[string]UpstreamModelMetadata{id: {ID: id, MaxOutputTokens: 16384}}})
 			var billedModel string
 			result, err := svc.RunPelicanBenchmark(context.Background(), a.ID, "gemini-4-carbon", func(model string) error { billedModel = model; return nil })
 			require.NoError(t, err)

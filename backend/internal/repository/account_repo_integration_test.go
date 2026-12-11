@@ -1685,7 +1685,7 @@ func (s *AccountRepoSuite) TestUpdateUpstreamModelMetadataIfIdentityMatchesRejec
 	}
 
 	updated, err := s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(
-		s.ctx, account.ID, account.Platform, account.Type, account.Credentials, account.ProxyID, snapshot,
+		s.ctx, account.ID, account.Platform, account.Type, account.Credentials, account.ProxyID, nil, nil, snapshot,
 	)
 	s.Require().NoError(err)
 	s.Require().True(updated)
@@ -1701,10 +1701,66 @@ func (s *AccountRepoSuite) TestUpdateUpstreamModelMetadataIfIdentityMatchesRejec
 
 	staleCredentials := map[string]any{"api_key": "replaced-key", "base_url": "https://provider.example/v1"}
 	updated, err = s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(
-		s.ctx, account.ID, account.Platform, account.Type, staleCredentials, account.ProxyID, snapshot,
+		s.ctx, account.ID, account.Platform, account.Type, staleCredentials, account.ProxyID, nil, nil, snapshot,
 	)
 	s.Require().NoError(err)
 	s.Require().False(updated, "the original row version must not overwrite a newer snapshot")
+}
+
+func (s *AccountRepoSuite) TestAntigravityCapabilityRefreshAndSyncRaces() {
+	proxy := mustCreateProxy(s.T(), s.client, &service.Proxy{Name: "capability-proxy"})
+	old := map[string]any{
+		"access_token": "old-access", "refresh_token": "old-refresh", "expires_at": "100",
+		"project_id": "project", "model_mapping": map[string]any{"gemini-4-carbon": "gemini-4-carbon"},
+	}
+	rotated := map[string]any{
+		"access_token": "new-access", "refresh_token": "new-refresh", "expires_at": "200",
+		"project_id": "project", "model_mapping": map[string]any{"gemini-4-carbon": "gemini-4-carbon"},
+	}
+	account := &service.Account{
+		Name: "capability-refresh", Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,
+		Credentials: old, ProxyID: &proxy.ID, Proxy: proxy, Extra: map[string]any{"other": "preserved"},
+	}
+	account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
+		SyncedAt: proxy.UpdatedAt.Add(2 * time.Second).UTC().Format(time.RFC3339),
+		Models:   map[string]service.UpstreamModelMetadata{"gemini-4-carbon-high": {ID: "gemini-4-carbon-high"}},
+	})
+	account = mustCreateAccount(s.T(), s.client, account)
+	updated, err := s.repo.UpdateAntigravityOAuthCredentialsIfUnchanged(s.ctx, account.ID, old, &proxy.ID, &proxy.UpdatedAt, rotated)
+	s.Require().NoError(err)
+	s.Require().True(updated)
+	got, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	snapshot := got.GetUpstreamModelMetadataSnapshot()
+	s.Require().NotNil(snapshot, "a matching legacy snapshot survives the proven rotation")
+	s.Require().Equal(proxy.UpdatedAt.UTC().Format(time.RFC3339Nano), snapshot.ProxyUpdatedAt)
+	s.Require().Equal("preserved", got.Extra["other"])
+	expectedSnapshot, err := json.Marshal(got.Extra[service.UpstreamModelMetadataExtraKey])
+	s.Require().NoError(err)
+	newerSnapshot := *snapshot
+	newerSnapshot.SyncedAt = "2026-12-11T10:00:00Z"
+	updated, err = s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(s.ctx, account.ID, got.Platform, got.Type, rotated, &proxy.ID, &proxy.UpdatedAt, expectedSnapshot, newerSnapshot)
+	s.Require().NoError(err)
+	s.Require().True(updated)
+	updated, err = s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(s.ctx, account.ID, got.Platform, got.Type, rotated, &proxy.ID, &proxy.UpdatedAt, expectedSnapshot, snapshot)
+	s.Require().NoError(err)
+	s.Require().False(updated, "a concurrent sync cannot overwrite a newer snapshot")
+
+	updated, err = s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(s.ctx, account.ID, account.Platform, account.Type, old, &proxy.ID, &proxy.UpdatedAt, nil, snapshot)
+	s.Require().NoError(err)
+	s.Require().False(updated, "a sync using pre-refresh credentials cannot overwrite the snapshot")
+	updated, err = s.repo.UpdateAntigravityOAuthCredentialsIfUnchanged(s.ctx, account.ID, old, &proxy.ID, &proxy.UpdatedAt, rotated)
+	s.Require().NoError(err)
+	s.Require().False(updated, "an obsolete refresh cannot overwrite current credentials")
+
+	_, err = s.client.ExecContext(s.ctx, "UPDATE proxies SET updated_at = updated_at + interval '1 second' WHERE id = $1", proxy.ID)
+	s.Require().NoError(err)
+	got, err = s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	s.Require().Nil(got.GetUpstreamModelMetadataSnapshot(), "editing the same proxy invalidates the snapshot")
+	updated, err = s.repo.UpdateUpstreamModelMetadataIfIdentityMatches(s.ctx, account.ID, got.Platform, got.Type, rotated, &proxy.ID, &proxy.UpdatedAt, nil, snapshot)
+	s.Require().NoError(err)
+	s.Require().False(updated, "a sync using an old proxy revision cannot persist")
 }
 
 func upstreamModelCapabilityBoolPtr(value bool) *bool { return &value }

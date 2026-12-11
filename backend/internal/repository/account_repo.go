@@ -3349,6 +3349,8 @@ func (r *accountRepository) UpdateUpstreamModelMetadataIfIdentityMatches(
 	expectedType string,
 	expectedCredentials map[string]any,
 	expectedProxyID *int64,
+	expectedProxyUpdatedAt *time.Time,
+	expectedSnapshot json.RawMessage,
 	snapshot any,
 ) (bool, error) {
 	payload, err := json.Marshal(map[string]any{service.UpstreamModelMetadataExtraKey: snapshot})
@@ -3359,13 +3361,20 @@ func (r *accountRepository) UpdateUpstreamModelMetadataIfIdentityMatches(
 	if err != nil {
 		return false, err
 	}
+	var expectedSnapshotJSON any
+	if expectedSnapshot != nil {
+		expectedSnapshotJSON = string(expectedSnapshot)
+	}
 	client := clientFromContext(ctx, r.client)
 	result, err := client.ExecContext(
 		ctx,
 		"UPDATE accounts SET extra = COALESCE(extra, '{}'::jsonb) || $1::jsonb, updated_at = NOW() "+
 			"WHERE id = $2 AND deleted_at IS NULL AND platform = $3 AND type = $4 "+
-			"AND credentials = $5::jsonb AND proxy_id IS NOT DISTINCT FROM $6",
-		string(payload), id, expectedPlatform, expectedType, string(credentials), expectedProxyID,
+			"AND credentials = $5::jsonb AND proxy_id IS NOT DISTINCT FROM $6 "+
+			"AND ($3 <> 'antigravity' OR $4 <> 'oauth' OR $6::bigint IS NULL OR EXISTS ("+
+			"SELECT 1 FROM proxies p WHERE p.id = accounts.proxy_id AND p.deleted_at IS NULL AND p.updated_at = $7)) "+
+			"AND ($3 <> 'antigravity' OR $4 <> 'oauth' OR extra -> 'upstream_model_metadata' IS NOT DISTINCT FROM $8::jsonb)",
+		string(payload), id, expectedPlatform, expectedType, string(credentials), expectedProxyID, expectedProxyUpdatedAt, expectedSnapshotJSON,
 	)
 	if err != nil {
 		return false, err

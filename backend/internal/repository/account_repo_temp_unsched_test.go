@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -260,6 +261,66 @@ func TestAccountRepository_UpdateGrokOAuthCredentialsIfUnchanged_UsesExactAttemp
 	require.Len(t, exec.execArgs[0], 7)
 	require.Equal(t, service.PlatformGrok, exec.execArgs[0][2])
 	require.Equal(t, &proxyID, exec.execArgs[0][5])
+}
+
+func TestAccountRepository_AntigravityCapabilitySyncSnapshotCAS(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		expected json.RawMessage
+		argument any
+	}{
+		{name: "missing snapshot"},
+		{name: "existing snapshot", expected: json.RawMessage(`{"sync_id":"previous"}`), argument: `{"sync_id":"previous"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, mock := newOllamaCloudUsageRepositoryTestClient(t)
+			mock.ExpectExec(`(?s)`+regexp.QuoteMeta("extra -> 'upstream_model_metadata' IS NOT DISTINCT FROM $8::jsonb")).
+				WithArgs(sqlmock.AnyArg(), int64(42), service.PlatformAntigravity, service.AccountTypeOAuth, sqlmock.AnyArg(), nil, nil, tc.argument).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+			repo := newAccountRepositoryWithSQL(client, nil, nil)
+			updated, err := repo.UpdateUpstreamModelMetadataIfIdentityMatches(context.Background(), 42, service.PlatformAntigravity, service.AccountTypeOAuth, map[string]any{"access_token": "token"}, nil, nil, tc.expected, service.UpstreamModelMetadataSnapshot{})
+			require.NoError(t, err)
+			require.False(t, updated)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestAccountRepository_AntigravityRefreshCapabilityIdentityArguments(t *testing.T) {
+	proxyID := int64(37)
+	proxyUpdatedAt := time.Date(2026, 12, 10, 10, 0, 0, 123000000, time.UTC)
+	old := map[string]any{"access_token": "old", "refresh_token": "refresh", "model_mapping": map[string]any{"public": "upstream"}}
+	for _, tc := range []struct {
+		name    string
+		mapping string
+		carry   bool
+	}{
+		{name: "verified rotation", mapping: "upstream", carry: true},
+		{name: "mapping changed", mapping: "other", carry: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := map[string]any{"access_token": "new", "refresh_token": "refresh", "model_mapping": map[string]any{"public": tc.mapping}}
+			exec := &recordingSQLExecutor{result: rowsAffectedResult(1)}
+			repo := newAccountRepositoryWithSQL(nil, exec, nil)
+			applied, err := repo.UpdateAntigravityOAuthCredentialsIfUnchanged(context.Background(), 42, old, &proxyID, &proxyUpdatedAt, next)
+			require.NoError(t, err)
+			require.True(t, applied)
+			require.Len(t, exec.execArgs[0], 12)
+			if tc.carry {
+				require.NotEmpty(t, exec.execArgs[0][7])
+				require.NotEmpty(t, exec.execArgs[0][8])
+			} else {
+				require.Empty(t, exec.execArgs[0][7])
+				require.Empty(t, exec.execArgs[0][8])
+			}
+			require.Equal(t, "2026-12-10T10:00:00.123Z", exec.execArgs[0][9])
+			require.Equal(t, "2026-12-10T10:00:01Z", exec.execArgs[0][10])
+			query := normalizeSQLWhitespace(exec.execQueries[0])
+			require.Contains(t, query, "->> 'identity' = $8")
+			require.Contains(t, query, "->> 'proxy_updated_at' = $10")
+			require.Contains(t, query, "p.updated_at IS NOT DISTINCT FROM $7")
+		})
+	}
 }
 
 func TestAccountRepository_AntigravityRefreshMutationsUseExactAttemptStateAndAtomicOutbox(t *testing.T) {

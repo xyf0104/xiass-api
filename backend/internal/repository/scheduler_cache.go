@@ -500,6 +500,10 @@ func (c *schedulerCache) loadSnapshotEntry(ctx context.Context, bucket service.S
 		if err != nil {
 			return nil, err
 		}
+		if schedulerAccountMissingCapabilityProxyRevision(account) {
+			c.dropSnapshotEntry(bucketKey)
+			return nil, nil
+		}
 		// 母本发布进缓存前由本 goroutine 完成预处理，发布后只读。
 		account.PrepareSharedSnapshot()
 		masters[i] = account
@@ -964,10 +968,22 @@ func (c *schedulerCache) GetAccount(ctx context.Context, accountID int64) (*serv
 	if err != nil {
 		return nil, err
 	}
+	if schedulerAccountMissingCapabilityProxyRevision(account) {
+		return nil, nil
+	}
 	if err := applySchedulerLastUsed(account, values[1]); err != nil {
 		return nil, err
 	}
 	return account, nil
+}
+
+// Legacy scheduler payloads may omit the proxy revision needed to verify capabilities.
+func schedulerAccountMissingCapabilityProxyRevision(account *service.Account) bool {
+	if account.Platform != service.PlatformAntigravity || account.Type != service.AccountTypeOAuth || account.ProxyID == nil {
+		return false
+	}
+	return account.Extra[service.UpstreamModelMetadataExtraKey] != nil &&
+		(account.Proxy == nil || account.Proxy.ID != *account.ProxyID || account.Proxy.UpdatedAt.IsZero())
 }
 
 func (c *schedulerCache) SetAccount(ctx context.Context, account *service.Account) error {
@@ -1535,6 +1551,7 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 	if account.Proxy != nil {
 		proxySummary = &service.Proxy{
 			ID:        account.Proxy.ID,
+			UpdatedAt: account.Proxy.UpdatedAt,
 			Status:    account.Proxy.Status,
 			ExpiresAt: account.Proxy.ExpiresAt,
 		}

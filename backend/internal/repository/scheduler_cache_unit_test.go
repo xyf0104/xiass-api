@@ -105,6 +105,74 @@ func TestSchedulerCacheSnapshotRoundTripOmitsRetiredOwnership(t *testing.T) {
 	require.Equal(t, "api2", full.Extra["xiass_execution_node_id"], "legacy data remains inert in full account storage")
 }
 
+func TestSchedulerCacheLegacyAntigravityPayloadWithoutProxyRevisionMissesAndReloads(t *testing.T) {
+	ctx := context.Background()
+	cache, _ := newSchedulerCacheUnitWithRedis(t)
+	bucket := service.SchedulerBucket{GroupID: 46, Platform: service.PlatformAntigravity, Mode: service.SchedulerModeSingle}
+	proxyID := int64(182)
+	proxyUpdatedAt := time.Date(2026, 12, 10, 10, 0, 0, 123000000, time.UTC)
+	account := service.Account{
+		ID:          746,
+		Platform:    service.PlatformAntigravity,
+		Type:        service.AccountTypeOAuth,
+		Status:      service.StatusActive,
+		Schedulable: true,
+		GroupIDs:    []int64{bucket.GroupID},
+		ProxyID:     &proxyID,
+		Proxy:       &service.Proxy{ID: proxyID, UpdatedAt: proxyUpdatedAt},
+		Credentials: map[string]any{
+			"access_token":  "scheduler-test-token",
+			"model_mapping": map[string]any{"gemini-4-carbon-medium": "gemini-4-carbon-medium"},
+		},
+	}
+	account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
+		ProxyUpdatedAt: proxyUpdatedAt.Format(time.RFC3339Nano),
+		Models: map[string]service.UpstreamModelMetadata{
+			"gemini-4-carbon-medium": {ID: "gemini-4-carbon-medium"},
+		},
+	})
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	require.NoError(t, cache.SetSnapshot(ctx, bucket, token, []service.Account{account}))
+
+	for _, key := range []string{schedulerAccountMetaKey("746"), schedulerAccountKey("746")} {
+		payload, err := cache.rdb.Get(ctx, key).Bytes()
+		require.NoError(t, err)
+		var cached map[string]any
+		require.NoError(t, json.Unmarshal(payload, &cached))
+		proxy, ok := cached["Proxy"].(map[string]any)
+		require.True(t, ok)
+		delete(proxy, "UpdatedAt")
+		payload, err = json.Marshal(cached)
+		require.NoError(t, err)
+		require.NoError(t, cache.rdb.Set(ctx, key, payload, 0).Err())
+	}
+
+	reloadedCache, ok := newSchedulerCacheWithChunkSizes(
+		cache.rdb,
+		defaultSchedulerSnapshotMGetChunkSize,
+		defaultSchedulerSnapshotWriteChunkSize,
+	).(*schedulerCache)
+	require.True(t, ok)
+	legacySnapshot, hit, err := reloadedCache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, hit)
+	require.Empty(t, legacySnapshot)
+	legacyAccount, err := reloadedCache.GetAccount(ctx, account.ID)
+	require.NoError(t, err)
+	require.Nil(t, legacyAccount)
+
+	reloadToken, err := reloadedCache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	require.NoError(t, reloadedCache.SetSnapshot(ctx, bucket, reloadToken, []service.Account{account}))
+	reloaded, hit, err := reloadedCache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Len(t, reloaded, 1)
+	require.NotNil(t, reloaded[0].GetUpstreamModelMetadataSnapshot())
+	require.True(t, reloaded[0].IsModelSupported("gemini-4-carbon-medium"))
+}
+
 func TestSchedulerCacheUpdateLastUsedClearsUnencodablePayload(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)

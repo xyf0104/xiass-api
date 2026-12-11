@@ -97,7 +97,15 @@ func (s *AccountTestService) fetchUpstreamModelList(ctx context.Context, account
 	}
 
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey {
-		return s.fetchAntigravityOAuthUpstreamModels(ctx, account)
+		accessToken, err := s.antigravityModelCatalogAccessToken(ctx, account)
+		if err != nil {
+			return nil, nil, err
+		}
+		projectID, err := s.antigravityModelCatalogProjectID(ctx, account, accessToken)
+		if err != nil {
+			return nil, nil, err
+		}
+		return s.fetchAntigravityOAuthUpstreamModels(ctx, account, accessToken, projectID)
 	}
 
 	if s.httpUpstream == nil {
@@ -506,30 +514,37 @@ func (s *AccountTestService) buildGeminiUpstreamModelsRequest(ctx context.Contex
 	return req, nil
 }
 
-func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Context, account *Account) ([]string, []byte, error) {
-	if s.antigravityGatewayService == nil || s.antigravityGatewayService.GetTokenProvider() == nil {
-		return nil, nil, newUpstreamModelSyncConfigError("Antigravity token provider is not configured", nil)
+func (s *AccountTestService) antigravityModelCatalogAccessToken(ctx context.Context, account *Account) (string, error) {
+	if s == nil || s.antigravityGatewayService == nil || s.antigravityGatewayService.GetTokenProvider() == nil {
+		return "", newUpstreamModelSyncConfigError("Antigravity token provider is not configured", nil)
 	}
 
 	accessToken, err := s.antigravityGatewayService.GetTokenProvider().GetAccessToken(ctx, account)
 	if err != nil {
-		return nil, nil, newUpstreamModelSyncUpstreamError("Failed to get Antigravity access token", err)
+		return "", newUpstreamModelSyncUpstreamError("Failed to get Antigravity access token", err)
 	}
 	accessToken = strings.TrimSpace(accessToken)
 	if accessToken == "" {
-		return nil, nil, newUpstreamModelSyncConfigError("No Antigravity access token is available", nil)
+		return "", newUpstreamModelSyncConfigError("No Antigravity access token is available", nil)
 	}
+	return accessToken, nil
+}
 
+func (s *AccountTestService) antigravityModelCatalogProjectID(ctx context.Context, account *Account, accessToken string) (string, error) {
+	if projectID := strings.TrimSpace(account.GetCredential("project_id")); projectID != "" {
+		return projectID, nil
+	}
+	projectID, err := s.antigravityGatewayService.GetTokenProvider().ResolveProjectID(ctx, account, accessToken, true)
+	if err != nil {
+		return "", newUpstreamModelSyncUpstreamError("Failed to resolve Antigravity project ID", err)
+	}
+	return projectID, nil
+}
+
+func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Context, account *Account, accessToken, projectID string) ([]string, []byte, error) {
 	client, err := antigravity.NewClient(upstreamModelsProxyURL(account))
 	if err != nil {
 		return nil, nil, newUpstreamModelSyncConfigError("Failed to configure Antigravity client", err)
-	}
-	projectID := strings.TrimSpace(account.GetCredential("project_id"))
-	if projectID == "" {
-		projectID, err = s.antigravityGatewayService.GetTokenProvider().ResolveProjectID(ctx, account, accessToken, true)
-		if err != nil {
-			return nil, nil, newUpstreamModelSyncUpstreamError("Failed to resolve Antigravity project ID", err)
-		}
 	}
 	baseURLs := configuredAntigravityCatalogBaseURLs(account)
 	if len(baseURLs) == 0 {

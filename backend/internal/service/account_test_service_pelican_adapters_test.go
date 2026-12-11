@@ -65,7 +65,7 @@ func pelicanAdapterCases() []pelicanAdapterCase {
 func pelicanAdapterFixture(tc pelicanAdapterCase, text string) (*Account, *pelicanRecordingUpstream, *AccountTestService) {
 	proxyID := int64(91)
 	a := &Account{ID: 7, Platform: tc.platform, Type: tc.typ, ProxyID: &proxyID,
-		Proxy: &Proxy{ID: proxyID, Protocol: "socks5", Host: "selected.example", Port: 1080, Status: StatusActive},
+		Proxy: &Proxy{ID: proxyID, Protocol: "socks5", Host: "selected.example", Port: 1080, Status: StatusActive, UpdatedAt: time.Unix(1700000000, 0).UTC()},
 		Credentials: map[string]any{"access_token": "synthetic-access", "refresh_token": "synthetic-refresh", "api_key": "synthetic-api",
 			"project_id": "test-project", "plan_type": "free", "expires_at": time.Now().Add(-time.Hour).Unix(), "auth_mode": "apikey"},
 	}
