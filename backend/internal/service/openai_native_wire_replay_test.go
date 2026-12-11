@@ -225,7 +225,7 @@ func replayNativeWire(t *testing.T, fixture nativeWireFixture) {
 				for i, want := range events {
 					var event map[string]any
 					require.NoError(t, json.Unmarshal(want, &event))
-					require.Equal(t, nativeWireDigest(event), nativeWireDigest(gotEvents[i]), "response event %d changed", i)
+					require.Equal(t, event, gotEvents[i], "response event %d changed", i)
 				}
 			})
 		}
@@ -241,11 +241,11 @@ func nativeReplayResponseEvents(t *testing.T) [][]byte {
 	t.Helper()
 	item := map[string]any{"id": "msg_synthetic", "type": "message", "status": "completed", "role": "assistant",
 		"content": []any{map[string]any{"type": "output_text", "text": "<html>SYNTHETIC_COMPLETE_OUTPUT</html>", "annotations": []any{}}}}
-	response := map[string]any{"id": "resp_synthetic_replay", "model": "gpt-6-astra", "status": "completed", "output": []any{item},
+	response := map[string]any{"id": "resp_synthetic_replay", "created_at": 1760000000, "model": "gpt-6-astra", "status": "completed", "output": []any{item},
 		"usage": map[string]any{"input_tokens": 30000, "output_tokens": 5104, "output_tokens_details": map[string]any{"reasoning_tokens": 4096}}}
 	var events [][]byte
 	for _, event := range []map[string]any{
-		{"type": "response.created", "response": map[string]any{"id": response["id"], "model": "gpt-6-astra", "status": "in_progress", "output": []any{}}},
+		{"type": "response.created", "response": map[string]any{"id": response["id"], "created_at": response["created_at"], "model": "gpt-6-astra", "status": "in_progress", "output": []any{}}},
 		{"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "content_index": 0, "delta": "<html>SYNTHETIC_COMPLETE_OUTPUT</html>"},
 		{"type": "response.output_item.done", "output_index": 0, "item": item},
 		{"type": "response.completed", "response": response},

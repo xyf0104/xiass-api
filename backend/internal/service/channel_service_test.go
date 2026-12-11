@@ -2077,7 +2077,7 @@ func TestMatchingPlatforms(t *testing.T) {
 		{"anthropic returns itself", PlatformAnthropic, []string{PlatformAnthropic}},
 		{"gemini returns itself", PlatformGemini, []string{PlatformGemini}},
 		{"openai returns itself", PlatformOpenAI, []string{PlatformOpenAI}},
-		{"composite returns concrete platforms", PlatformComposite, []string{PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek}},
+		{"composite returns concrete platforms", PlatformComposite, legacyCompositeMatchingPlatforms},
 	}
 
 	for _, tt := range tests {
@@ -2096,6 +2096,7 @@ func TestCompositeChannelLookupUsesResolvedTargetPlatform(t *testing.T) {
 		ModelPricing: []ChannelModelPricing{
 			{Platform: PlatformOpenAI, Models: []string{"gpt-*"}},
 			{Platform: PlatformAnthropic, Models: []string{"claude-*"}},
+			{Platform: PlatformOllamaCloud, Models: []string{"glm-5:cloud"}, InputPrice: testPtrFloat64(2e-6)},
 		},
 		ModelMapping: map[string]map[string]string{
 			PlatformOpenAI: {
@@ -2104,15 +2105,26 @@ func TestCompositeChannelLookupUsesResolvedTargetPlatform(t *testing.T) {
 			PlatformAnthropic: {
 				"claude-*": "claude-sonnet-4-5",
 			},
+			PlatformOllamaCloud: {
+				"glm-cloud": "glm-5:cloud",
+			},
 		},
 	}
 	cache := populateChannelCache([]Channel{channel}, map[int64]string{99: PlatformComposite})
 	svc := &ChannelService{}
 	svc.cache.Store(cache)
 
+	unresolvedCtx := context.Background()
+	require.NotNil(t, svc.GetChannelModelPricing(unresolvedCtx, 99, "glm-5:cloud"))
+	ollamaResult := svc.ResolveChannelMapping(unresolvedCtx, 99, "glm-cloud")
+	require.True(t, ollamaResult.Mapped)
+	require.Equal(t, "glm-5:cloud", ollamaResult.MappedModel)
+
 	openAICtx := WithResolvedTargetPlatform(context.Background(), PlatformOpenAI)
 	require.NotNil(t, svc.GetChannelModelPricing(openAICtx, 99, "gpt-5"))
 	require.Nil(t, svc.GetChannelModelPricing(openAICtx, 99, "claude-sonnet-4-5"))
+	require.Nil(t, svc.GetChannelModelPricing(openAICtx, 99, "glm-5:cloud"))
+	require.False(t, svc.ResolveChannelMapping(openAICtx, 99, "glm-cloud").Mapped)
 	openAIResult := svc.ResolveChannelMapping(openAICtx, 99, "gpt-5")
 	require.True(t, openAIResult.Mapped)
 	require.Equal(t, "gpt-5-mini", openAIResult.MappedModel)

@@ -32,6 +32,8 @@ const messages: Record<string, string> = {
   'admin.dashboard.day': 'Day',
   'admin.dashboard.hour': 'Hour',
   'admin.usage.failedToLoadUser': 'Failed to load user',
+  'admin.usage.user': 'User',
+  'admin.usage.username': 'Username',
 	'usage.requestedModel': 'Requested model',
 	'usage.sentUpstreamModel': 'Sent upstream model',
 	'usage.upstreamResponseModel': 'Upstream response model',
@@ -563,7 +565,7 @@ describe('admin UsageView ranking tab', () => {
   })
 })
 
-describe('admin UsageView model audit export', () => {
+describe('admin UsageView Excel export', () => {
 	beforeEach(() => {
 		vi.useFakeTimers()
 		list.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
@@ -571,6 +573,7 @@ describe('admin UsageView model audit export', () => {
 			items: [{
 				id: 1,
 				created_at: '2026-08-04T00:00:00Z',
+				user: { id: 7, email: 'alice@test.com', username: 'Alice' },
 				model: 'gpt-5.6-sol',
 				upstream_model: 'gpt-5.5',
 				upstream_response_model: 'gpt-5.4',
@@ -610,14 +613,39 @@ describe('admin UsageView model audit export', () => {
 		await flushPromises()
 
 		const headers = aoaToSheet.mock.calls[0][0][0]
-		expect(headers.slice(4, 8)).toEqual([
+		expect(headers.slice(1, 3)).toEqual(['User', 'Username'])
+		expect(headers.slice(5, 9)).toEqual([
 			'Requested model',
 			'Sent upstream model',
 			'Upstream response model',
 			'Upstream model mismatch',
 		])
 		const row = sheetAddAoa.mock.calls[0][1][0]
-		expect(row.slice(4, 8)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
+		expect(row.slice(1, 3)).toEqual(['alice@test.com', 'Alice'])
+		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
 		expect(saveAs).toHaveBeenCalledTimes(1)
+	})
+
+	it('exports numeric cost components for image and text-only requests', async () => {
+		exportList.mockResolvedValueOnce({
+			items: [
+				{ input_cost: 0.001, image_input_cost: 0.020, image_output_cost: 0.120, total_cost: 0.141 },
+				{ output_cost: 0.003, cache_read_cost: 0.002, cache_creation_cost: 0.004, total_cost: 0.009 },
+			],
+			total: 2,
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		await (wrapper.vm as any).exportToExcel()
+
+		const headers = aoaToSheet.mock.calls[0][0][0]
+		const rows = sheetAddAoa.mock.calls[0][1]
+		const costColumns = [
+			'admin.usage.inputCost', 'admin.usage.outputCost', 'usage.imageInputCost',
+			'usage.imageOutputCost', 'admin.usage.cacheReadCost', 'admin.usage.cacheCreationCost',
+		].map(header => headers.indexOf(header))
+		expect(rows.map(row => costColumns.map(column => row[column]))).toEqual([
+			[0.001, 0, 0.020, 0.120, 0, 0],
+			[0, 0.003, 0, 0, 0.002, 0.004],
+		])
 	})
 })

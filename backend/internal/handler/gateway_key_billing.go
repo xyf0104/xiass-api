@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -14,6 +16,7 @@ import (
 const keyBillingInfoSchemaVersion = 1
 
 type keyBillingInfoResponse struct {
+	*service.BillingGroupInfo
 	Object                  string    `json:"object"`
 	SchemaVersion           int       `json:"schema_version"`
 	BillingScope            string    `json:"billing_scope"`
@@ -33,7 +36,7 @@ type keyBillingInfoResponse struct {
 }
 
 // KeyBillingInfo returns the token billing multiplier effective for the authenticated API key.
-// GET /v1/sub2api/billing
+// GET /v1/sub2api/billing (include=group also returns the group's display name and description).
 func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -64,7 +67,27 @@ func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 	info := buildKeyBillingInfo(apiKey, resolvedRate, now)
 	info.PromotionMultiplier = h.settingService.WeekendMultiplierAt(c.Request.Context(), now)
 	info.EffectiveRateMultiplier *= info.PromotionMultiplier
+	if keyBillingIncludes(c, "group") {
+		group, err := h.apiKeyService.GetBillingGroupInfo(c.Request.Context(), *apiKey.GroupID, c.GetHeader("Accept-Language"))
+		if err != nil {
+			slog.WarnContext(c.Request.Context(), "billing group display text unavailable", "group_id", *apiKey.GroupID, "error", err)
+		} else {
+			info.BillingGroupInfo = group
+		}
+	}
 	c.JSON(http.StatusOK, info)
+}
+
+// keyBillingIncludes accepts comma-separated and repeated include parameters.
+func keyBillingIncludes(c *gin.Context, section string) bool {
+	for _, value := range c.QueryArray("include") {
+		for _, item := range strings.Split(value, ",") {
+			if strings.TrimSpace(item) == section {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *GatewayHandler) resolveKeyBillingRate(c *gin.Context, apiKey *service.APIKey) (float64, bool) {

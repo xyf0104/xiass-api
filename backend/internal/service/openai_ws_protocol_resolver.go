@@ -56,7 +56,7 @@ func (r *defaultOpenAIWSProtocolResolver) Resolve(account *Account) OpenAIWSProt
 	if !wsCfg.Enabled {
 		return openAIWSHTTPDecision("global_disabled")
 	}
-	if account.IsOpenAIOAuth() {
+	if account.IsOpenAIOAuthLike() {
 		if !wsCfg.OAuthEnabled {
 			return openAIWSHTTPDecision("oauth_disabled")
 		}
@@ -68,7 +68,7 @@ func (r *defaultOpenAIWSProtocolResolver) Resolve(account *Account) OpenAIWSProt
 		return openAIWSHTTPDecision("unknown_auth_type")
 	}
 	if wsCfg.ModeRouterV2Enabled {
-		mode := account.ResolveOpenAIResponsesWebSocketV2Mode(wsCfg.IngressModeDefault)
+		mode := openAIWSAccountIngressMode(account, wsCfg.IngressModeDefault)
 		switch mode {
 		case OpenAIWSIngressModeOff:
 			return openAIWSHTTPDecision("account_mode_off")
@@ -99,7 +99,7 @@ func (r *defaultOpenAIWSProtocolResolver) Resolve(account *Account) OpenAIWSProt
 		}
 		return openAIWSHTTPDecision("feature_disabled")
 	}
-	if !account.IsOpenAIResponsesWebSocketV2Enabled() {
+	if !openAIWSAccountV2Enabled(account) {
 		return openAIWSHTTPDecision("account_disabled")
 	}
 	if wsCfg.ResponsesWebsocketsV2 {
@@ -115,6 +115,50 @@ func (r *defaultOpenAIWSProtocolResolver) Resolve(account *Account) OpenAIWSProt
 		}
 	}
 	return openAIWSHTTPDecision("feature_disabled")
+}
+
+func openAIWSAccountIngressMode(account *Account, defaultMode string) string {
+	if account == nil {
+		return OpenAIWSIngressModeOff
+	}
+	if account.Type != AccountTypeSetupToken || !account.IsOpenAIOAuthLike() {
+		return account.ResolveOpenAIResponsesWebSocketV2Mode(defaultMode)
+	}
+	resolvedDefault := normalizeOpenAIWSIngressDefaultMode(defaultMode)
+	if account.Extra == nil {
+		return resolvedDefault
+	}
+	if mode, ok := account.Extra["openai_oauth_responses_websockets_v2_mode"].(string); ok {
+		if normalized := normalizeOpenAIWSIngressMode(mode); normalized != "" {
+			return normalized
+		}
+	}
+	if enabled, ok := account.Extra["openai_oauth_responses_websockets_v2_enabled"].(bool); ok {
+		return openAIWSIngressModeFromEnabled(enabled)
+	}
+	if enabled, ok := account.Extra["responses_websockets_v2_enabled"].(bool); ok {
+		return openAIWSIngressModeFromEnabled(enabled)
+	}
+	if enabled, ok := account.Extra["openai_ws_enabled"].(bool); ok {
+		return openAIWSIngressModeFromEnabled(enabled)
+	}
+	return resolvedDefault
+}
+
+func openAIWSAccountV2Enabled(account *Account) bool {
+	if account != nil && account.Type == AccountTypeSetupToken && account.IsOpenAIOAuthLike() && account.Extra != nil {
+		if enabled, ok := account.Extra["openai_oauth_responses_websockets_v2_enabled"].(bool); ok {
+			return enabled
+		}
+	}
+	return account.IsOpenAIResponsesWebSocketV2Enabled()
+}
+
+func openAIWSIngressModeFromEnabled(enabled bool) string {
+	if enabled {
+		return OpenAIWSIngressModeCtxPool
+	}
+	return OpenAIWSIngressModeOff
 }
 
 func openAIWSHTTPDecision(reason string) OpenAIWSProtocolDecision {

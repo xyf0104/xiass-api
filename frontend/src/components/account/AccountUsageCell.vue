@@ -52,13 +52,16 @@
           @open-billing-details="openBillingDetails('5h', usageInfo.five_hour.resets_at, 5 * 60 * 60 * 1000)"
         />
 
-        <!-- 7d Window (OAuth only) -->
+        <!-- 7d Window (OAuth or Setup Token with passive samples) -->
         <UsageProgressBar
           v-if="usageInfo.seven_day"
           label="7d"
           :utilization="usageInfo.seven_day.utilization"
           :resets-at="usageInfo.seven_day.resets_at"
+          :window-stats="usageInfo.seven_day.window_stats"
+          :highlight-billing="shouldHighlightBilling(usageInfo.seven_day.window_stats)"
           color="emerald"
+          @open-billing-details="openBillingDetails('7d', usageInfo.seven_day.resets_at, 7 * 24 * 60 * 60 * 1000)"
         />
 
         <!-- 7d Sonnet Window (OAuth only) -->
@@ -276,6 +279,11 @@
 
     <!-- Antigravity OAuth accounts: fetch usage from API -->
     <template v-else-if="account.platform === 'antigravity' && account.type === 'oauth'">
+      <div v-if="todayStats" class="mb-1 text-[10px] text-gray-500 dark:text-gray-400">
+        {{ formatKeyRequests }} req · {{ formatKeyTokens }} ·
+        <span :title="t('usage.accountBilled')">A ${{ formatKeyCost }}</span>
+        <span v-if="todayStats.user_cost != null" :title="t('usage.userBilled')"> · U ${{ formatKeyUserCost }}</span>
+      </div>
       <!-- 账户类型徽章 -->
       <div v-if="antigravityTierLabel" class="mb-1 flex items-center gap-1">
         <span
@@ -341,14 +349,14 @@
         </div>
       </div>
 
-      <!-- Needs reauth (401) -->
+      <!-- Confirmed reauthorization requirement -->
       <div v-else-if="needsReauth" class="space-y-1">
         <span class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
           {{ t('admin.accounts.needsReauth') }}
         </span>
       </div>
 
-      <!-- Degraded error (non-403, non-401) -->
+      <!-- Quota fetch status -->
       <div v-else-if="usageInfo?.error" class="space-y-1">
         <span class="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
           {{ usageErrorLabel }}
@@ -395,6 +403,7 @@
           v-if="antigravity3ProUsageFromAPI !== null"
           :label="t('admin.accounts.usageWindow.gemini3Pro')"
           :utilization="antigravity3ProUsageFromAPI.utilization"
+          precise-percent
           :resets-at="antigravity3ProUsageFromAPI.resetTime"
           color="indigo"
         />
@@ -404,6 +413,7 @@
           v-if="antigravity3FlashUsageFromAPI !== null"
           :label="t('admin.accounts.usageWindow.gemini3Flash')"
           :utilization="antigravity3FlashUsageFromAPI.utilization"
+          precise-percent
           :resets-at="antigravity3FlashUsageFromAPI.resetTime"
           color="emerald"
         />
@@ -413,6 +423,7 @@
           v-if="antigravity3ImageUsageFromAPI !== null"
           :label="t('admin.accounts.usageWindow.gemini3Image')"
           :utilization="antigravity3ImageUsageFromAPI.utilization"
+          precise-percent
           :resets-at="antigravity3ImageUsageFromAPI.resetTime"
           color="purple"
         />
@@ -422,6 +433,7 @@
           v-if="antigravityClaudeUsageFromAPI !== null"
           :label="t('admin.accounts.usageWindow.claude')"
           :utilization="antigravityClaudeUsageFromAPI.utilization"
+          precise-percent
           :resets-at="antigravityClaudeUsageFromAPI.resetTime"
           color="amber"
         />
@@ -687,8 +699,11 @@
     <AccountQuotaInfo v-if="account.platform === 'gemini'" :account="account" />
     <!-- Key/Bedrock accounts: show today stats + optional quota bars -->
     <div v-else class="space-y-1">
+      <!-- 按 state 存在与否挂载（不再要求 eligible）：ollama_cloud 本体平台
+           不合格时后端也下发 state（带 eligible_reason），cell 负责展示可解释
+           提示；legacy 宿主平台仍是仅 eligible 下发，行为不变。 -->
       <OllamaCloudUsageCell
-        v-if="account.ollama_cloud_usage?.eligible"
+        v-if="account.ollama_cloud_usage"
         :account="account"
       />
       <!-- Today stats row (requests, tokens, cost, user_cost) -->
@@ -767,7 +782,7 @@ import type { GrokQuotaProbeResult } from '@/api/admin/grok'
 import type { Account, AccountUsageInfo, GeminiCredentials, WindowStats } from '@/types'
 import {
   buildOpenAICredentialGenerationKey,
-  buildOpenAIUsageRefreshKey
+  buildAccountUsageRefreshKey
 } from '@/utils/accountUsageRefresh'
 import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
 import { formatCompactNumber, formatRelativeTime } from '@/utils/format'
@@ -793,11 +808,19 @@ const props = withDefaults(
     todayStats?: WindowStats | null
     todayStatsLoading?: boolean
     manualRefreshToken?: number
+    batchedUsage?: AccountUsageInfo | null
+    batchedUsageError?: string | null
+    batchedUsageLoading?: boolean
+    requestBatchedUsage?: ((account: Account, options?: { force?: boolean }) => void) | null
   }>(),
   {
     todayStats: null,
     todayStatsLoading: false,
-    manualRefreshToken: 0
+    manualRefreshToken: 0,
+    batchedUsage: null,
+    batchedUsageError: null,
+    batchedUsageLoading: false,
+    requestBatchedUsage: null
   }
 )
 
@@ -850,22 +873,34 @@ const showUsageWindows = computed(() => {
   return props.account.type === 'oauth' || props.account.type === 'setup-token'
 })
 
-const cnAccountMode = computed(() => {
-  const mode = props.account.credentials?.account_mode
-  return typeof mode === 'string' ? mode : ''
-})
 const cnQuotaCellVisible = computed(() =>
-  cnQuotaCellVisibleFn(props.account.platform, cnAccountMode.value)
+  cnQuotaCellVisibleFn(props.account)
 )
 const cnBalanceCellVisible = computed(() =>
-  cnBalanceCellVisibleFn(props.account.platform, cnAccountMode.value)
+  cnBalanceCellVisibleFn(props.account)
 )
+
+const isBatchManaged = computed(() => typeof props.requestBatchedUsage === 'function')
 
 const shouldFetchUsage = computed(() => {
   if (props.account.platform === 'anthropic') {
     return props.account.type === 'oauth' || props.account.type === 'setup-token'
   }
   if (props.account.platform === 'gemini') {
+    if (props.account.type === 'service_account') return false
+    if (props.account.type === 'apikey') {
+      const rawBaseUrl = props.account.credentials?.base_url
+      const baseUrl = typeof rawBaseUrl === 'string' ? rawBaseUrl.trim() : ''
+      if (baseUrl) {
+        try {
+          const url = new URL(baseUrl)
+          return url.protocol === 'https:' && url.hostname.toLowerCase() === 'generativelanguage.googleapis.com' &&
+            !url.port && !url.pathname.replace(/\/+$/, '') && !url.search
+        } catch {
+          return false
+        }
+      }
+    }
     return true
   }
   if (props.account.platform === 'antigravity') {
@@ -877,6 +912,9 @@ const shouldFetchUsage = computed(() => {
   if (props.account.platform === 'openai') {
     return props.account.type === 'oauth'
   }
+  // ollama_cloud 与 CN 平台同构：/usage API 对 apikey 账号一律拒绝（后端只
+  // 支持 oauth/setup-token 查询）；Ollama Cloud 用量数据随账号 payload 下发、
+  // 由 OllamaCloudUsageCell 专用刷新端点更新——不拉取通用 /usage。
   return false
 })
 
@@ -935,7 +973,6 @@ const openAIWeeklyEstimateText = computed(() => {
   }).format(estimate)}`
 })
 
-const openAIUsageRefreshKey = computed(() => buildOpenAIUsageRefreshKey(props.account))
 const openAICredentialGenerationKey = computed(() =>
   buildOpenAICredentialGenerationKey(props.account)
 )
@@ -944,9 +981,7 @@ const usageCacheVersionKey = computed(() => JSON.stringify([
   props.account.platform,
   props.account.type,
   openAICredentialGenerationKey.value,
-  props.account.platform === 'openai' && props.account.type === 'oauth'
-    ? openAIUsageRefreshKey.value
-    : ''
+  buildAccountUsageRefreshKey(props.account)
 ]))
 
 const shouldAutoLoadUsageOnMount = computed(() => {
@@ -1457,13 +1492,15 @@ const validationURL = computed(() => usageInfo.value?.validation_url || '')
 // 需要重新授权（401）
 const needsReauth = computed(() =>
   usageInfo.value?.needs_reauth === true ||
-  usageInfo.value?.error_code === 'unauthenticated' ||
+  (props.account.platform === 'openai' && usageInfo.value?.error_code === 'unauthenticated') ||
   quotaNeedsReauth.value
 )
 
-// 降级错误标签（rate_limited / network_error）
+// 配额查询错误标签
 const usageErrorLabel = computed(() => {
   const code = usageInfo.value?.error_code
+  if (code === 'access_token_expired') return t('admin.accounts.accessTokenExpired')
+  if (code === 'unauthenticated') return t('admin.accounts.usageAuthenticationFailed')
   if (code === 'rate_limited') return t('admin.accounts.rateLimited')
   return t('admin.accounts.usageError')
 })
@@ -1516,6 +1553,10 @@ const isSuccessfulOpenAIUsageRefresh = (
 
 const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?: boolean; force?: boolean }) => {
   if (!shouldFetchUsage.value) return
+  if (isBatchManaged.value) {
+    props.requestBatchedUsage?.(props.account, options?.force || options?.bypassCache ? { force: true } : undefined)
+    return
+  }
 
   const requestGeneration = ++usageRequestGeneration
   activeQueryLoading.value = false
@@ -1543,7 +1584,7 @@ const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?
     const fetchFn = () => {
       if (!isCurrentRequest()) throw new Error('Usage request superseded')
       return source || force
-        ? adminAPI.accounts.getUsage(requestedAccount.id, source, force)
+        ? adminAPI.accounts.getUsage(requestedAccount.id, source, force ?? false)
         : adminAPI.accounts.getUsage(requestedAccount.id)
     }
     const result = await enqueueUsageRequest(requestedAccount, fetchFn)
@@ -1948,12 +1989,27 @@ onMounted(() => {
     }
   }
 
+  if (isBatchManaged.value) {
+    if (shouldFetchUsage.value) props.requestBatchedUsage?.(props.account)
+    return
+  }
   if (!shouldAutoLoadUsageOnMount.value) return
   const source = isAnthropicOAuthOrSetupToken.value ? 'passive' : undefined
   requestAutoLoad(source)
 })
 
 let quotaEvidenceCredentialKey = openAICredentialGenerationKey.value
+
+watch(
+  () => [props.batchedUsage, props.batchedUsageError, props.batchedUsageLoading, isBatchManaged.value] as const,
+  () => {
+    if (!isBatchManaged.value) return
+    usageInfo.value = props.batchedUsage
+    error.value = props.batchedUsageError
+    loading.value = props.batchedUsageLoading
+  },
+  { immediate: true, deep: true }
+)
 
 watch(usageCacheVersionKey, () => {
   const nextQuotaEvidenceCredentialKey = openAICredentialGenerationKey.value
@@ -1968,6 +2024,12 @@ watch(usageCacheVersionKey, () => {
   activeQueryLoading.value = false
   pendingAutoLoad.value = false
   _usageCache.delete(props.account.id)
+  if (isBatchManaged.value) {
+    if (shouldFetchUsage.value) {
+      props.requestBatchedUsage?.(props.account, props.account.platform === 'openai' ? { force: true } : undefined)
+    }
+    return
+  }
   requestAutoLoad(isAnthropicOAuthOrSetupToken.value ? 'passive' : undefined)
 }, { flush: 'sync' })
 

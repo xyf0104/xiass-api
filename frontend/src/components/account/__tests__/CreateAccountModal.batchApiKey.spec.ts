@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en'
 
 const {
   authIsSimpleMode,
@@ -54,16 +56,6 @@ vi.mock('@/api/admin', () => ({
 vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn().mockResolvedValue({})
 }))
-
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => key
-    })
-  }
-})
 
 import CreateAccountModal from '../CreateAccountModal.vue'
 
@@ -132,6 +124,7 @@ function mountModal() {
       groups: []
     },
     global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: {
         BaseDialog: BaseDialogStub,
         ConfirmDialog: true,
@@ -180,8 +173,8 @@ async function addHeaderOverride(wrapper: ModalWrapper, name: string, value: str
   await wrapper.get('[data-testid="header-override-toggle"]').trigger('click')
   await wrapper.get('[data-testid="header-override-add-row"]').trigger('click')
   await nextTick()
-  await wrapper.get('[data-testid="header-override-name-0"]').setValue(name)
-  await wrapper.get('[data-testid="header-override-value-0"]').setValue(value)
+  await wrapper.get('[data-testid="header-override-name"]').setValue(name)
+  await wrapper.get('[data-testid="header-override-value"]').setValue(value)
 }
 
 async function submit(wrapper: ModalWrapper) {
@@ -241,7 +234,9 @@ describe('CreateAccountModal batch API keys', () => {
     await addHeaderOverride(wrapper, 'Authorization', 'Bearer blocked')
     await submit(wrapper)
 
-    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.headerOverride.blockedName')
+    expect(showErrorMock).toHaveBeenCalledWith(
+      'This header cannot be overridden (auth and connection-control headers are managed by the system)'
+    )
     expect(createAccountMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -254,9 +249,34 @@ describe('CreateAccountModal batch API keys', () => {
     await submit(wrapper)
 
     expect(showErrorMock).toHaveBeenCalledWith(
-      'admin.accounts.tempUnschedulable.rulesInvalid'
+      'Add at least one rule with error code, keywords, and duration.'
     )
     expect(createAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each(['model', 'account', ''] as const)('serializes temporary scope %s for every batch account', async (scope) => {
+    const wrapper = mountModal()
+    await selectPlatform(wrapper, 'OpenAI')
+    await enterBatch(wrapper, 'Alpha sk-alpha-account-key-123456\nBeta sk-beta-account-key-654321')
+    await wrapper.get('[data-testid="temp-unsched-toggle"]').trigger('click')
+    const preset = wrapper.findAll('button').find((button) => button.text() === '+ 529 Overloaded')
+    expect(preset).toBeDefined()
+    await preset!.trigger('click')
+    expect(wrapper.get('[data-testid="temp-unsched-scope"]').element).toHaveProperty('value', 'model')
+    await wrapper.get('[data-testid="temp-unsched-scope"]').setValue(scope)
+    await submit(wrapper)
+
+    expect(createAccountMock).toHaveBeenCalledTimes(2)
+    for (const [payload] of createAccountMock.mock.calls) {
+      const [rule] = payload.credentials.temp_unschedulable_rules
+      expect(rule).toMatchObject({ error_code: 529, duration_minutes: 60 })
+      if (scope) {
+        expect(rule.scope).toBe(scope)
+      } else {
+        expect(rule).not.toHaveProperty('scope')
+      }
+    }
     wrapper.unmount()
   })
 

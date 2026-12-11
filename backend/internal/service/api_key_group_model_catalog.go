@@ -241,6 +241,15 @@ func modelIDsFromAvailableAccounts(accounts []Account, platform string) []string
 
 		mapping := account.GetModelMapping()
 		if len(mapping) == 0 {
+			if account.IsOllamaCloud() {
+				models := account.GetOllamaCloudOutboundModels()
+				if len(models) > 0 {
+					hasAnyMapping = true
+					for _, modelID := range models {
+						modelSet[modelID] = struct{}{}
+					}
+				}
+			}
 			continue
 		}
 		hasAnyMapping = true

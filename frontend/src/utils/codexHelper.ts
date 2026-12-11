@@ -85,6 +85,7 @@ export async function fetchCodexCompatibleModels(
 ): Promise<string[]> {
   const endpoint = new URL(`${normalizeBaseUrl(baseUrl)}/models`)
   endpoint.searchParams.set('client_version', codexModelDiscoveryClientVersion)
+  endpoint.searchParams.set('format', 'codex')
   const response = await fetch(endpoint, {
     method: 'GET',
     headers: {

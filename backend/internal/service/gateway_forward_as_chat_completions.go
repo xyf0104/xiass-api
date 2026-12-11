@@ -34,6 +34,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	parsed *ParsedRequest,
 ) (*ForwardResult, error) {
 	startTime := time.Now()
+	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
+		return nil, err
+	}
 
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
@@ -73,6 +76,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	}
 	anthropicReq.Stream = true
 	reqStream := true
+
+	// 4. Enable top-level automatic prompt caching for Claude API-key upstreams
+	applyChatCompletionsAnthropicAutoCache(account, mappedModel, body, anthropicReq)
 
 	logger.L().Debug("gateway forward_as_chat_completions: model mapping applied",
 		zap.Int64("account_id", account.ID),
@@ -156,6 +162,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 				AccountName:        account.Name,
 				UpstreamStatusCode: resp.StatusCode,
 				UpstreamRequestID:  resp.Header.Get("x-request-id"),
+				UpstreamURL:        safeUpstreamURL(upstreamReq.URL.String()),
 				Kind:               "failover",
 				Message:            upstreamMsg,
 			})
@@ -166,8 +173,36 @@ func (s *GatewayService) ForwardAsChatCompletions(
 			}
 		}
 
-		writeGatewayCCError(c, mapUpstreamStatusCode(resp.StatusCode), "server_error", upstreamMsg)
+		// Non-failover error: keep the upstream status in Ops, but do not leak
+		// upstream-only statuses or messages (for example 410 Gone from a
+		// migrated base URL) to the client. Configured passthrough rules win.
+		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			ProxyID:            opsUpstreamProxyID(account),
+			ProxyName:          opsUpstreamProxyName(account),
+			Platform:           account.Platform,
+			AccountID:          account.ID,
+			AccountName:        account.Name,
+			UpstreamStatusCode: resp.StatusCode,
+			UpstreamRequestID:  resp.Header.Get("x-request-id"),
+			Kind:               "http_error",
+			Message:            upstreamMsg,
+		})
+		if status, errType, errMsg, matched := applyErrorPassthroughRule(
+			c, account.Platform, resp.StatusCode, respBody,
+			http.StatusBadGateway, "server_error", "Upstream request failed",
+		); matched {
+			writeGatewayCCError(c, status, errType, errMsg)
+			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
+		}
+
+		statusCode, message := mapCompatClientError(resp.StatusCode, upstreamMsg)
+		writeGatewayCCError(c, statusCode, "server_error", message)
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
+	}
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && s.rateLimitService != nil && account.IsAnthropicOAuthOrSetupToken() {
+		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
 	}
 
 	// 13. Extract reasoning effort from CC request body
@@ -224,12 +259,13 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 ) (*ForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(s.compatStreamReader(resp.Body))
 	maxLineSize := defaultMaxLineSize
 	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
 		maxLineSize = s.cfg.Gateway.MaxLineSize
 	}
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
+	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, nil))
 
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
@@ -253,6 +289,9 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
+		}
+		if event.Type == "message_stop" {
+			break
 		}
 
 		// message_start carries the initial response structure and cache usage
@@ -291,6 +330,10 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 	}
 
 	if err := scanner.Err(); err != nil {
+		if errors.Is(err, errCompatStreamIdleTimeout) {
+			writeGatewayCCError(c, http.StatusGatewayTimeout, "stream_timeout", err.Error())
+			return nil, err
+		}
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn("forward_as_cc buffered: read error",
 				zap.Error(err),
@@ -361,6 +404,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	writerSizeBeforeStream := c.Writer.Size()
 	c.Writer.WriteHeader(http.StatusOK)
 
 	// Use Anthropic→Responses state machine, then convert Responses→CC
@@ -369,17 +413,19 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	anthState.PreserveThinkingSignatures = claude.IsFable52(mappedModel) || claude.IsMythos52(mappedModel)
 	ccState := apicompat.NewResponsesEventToChatState()
 	ccState.Model = originalModel
+	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 
 	var usage ClaudeUsage
 	var firstTokenMs *int
 	firstChunk := true
 
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(s.compatStreamReader(resp.Body))
 	maxLineSize := defaultMaxLineSize
 	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
 		maxLineSize = s.cfg.Gateway.MaxLineSize
 	}
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
+	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, nil))
 
 	resultWithUsage := func() *ForwardResult {
 		return &ForwardResult{
@@ -441,10 +487,14 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		return false
 	}
 
+	var streamErr error
+	var errorPayload string
+	seenStop := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		// 与缓冲路径一致：接受 SSE 紧凑格式（冒号后无空格，#4653 同根因）。
-		if _, ok := extractOpenAISSEEventLine(line); !ok {
+		eventType, ok := extractOpenAISSEEventLine(line)
+		if !ok {
 			continue
 		}
 
@@ -455,19 +505,39 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		if !ok {
 			continue
 		}
-
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			continue
+		if eventType == "error" || gjson.Get(payload, "type").String() == "error" {
+			errorPayload = payload
+			streamErr = &sseStreamErrorEventError{RawData: payload}
+			break
 		}
-		ccState.IncludeUsage = ccState.IncludeUsage || anthropicChatStreamHasUsage(&event, payload)
-
-		if processAnthropicEvent(&event) {
-			return resultWithUsage(), nil
+		var restored [2][]byte
+		n := 1
+		if toolNameRestorer == nil {
+			restored[0] = streamEventBytes(payload)
+		} else {
+			n = toolNameRestorer.restoreInto(streamEventBytes(payload), &restored)
+		}
+		for _, data := range restored[:n] {
+			var event apicompat.AnthropicStreamEvent
+			if err := json.Unmarshal(data, &event); err != nil {
+				logger.L().Debug("forward_as_cc stream: failed to parse event", zap.Error(err), zap.String("request_id", requestID))
+				continue
+			}
+			if event.Type == "message_stop" {
+				seenStop = true
+			}
+			ccState.IncludeUsage = ccState.IncludeUsage || anthropicChatStreamHasUsage(&event, payload)
+			if processAnthropicEvent(&event) {
+				return resultWithUsage(), nil
+			}
+		}
+		if seenStop {
+			break
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	if err := scanner.Err(); err != nil && !seenStop && streamErr == nil {
+		streamErr = err
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn("forward_as_cc stream: read error",
 				zap.Error(err),
@@ -476,6 +546,32 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		}
 	}
 
+	flushToolNameCarry(c, c.Writer.Size() != writerSizeBeforeStream, toolNameRestorer, func(event *apicompat.AnthropicStreamEvent) {
+		processAnthropicEvent(event)
+	})
+	if streamErr == nil && !seenStop {
+		streamErr = io.ErrUnexpectedEOF
+	}
+	if streamErr != nil {
+		errorType := "upstream_error"
+		message := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage([]byte(errorPayload))))
+		if errors.Is(streamErr, errCompatStreamIdleTimeout) {
+			errorType = "stream_timeout"
+			message = streamErr.Error()
+		}
+		if message == "" {
+			message = "upstream stream interrupted"
+		}
+		MarkResponseCommitted(c)
+		payload, _ := json.Marshal(gin.H{"error": gin.H{"type": errorType, "message": message}})
+		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", payload)
+		c.Writer.Flush()
+		var upstreamEventErr *sseStreamErrorEventError
+		if !usage.hasObservedTokens() || errors.As(streamErr, &upstreamEventErr) {
+			return nil, streamErr
+		}
+		return resultWithUsage(), streamErr
+	}
 	// Finalize both state machines
 	finalResEvents := apicompat.FinalizeAnthropicResponsesStream(anthState)
 	for _, resEvt := range finalResEvents {

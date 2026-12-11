@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/gin-gonic/gin"
@@ -144,20 +145,32 @@ func (s *OpenAIGatewayService) GenerateSessionHash(c *gin.Context, body []byte) 
 	if c == nil {
 		return ""
 	}
-
-	sessionID := explicitOpenAIRequestSessionID(c, body)
-	if sessionID == "" && len(body) > 0 {
-		sessionID = deriveOpenAIContentSessionSeed(body)
+	if c.Request != nil {
+		model := openAIRequestPayloadView(body).Get("model").String()
+		c.Request = c.Request.WithContext(WithOpenAIGuardianParentAffinity(c.Request.Context(), c, body, model))
 	}
-	if sessionID == "" {
+
+	isGrok := isGrokRequestContext(c)
+	sessionID := explicitOpenAIHeaderSessionID(c)
+	if sessionID == "" && isGrok {
+		sessionID = strings.TrimSpace(c.GetHeader(grokConversationIDHeader))
+	}
+	if sessionID != "" {
+		if isGrok {
+			sessionID = grokStickyAffinitySeed(sessionID, body)
+		}
+		currentHash, legacyHash := deriveOpenAISessionHashes(sessionID)
+		attachOpenAILegacySessionHashToGin(c, legacyHash)
+		return currentHash
+	}
+	if len(body) == 0 {
 		return ""
 	}
 
-	if isGrokRequestContext(c) {
-		sessionID = grokStickyAffinitySeed(sessionID, body)
+	currentHash, legacyHash := deriveOpenAIBodySessionHashes(body, isGrok)
+	if currentHash == "" {
+		return ""
 	}
-
-	currentHash, legacyHash := deriveOpenAISessionHashes(sessionID)
 	attachOpenAILegacySessionHashToGin(c, legacyHash)
 	return currentHash
 }
@@ -238,12 +251,10 @@ func (s *OpenAIGatewayService) SelectAccountForModelWithExclusions(ctx context.C
 // OpenAI-compatible providers separate from the native OpenAI pool. Unknown
 // values retain the historical fallback to OpenAI.
 func NormalizeOpenAICompatiblePlatform(platform string) string {
-	switch platform {
-	case PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo:
+	if domain.UsesOpenAIGateway(platform) {
 		return platform
-	default:
-		return PlatformOpenAI
 	}
+	return PlatformOpenAI
 }
 
 // Keep the internal call sites compact while retaining the exported helper for
@@ -316,9 +327,70 @@ func isOpenAICompatibleAccountEligibleForRequest(ctx context.Context, account *A
 }
 
 func isOpenAICompatibleAccountEligibleForRequestWithSettings(ctx context.Context, account *Account, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability, settings *SettingService) bool {
-	platform = normalizeOpenAICompatiblePlatform(platform)
-	if account == nil || account.Platform != platform || !account.IsOpenAICompatible() || !account.IsSchedulableForModelWithContext(ctx, requestedModel) {
+	if reason := openAICompatibleAccountEligibilityFailureReasonBeforeProfitWithSettings(ctx, account, platform, requestedModel, requireCompact, requiredCapability, settings); reason != "" {
 		return false
+	}
+	vetoed, _ := openAIProfitControlVetoReason(ctx, account)
+	return !vetoed
+}
+
+func openAICompatibleAccountEligibilityFailureReason(ctx context.Context, account *Account, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability) string {
+	if reason := openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx, account, platform, requestedModel, requireCompact, requiredCapability); reason != "" {
+		return reason
+	}
+	if vetoed, reason := openAIProfitControlVetoReason(ctx, account); vetoed {
+		return reason
+	}
+	return ""
+}
+
+func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Context, account *Account, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability) string {
+	return openAICompatibleAccountEligibilityFailureReasonBeforeProfitWithSettings(ctx, account, platform, requestedModel, requireCompact, requiredCapability, nil)
+}
+
+type openAICompositeCooldownMappingKey struct{}
+
+type openAICompositeCooldownMapping struct {
+	service *OpenAIGatewayService
+	groupID int64
+}
+
+func (s *OpenAIGatewayService) withOpenAICompositeCooldownMapping(ctx context.Context, groupID *int64) context.Context {
+	if !openAICompositePoolActive(ctx) || s == nil || s.channelService == nil || groupID == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, openAICompositeCooldownMappingKey{}, openAICompositeCooldownMapping{service: s, groupID: *groupID})
+}
+
+func openAICompositeCooldownModel(ctx context.Context, account *Account, requestedModel string) string {
+	mapping, ok := ctx.Value(openAICompositeCooldownMappingKey{}).(openAICompositeCooldownMapping)
+	if !ok || account == nil {
+		return requestedModel
+	}
+	platformCtx := WithResolvedTargetPlatform(ctx, account.Platform)
+	return mapping.service.ResolveChannelMapping(platformCtx, mapping.groupID, requestedModel).MappedModel
+}
+
+func openAICompatibleAccountEligibilityFailureReasonBeforeProfitWithSettings(ctx context.Context, account *Account, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability, settings *SettingService) string {
+	platform = normalizeOpenAICompatiblePlatform(platform)
+	if account == nil {
+		return "account_nil"
+	}
+	if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
+		if publicModel, modelOK := RequestedPublicModelFromContext(ctx); modelOK && !CompositeAccountMeetsClaimTier(ctx, account, publicModel) {
+			return "account_model_not_owned"
+		}
+	}
+	if !openAISchedulingPlatformMatchesAccount(ctx, account, platform) || !account.IsOpenAICompatible() {
+		return "platform_mismatch"
+	}
+	cooldownModel := openAICompositeCooldownModel(ctx, account, requestedModel)
+	if !account.IsSchedulableForModelWithContext(ctx, requestedModel) ||
+		(cooldownModel != requestedModel && !account.IsSchedulableForModelWithContext(ctx, cooldownModel)) {
+		if account.IsSchedulable() {
+			return "model_rate_limited"
+		}
+		return "not_schedulable"
 	}
 	if account.IsOpenAI() {
 		if paused, reason := shouldAutoPauseOpenAIAccountByQuota(ctx, account); paused {
@@ -330,7 +402,13 @@ func isOpenAICompatibleAccountEligibleForRequestWithSettings(ctx context.Context
 				"threshold", reason.threshold,
 				"utilization", reason.utilization,
 			)
-			return false
+			if reason.reason != "" {
+				return reason.reason
+			}
+			if reason.window != "" {
+				return "quota_auto_pause_" + reason.window
+			}
+			return "quota_auto_pause"
 		}
 	}
 	if account.IsGrok() {
@@ -341,28 +419,30 @@ func isOpenAICompatibleAccountEligibleForRequestWithSettings(ctx context.Context
 				"threshold", reason.threshold,
 				"utilization", reason.utilization,
 			)
-			return false
+			if reason.window != "" {
+				return "quota_auto_pause_" + reason.window
+			}
+			return "quota_auto_pause"
 		}
 	}
-	if requestedModel != "" && !grokModelSupportedBySettings(ctx, account, requestedModel, settings) {
-		return false
+	if requestedModel != "" && !openAISchedulingModelSupported(ctx, account, requestedModel, requireCompact) &&
+		(!account.IsGrok() || !grokModelSupportedBySettings(ctx, account, requestedModel, settings)) {
+		return "model_not_supported"
 	}
 	if !account.SupportsOpenAIEndpointCapability(requiredCapability) {
 		if account.IsGrok() && requiredCapability == OpenAIEndpointCapabilityGrokMediaGeneration {
 			_, reason := account.GrokMediaGenerationEligibility()
 			slog.Debug("grok_media_account_ineligible", "account_id", account.ID, "reason", reason)
 		}
-		return false
+		return "capability_mismatch"
 	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
-		return false
+		return "compact_unsupported"
 	}
-	// 分组利润控制：legacy 引擎的粘性/候选循环与 DB recheck 共用
-	// 本判定，任何 fallback 都不能把利润不合格账号重新放回候选。
-	if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
-		return false
+	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
+		return reason
 	}
-	return true
+	return ""
 }
 
 func grokModelSupportedBySettings(ctx context.Context, account *Account, requestedModel string, settings *SettingService) bool {
@@ -382,6 +462,7 @@ type openAIQuotaAutoPauseDecision struct {
 	window      string
 	threshold   float64
 	utilization float64
+	reason      string
 }
 
 func shouldAutoPauseGrokAccountByQuota(account *Account) (bool, openAIQuotaAutoPauseDecision) {
@@ -452,6 +533,37 @@ func shouldAutoPauseOpenAIAccountByQuota(ctx context.Context, account *Account) 
 	if account == nil || !account.IsOpenAI() {
 		return false, openAIQuotaAutoPauseDecision{}
 	}
+	now := time.Now()
+	var exempt5h, exempt7d bool
+	if config := ResolveOpenAIAutoResetCreditConfig(account); config.Enabled {
+		utilization5h, has5h := resolveOpenAIQuotaUtilization(account.Extra, "5h", now)
+		utilization7d, has7d := resolveOpenAIQuotaUtilization(account.Extra, "7d", now)
+		if !config.Disabled5h && has5h && utilization5h >= config.Threshold5h {
+			notifyOpenAIAutoResetFromScheduler(account.ID)
+			return true, openAIQuotaAutoPauseDecision{window: "5h", threshold: config.Threshold5h, utilization: utilization5h, reason: "quota_auto_reset_pending_5h"}
+		}
+		if !config.Disabled7d && has7d && utilization7d >= config.Threshold7d {
+			notifyOpenAIAutoResetFromScheduler(account.ID)
+			return true, openAIQuotaAutoPauseDecision{window: "7d", threshold: config.Threshold7d, utilization: utilization7d, reason: "quota_auto_reset_pending_7d"}
+		}
+		pause5h, pause7d := resolveOpenAIQuotaAutoPauseThresholds(ctx, account)
+		pauseReached5h := !resolveAccountExtraBool(account.Extra, "auto_pause_5h_disabled") && pause5h > 0 && has5h && utilization5h >= pause5h
+		pauseReached7d := !resolveAccountExtraBool(account.Extra, "auto_pause_7d_disabled") && pause7d > 0 && has7d && utilization7d >= pause7d
+		selected5h, selected7d := pauseReached5h && !config.Disabled5h, pauseReached7d && !config.Disabled7d
+		unsupportedWindowReached := (pauseReached5h && config.Disabled5h) || (pauseReached7d && config.Disabled7d)
+		if selected5h || selected7d {
+			state := openAIAutoResetStateFromExtra(account.Extra)
+			if state != nil && state.Status == OpenAIAutoResetStatusAvailable && state.AvailableCount > 0 && !openAIAutoResetStateStale(state, now) {
+				exempt5h, exempt7d = selected5h, selected7d
+			} else if !unsupportedWindowReached {
+				notifyOpenAIAutoResetFromScheduler(account.ID)
+				if selected5h {
+					return true, openAIQuotaAutoPauseDecision{window: "5h", threshold: pause5h, utilization: utilization5h, reason: "quota_auto_reset_credit_check_5h"}
+				}
+				return true, openAIQuotaAutoPauseDecision{window: "7d", threshold: pause7d, utilization: utilization7d, reason: "quota_auto_reset_credit_check_7d"}
+			}
+		}
+	}
 	if accountHasUsableOpenAICredits(account) {
 		return false, openAIQuotaAutoPauseDecision{}
 	}
@@ -463,13 +575,12 @@ func shouldAutoPauseOpenAIAccountByQuota(ctx context.Context, account *Account) 
 	disabled5h := resolveAccountExtraBool(account.Extra, "auto_pause_5h_disabled")
 	disabled7d := resolveAccountExtraBool(account.Extra, "auto_pause_7d_disabled")
 	threshold5h, threshold7d := resolveOpenAIQuotaAutoPauseThresholds(ctx, account)
-	now := time.Now()
-	if !disabled5h && threshold5h > 0 {
+	if !disabled5h && !exempt5h && threshold5h > 0 {
 		if utilization, ok := resolveOpenAIQuotaUtilization(account.Extra, "5h", now); ok && utilization >= threshold5h {
 			return true, openAIQuotaAutoPauseDecision{window: "5h", threshold: threshold5h, utilization: utilization}
 		}
 	}
-	if !disabled7d && threshold7d > 0 {
+	if !disabled7d && !exempt7d && threshold7d > 0 {
 		if utilization, ok := resolveOpenAIQuotaUtilization(account.Extra, "7d", now); ok && utilization >= threshold7d {
 			return true, openAIQuotaAutoPauseDecision{window: "7d", threshold: threshold7d, utilization: utilization}
 		}
@@ -573,15 +684,18 @@ func resolveOpenAIQuotaUtilization(extra map[string]any, window string, now time
 	if usedPercent <= 0 {
 		return 0, false
 	}
-	if openAIQuotaWindowReset(extra, window, now) {
-		return 0, false
-	}
-	// 快照过于陈旧（账号长期未收到流量刷新）时，不再据此暂停。放行后下一次响应头
-	// 会刷新快照实现自愈，避免账号在错误/过期的 used% 上被永久跳过（issue #2994）。
-	if openAICodexSnapshotStaleForPause(extra, now) {
+	if !openAIQuotaWindowSnapshotUsable(extra, window, now) {
 		return 0, false
 	}
 	return usedPercent / 100, true
+}
+
+// A known reset time takes precedence over snapshot age.
+func openAIQuotaWindowSnapshotUsable(extra map[string]any, window string, now time.Time) bool {
+	if resetAt, ok := openAICodexWindowResetAt(extra, window); ok {
+		return now.Before(resetAt)
+	}
+	return !openAICodexSnapshotStaleForPause(extra, now)
 }
 
 // openAICodexSnapshotStaleForPause reports whether the Codex usage snapshot is stale
@@ -686,6 +800,7 @@ func resolveOpenAIAccountUpstreamModelForRequest(account *Account, requestedMode
 }
 
 func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability, preferLowUpstreamRate bool) (*Account, error) {
+	ctx = s.withOpenAICompositeCooldownMapping(ctx, groupID)
 	platform = normalizeOpenAICompatiblePlatform(platform)
 	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
 		slog.Warn("channel pricing restriction blocked request",
@@ -724,7 +839,7 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.C
 		return nil, noAvailableOpenAISelectionError(requestedModel, compactBlocked, "")
 	}
 
-	hydrated, err := s.hydrateSelectedAccount(ctx, selected)
+	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, selected)
 	if err != nil {
 		return nil, err
 	}
@@ -768,9 +883,22 @@ func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID 
 	if _, excluded := excludedIDs[accountID]; excluded {
 		return nil
 	}
+	if pass, _ := ctx.Value(openAIImageSizePassCtxKey{}).(*openAIImageSizePass); pass != nil {
+		if _, queued := pass.queuedIDs[accountID]; queued {
+			return nil
+		}
+	}
+	ctx = withOpenAIImageSizeStickyAccount(ctx, accountID)
 
 	account, err := s.getSchedulableAccount(ctx, accountID)
-	if err != nil {
+	// (nil, nil) 合法（snapshot miss / 调度阈值暂停 / grok 额度耗尽）：
+	// 跳过 sticky 尝试、保留绑定，回落正常选号。
+	if err != nil || account == nil {
+		return nil
+	}
+	// composite pool denied 平台：sticky 账号只是暂时排除——不 delete（绑定保留），
+	// 不进入下方任何会清绑定的分支，直接回落其它候选。
+	if compositePoolPlatformDenied(ctx, account.Platform) {
 		return nil
 	}
 	// 检查账号是否需要清理粘性会话
@@ -926,6 +1054,7 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability OpenAIEndpointCapability, useUpstreamTokenCost bool) (*AccountSelectionResult, error) {
+	ctx = s.withOpenAICompositeCooldownMapping(ctx, groupID)
 	platform = normalizeOpenAICompatiblePlatform(platform)
 	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
 		slog.Warn("channel pricing restriction blocked request",
@@ -942,6 +1071,19 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 	if sessionHash != "" && s.cache != nil {
 		if accountID, err := s.getStickySessionAccountID(ctx, groupID, sessionHash); err == nil {
 			stickyAccountID = accountID
+		}
+	}
+	if stickyAccountID == 0 {
+		selection, err := s.selectOpenAIGuardianParentAccount(ctx, OpenAIAccountScheduleRequest{
+			GroupID:            groupID,
+			Platform:           platform,
+			RequestedModel:     requestedModel,
+			ExcludedIDs:        excludedIDs,
+			RequireCompact:     requireCompact,
+			RequiredCapability: requiredCapability,
+		})
+		if selection != nil || err != nil {
+			return selection, err
 		}
 	}
 	if s.concurrencyService == nil || !cfg.LoadBatchEnabled {
@@ -968,12 +1110,12 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 				if selectionSessionHash == "" && sessionHash != "" && !gatewayProfitControlGateActive(ctx) {
 					_ = s.setStickySessionAccountID(ctx, groupID, sessionHash, account.ID, s.openAIWSSessionStickyTTL())
 				}
-				return s.newAcquiredSelectionResult(ctx, account, result.ReleaseFunc)
+				return s.newAcquiredSelectionResult(ctx, groupID, account, result.ReleaseFunc)
 			}
 			if stickyAccountID > 0 && stickyAccountID == account.ID && s.concurrencyService != nil {
 				waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, account.ID)
 				if waitingCount < cfg.StickySessionMaxWaiting {
-					return s.newSelectionResult(ctx, account, false, nil, &AccountWaitPlan{
+					return s.newSelectionResult(ctx, groupID, account, false, nil, &AccountWaitPlan{
 						AccountID:      account.ID,
 						MaxConcurrency: account.Concurrency,
 						Timeout:        cfg.StickySessionWaitTimeout,
@@ -988,7 +1130,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			selectionSessionHash = ""
 			selectionStickyAccountID = 0
 		}
-		return s.newSelectionResult(ctx, firstWaitAccount, false, nil, &AccountWaitPlan{
+		return s.newSelectionResult(ctx, groupID, firstWaitAccount, false, nil, &AccountWaitPlan{
 			AccountID:      firstWaitAccount.ID,
 			MaxConcurrency: firstWaitAccount.Concurrency,
 			Timeout:        cfg.FallbackWaitTimeout,
@@ -1027,13 +1169,18 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			stickyAccountID = 0
 		}
 	}
-	if sessionHash != "" && stickyAccountID > 0 && !isExcluded(stickyAccountID) {
+	stickyQueued := false
+	if pass, _ := ctx.Value(openAIImageSizePassCtxKey{}).(*openAIImageSizePass); pass != nil {
+		_, stickyQueued = pass.queuedIDs[stickyAccountID]
+	}
+	if sessionHash != "" && stickyAccountID > 0 && !isExcluded(stickyAccountID) && !stickyQueued {
 		account, err := s.getSchedulableAccount(ctx, stickyAccountID)
 		if err == nil {
+			stickyCtx := withOpenAIImageSizeStickyAccount(ctx, stickyAccountID)
 			clearSticky := shouldClearStickySession(account, requestedModel)
-			eligible := !clearSticky && isOpenAICompatibleAccountEligibleForRequestWithSettings(ctx, account, platform, requestedModel, false, requiredCapability, s.settingService)
+			eligible := !clearSticky && isOpenAICompatibleAccountEligibleForRequestWithSettings(stickyCtx, account, platform, requestedModel, false, requiredCapability, s.settingService)
 			if eligible {
-				account = s.recheckSelectedOpenAIAccountFromDB(ctx, account, groupID, platform, requestedModel, requireCompact, requiredCapability)
+				account = s.recheckSelectedOpenAIAccountFromDB(stickyCtx, account, groupID, platform, requestedModel, requireCompact, requiredCapability)
 			}
 			if account == nil || clearSticky || !eligible || !s.openAIAccountMatchesSchedulingGroup(account, groupID) ||
 				s.isOpenAIAccountRequestRuntimeBlocked(account, requestedModel) ||
@@ -1043,7 +1190,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			} else {
 				result, acquireErr := s.tryAcquireAccountSlot(ctx, stickyAccountID, account.Concurrency)
 				if acquireErr == nil && result != nil && result.Acquired {
-					selection, selectErr := s.newAcquiredSelectionResult(ctx, account, result.ReleaseFunc)
+					selection, selectErr := s.newAcquiredSelectionResult(ctx, groupID, account, result.ReleaseFunc)
 					if selectErr != nil {
 						return nil, selectErr
 					}
@@ -1053,7 +1200,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 				waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, stickyAccountID)
 				if waitingCount < cfg.StickySessionMaxWaiting {
 					_ = s.refreshStickySessionTTL(ctx, groupID, sessionHash, s.openAIWSSessionStickyTTL())
-					return s.newSelectionResult(ctx, account, false, nil, &AccountWaitPlan{
+					return s.newSelectionResult(ctx, groupID, account, false, nil, &AccountWaitPlan{
 						AccountID:      stickyAccountID,
 						MaxConcurrency: account.Concurrency,
 						Timeout:        cfg.StickySessionWaitTimeout,
@@ -1081,25 +1228,38 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		return a
 	}
 	baseCandidateCount := 0
+	filterStats := openAISelectionFilterStats{pool: len(accounts)}
 	candidates := make([]*Account, 0, len(accounts))
 	for i := range accounts {
 		acc := &accounts[i]
 		if isExcluded(acc.ID) {
+			filterStats.exclude("excluded")
 			continue
 		}
 		// Scheduler snapshots can be temporarily stale (bucket rebuild is throttled);
 		// re-check schedulability here so recently rate-limited/overloaded accounts
 		// are not selected again before the bucket is rebuilt.
-		if !isOpenAICompatibleAccountEligibleForRequestWithSettings(ctx, acc, platform, requestedModel, false, requiredCapability, s.settingService) {
+		if reason := openAICompatibleAccountEligibilityFailureReasonBeforeProfitWithSettings(ctx, acc, platform, requestedModel, false, requiredCapability, s.settingService); reason != "" {
+			filterStats.exclude(reason)
+			if reason == "model_rate_limited" {
+				filterStats.excludeModelRateLimited(ctx, acc, requestedModel)
+			}
+			continue
+		}
+		if vetoed, reason := openAIProfitControlVetoReason(ctx, acc); vetoed {
+			filterStats.exclude(reason)
 			continue
 		}
 		if !parentHealthyForShadow(acc, parentLookupL2) {
+			filterStats.exclude("shadow_parent_unhealthy")
 			continue
 		}
 		if s.isOpenAIAccountRequestRuntimeBlocked(acc, requestedModel) {
+			filterStats.exclude("runtime_blocked")
 			continue
 		}
 		if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, acc, requestedModel, requireCompact) {
+			filterStats.exclude("channel_upstream_restricted")
 			continue
 		}
 		baseCandidateCount++
@@ -1111,7 +1271,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			recoveryCtx := withOpenAIAccountSelectionRecovery(ctx, recovered)
 			return s.selectAccountWithLoadAwareness(recoveryCtx, groupID, platform, sessionHash, requestedModel, excludedIDs, requireCompact, requiredCapability, useUpstreamTokenCost)
 		}
-		return nil, ErrNoAvailableAccounts
+		return nil, noAvailableOpenAISelectionError(requestedModel, false, filterStats.summary(""))
 	}
 	// ============ Layer 3: Load-aware selection ============
 	rateOrder := openAILegacyUpstreamRateOrder{}
@@ -1213,7 +1373,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			}
 			result, err := s.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
 			if err == nil && result != nil && result.Acquired {
-				selection, selectErr := s.newAcquiredSelectionResult(ctx, fresh, result.ReleaseFunc)
+				selection, selectErr := s.newAcquiredSelectionResult(ctx, groupID, fresh, result.ReleaseFunc)
 				if selectErr != nil {
 					return nil, true, selectErr
 				}
@@ -1271,7 +1431,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			}
 			result, err := s.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
 			if err == nil && result != nil && result.Acquired {
-				selection, selectErr := s.newAcquiredSelectionResult(ctx, fresh, result.ReleaseFunc)
+				selection, selectErr := s.newAcquiredSelectionResult(ctx, groupID, fresh, result.ReleaseFunc)
 				if selectErr != nil {
 					return nil, selectErr
 				}
@@ -1338,7 +1498,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact) {
 			continue
 		}
-		return s.newSelectionResult(ctx, fresh, false, nil, &AccountWaitPlan{
+		return s.newSelectionResult(ctx, groupID, fresh, false, nil, &AccountWaitPlan{
 			AccountID:      fresh.ID,
 			MaxConcurrency: fresh.Concurrency,
 			Timeout:        cfg.FallbackWaitTimeout,
@@ -1353,7 +1513,17 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
+	if openAICompositePoolActive(ctx) {
+		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+	}
+	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+}
+
+func (s *OpenAIGatewayService) listSchedulableAccountsSinglePlatform(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
 	platform = normalizeOpenAICompatiblePlatform(platform)
+	if compositePoolPlatformDenied(ctx, platform) {
+		return nil, nil
+	}
 	if accounts, ok := openAIAccountSelectionOverride(ctx); ok {
 		return s.filterOpenAISchedulablePool(ctx, platform, accounts), nil
 	}
@@ -1463,7 +1633,7 @@ func (s *OpenAIGatewayService) listSchedulableAccountsFromDatabase(ctx context.C
 	}
 	var accounts []Account
 	var err error
-	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	if s.cfg.UsesSharedSimpleModePool() {
 		accounts, err = s.accountRepo.ListSchedulableByPlatform(ctx, platform)
 	} else if groupID != nil {
 		accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
@@ -1599,10 +1769,10 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDB(ctx context.Co
 }
 
 func (s *OpenAIGatewayService) openAIAccountMatchesSchedulingGroup(account *Account, groupID *int64) bool {
-	if s != nil && s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	if s != nil && s.cfg.UsesSharedSimpleModePool() {
 		return account != nil
 	}
-	return openAIStickyAccountMatchesGroup(account, groupID)
+	return account.matchesSchedulingGroup(groupID)
 }
 
 func (s *OpenAIGatewayService) getSchedulableAccount(ctx context.Context, accountID int64) (*Account, error) {
@@ -1658,26 +1828,8 @@ func (s *OpenAIGatewayService) isOpenAIAccountBlockedBySchedulingThreshold(ctx c
 	return s.rateLimitService.ApplyAccountSchedulingThreshold(ctx, account)
 }
 
-func (s *OpenAIGatewayService) hydrateSelectedAccount(ctx context.Context, account *Account) (*Account, error) {
-	if account == nil {
-		return nil, nil
-	}
-	hydrated := account
-	if s.schedulerSnapshot != nil {
-		var err error
-		hydrated, err = s.schedulerSnapshot.GetAccount(ctx, account.ID)
-		if err != nil {
-			return nil, err
-		}
-		if hydrated == nil {
-			return nil, fmt.Errorf("selected openai account %d not found during hydration", account.ID)
-		}
-	}
-	return hydrated, nil
-}
-
-func (s *OpenAIGatewayService) newSelectionResult(ctx context.Context, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
-	hydrated, err := s.hydrateSelectedAccount(ctx, account)
+func (s *OpenAIGatewayService) newSelectionResult(ctx context.Context, groupID *int64, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
+	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, account)
 	if err != nil {
 		return nil, err
 	}
@@ -1706,8 +1858,8 @@ func (s *OpenAIGatewayService) newSelectionResultFromAccount(ctx context.Context
 	}), nil
 }
 
-func (s *OpenAIGatewayService) newAcquiredSelectionResult(ctx context.Context, account *Account, release func()) (*AccountSelectionResult, error) {
-	selection, err := s.newSelectionResult(ctx, account, true, release, nil)
+func (s *OpenAIGatewayService) newAcquiredSelectionResult(ctx context.Context, groupID *int64, account *Account, release func()) (*AccountSelectionResult, error) {
+	selection, err := s.newSelectionResult(ctx, groupID, account, true, release, nil)
 	if err != nil && release != nil {
 		release()
 	}

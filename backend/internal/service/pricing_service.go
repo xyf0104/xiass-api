@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -211,6 +212,7 @@ type LiteLLMModelPricing struct {
 	CacheCreationInputTokenCostAbove1hr float64 `json:"cache_creation_input_token_cost_above_1hr"`
 	CacheReadInputTokenCost             float64 `json:"cache_read_input_token_cost"`
 	CacheReadInputTokenCostPriority     float64 `json:"cache_read_input_token_cost_priority"`
+	CacheStorageCostPerTokenPerHour     float64 `json:"cache_storage_cost_per_token_per_hour"`
 	LongContextInputTokenThreshold      int     `json:"long_context_input_token_threshold,omitempty"`
 	LongContextInputCostMultiplier      float64 `json:"long_context_input_cost_multiplier,omitempty"`
 	LongContextOutputCostMultiplier     float64 `json:"long_context_output_cost_multiplier,omitempty"`
@@ -226,7 +228,8 @@ type LiteLLMModelPricing struct {
 	// TokenPricingAbsent 表示源数据中 input/output token 价格均缺失（仅有图片价）。
 	// 此类条目只可用于图片计费，token 计费必须回退到 fallback 或 fail-closed，
 	// 否则 token 流量会被按 $0 计费。零值（false）表示条目具备 token 价格。
-	TokenPricingAbsent bool `json:"-"`
+	TokenPricingAbsent     bool `json:"-"`
+	carbonIntroductoryRate bool
 }
 
 // PricingRemoteClient 远程价格数据获取接口
@@ -246,6 +249,7 @@ type LiteLLMRawEntry struct {
 	CacheCreationInputTokenCostAbove1hr *float64 `json:"cache_creation_input_token_cost_above_1hr"`
 	CacheReadInputTokenCost             *float64 `json:"cache_read_input_token_cost"`
 	CacheReadInputTokenCostPriority     *float64 `json:"cache_read_input_token_cost_priority"`
+	CacheStorageCostPerTokenPerHour     *float64 `json:"cache_storage_cost_per_token_per_hour"`
 	LongContextInputTokenThreshold      *int     `json:"long_context_input_token_threshold"`
 	LongContextInputCostMultiplier      *float64 `json:"long_context_input_cost_multiplier"`
 	LongContextOutputCostMultiplier     *float64 `json:"long_context_output_cost_multiplier"`
@@ -257,6 +261,7 @@ type LiteLLMRawEntry struct {
 	OutputCostPerImageToken             *float64 `json:"output_cost_per_image_token"`
 	InputCostPerImageToken              *float64 `json:"input_cost_per_image_token"`
 	CacheReadInputImageTokenCost        *float64 `json:"cache_read_input_image_token_cost"`
+	CarbonIntroductoryRate              bool     `json:"xiass_carbon_introductory_rate"`
 }
 
 // PricingService 动态价格服务
@@ -652,16 +657,17 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 
 		// 只保留有有效价格的条目
-		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.OutputCostPerImage == nil && entry.OutputCostPerImageToken == nil && entry.InputCostPerImageToken == nil && entry.CacheReadInputImageTokenCost == nil {
+		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.OutputCostPerImage == nil && entry.OutputCostPerImageToken == nil && entry.InputCostPerImageToken == nil && entry.CacheReadInputImageTokenCost == nil && entry.CacheStorageCostPerTokenPerHour == nil {
 			continue
 		}
 
 		pricing := &LiteLLMModelPricing{
-			LiteLLMProvider:       entry.LiteLLMProvider,
-			Mode:                  entry.Mode,
-			SupportsPromptCaching: entry.SupportsPromptCaching,
-			SupportsServiceTier:   entry.SupportsServiceTier,
-			TokenPricingAbsent:    entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil,
+			LiteLLMProvider:        entry.LiteLLMProvider,
+			Mode:                   entry.Mode,
+			SupportsPromptCaching:  entry.SupportsPromptCaching,
+			SupportsServiceTier:    entry.SupportsServiceTier,
+			TokenPricingAbsent:     entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil,
+			carbonIntroductoryRate: entry.CarbonIntroductoryRate,
 		}
 
 		if entry.InputCostPerToken != nil {
@@ -691,6 +697,9 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 		if entry.CacheReadInputTokenCostPriority != nil {
 			pricing.CacheReadInputTokenCostPriority = *entry.CacheReadInputTokenCostPriority
+		}
+		if entry.CacheStorageCostPerTokenPerHour != nil {
+			pricing.CacheStorageCostPerTokenPerHour = *entry.CacheStorageCostPerTokenPerHour
 		}
 		if entry.LongContextInputTokenThreshold != nil {
 			pricing.LongContextInputTokenThreshold = *entry.LongContextInputTokenThreshold
@@ -1164,7 +1173,7 @@ func (s *PricingService) GetModelPricingAt(modelName string, pricingAt time.Time
 			continue
 		}
 		if pricing, ok := s.pricingData[candidate]; ok {
-			return pricing
+			return applyCarbonCatalogPricingAt(pricing, pricingAt)
 		}
 	}
 
@@ -1189,7 +1198,13 @@ func (s *PricingService) GetModelPricingAt(modelName string, pricingAt time.Time
 
 	// 3. 尝试模糊匹配（去掉版本号后缀）
 	// claude-opus-4-5-20251101 -> claude-opus-4.5
+	// 基名为空（如 "qwen3.5:397b" 整段带 ":" 被剥光）时不做模糊匹配：空基名会与
+	// 价格表里所有同样剥光的条目（"ollama/llama2:13b" 等 $0 价）相等，按 map 遍历
+	// 顺序随机命中。
 	baseName := s.extractBaseName(lookupCandidates[0])
+	if baseName == "" {
+		return nil
+	}
 	for key, pricing := range s.pricingData {
 		keyBase := s.extractBaseName(strings.ToLower(key))
 		if keyBase == baseName {
@@ -1232,6 +1247,9 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 		}
 	}
 	baseName := s.extractBaseName(lookupCandidates[0])
+	if baseName == "" {
+		return nil
+	}
 	for key, pricing := range s.pricingData {
 		if s.extractBaseName(strings.ToLower(key)) == baseName {
 			return pricing
@@ -1243,6 +1261,10 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 // GetIdentifiedModelPricing returns pricing only when the catalog can identify
 // the model deterministically. It deliberately excludes family-name fallbacks.
 func (s *PricingService) GetIdentifiedModelPricing(modelName string) *LiteLLMModelPricing {
+	return s.getIdentifiedModelPricingAt(modelName, time.Now())
+}
+
+func (s *PricingService) getIdentifiedModelPricingAt(modelName string, pricingAt time.Time) *LiteLLMModelPricing {
 	if s == nil {
 		return nil
 	}
@@ -1253,7 +1275,7 @@ func (s *PricingService) GetIdentifiedModelPricing(modelName string) *LiteLLMMod
 		return nil
 	}
 	if pricing := s.lookupIdentifiedModelPricingLocked(s.buildModelLookupCandidates(modelLower)); pricing != nil {
-		return pricing
+		return applyCarbonCatalogPricingAt(pricing, pricingAt)
 	}
 	if normalizeModelNameForPricing(modelLower) == "gemini-4-hydrogen" {
 		return gemini4HydrogenFallbackPricing
@@ -1261,7 +1283,7 @@ func (s *PricingService) GetIdentifiedModelPricing(modelName string) *LiteLLMMod
 	if openai.GPT62ModelID(modelLower) != "" {
 		return s.matchOpenAIModel(modelLower)
 	}
-	return carbonFallbackPricingAt(modelLower, time.Now())
+	return carbonFallbackPricingAt(modelLower, pricingAt)
 }
 
 func (s *PricingService) buildModelLookupCandidates(modelLower string) []string {
@@ -1381,13 +1403,29 @@ func (s *PricingService) extractBaseName(model string) string {
 		if len(part) == 8 && isNumeric(part) {
 			continue
 		}
-		// 跳过版本号（如 v1:0）
+		// 跳过 Bedrock 版本号（如 v1:0）；非 Bedrock 的 ":tag"（如 3:675b、oss:120b、
+		// mini:free）属于具体型号标签，整段剥掉会把多段名压成无关基础模型（mistral-large、
+		// gpt、gpt-4o），此处返回空串交由二级确定性剥 tag 查价处理。
 		if strings.Contains(part, ":") {
-			continue
+			if isBedrockVersionSegment(part) {
+				continue
+			}
+			return ""
 		}
 		result = append(result, part)
 	}
 	return strings.Join(result, "-")
+}
+
+func isBedrockVersionSegment(part string) bool {
+	if len(part) < 4 || part[0] != 'v' {
+		return false
+	}
+	colon := strings.IndexByte(part, ':')
+	if colon <= 1 || colon == len(part)-1 {
+		return false
+	}
+	return isNumeric(part[1:colon]) && isNumeric(part[colon+1:])
 }
 
 // matchByModelFamily 基于模型系列匹配
@@ -1642,6 +1680,10 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		return openAIGPT54FallbackPricing
 	}
 
+	if isGPTImage26Model(model) {
+		return openAIGPTImage25FallbackPricing
+	}
+
 	for _, imageModel := range []string{"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
 		if model == imageModel || model == imageModel+"-2026-09-08" {
 			return openAIGPTImage25FallbackPricing
@@ -1729,18 +1771,24 @@ func (s *PricingService) getHashFilePath() string {
 	return filepath.Join(s.cfg.Pricing.DataDir, "model_pricing.sha256")
 }
 
-// ListModelNamesByProvider returns all model names in the catalog whose
-// LiteLLMProvider matches the given provider string (case-insensitive).
-// The returned slice is sorted alphabetically.
-func (s *PricingService) ListModelNamesByProvider(provider string) []string {
+// ListModelNamesForPlatform returns sorted catalog names for channel pricing sync.
+func (s *PricingService) ListModelNamesForPlatform(platform domain.PlatformSpec) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	provider = strings.ToLower(strings.TrimSpace(provider))
+	provider := strings.TrimSpace(platform.LiteLLMProvider)
 	names := make([]string, 0)
 	for name, p := range s.pricingData {
-		if strings.ToLower(p.LiteLLMProvider) == provider {
+		if strings.EqualFold(p.LiteLLMProvider, provider) {
 			names = append(names, name)
+			continue
+		}
+		// Antigravity also routes Gemini models. Their catalog entries can
+		// carry different provider labels (e.g. Gemini or Vertex AI).
+		if platform.ID == domain.PlatformAntigravity && strings.HasPrefix(name, "gemini-") {
+			if _, supported := domain.DefaultAntigravityModelMapping[name]; supported {
+				names = append(names, name)
+			}
 		}
 	}
 	sort.Strings(names)

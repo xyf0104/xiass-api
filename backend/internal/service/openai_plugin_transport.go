@@ -18,6 +18,9 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 			return response, err
 		}
 	}
+	if err := applyCodexRequestCompression(request, account); err != nil {
+		return nil, err
+	}
 	response, err := s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
 	observeOpenAICreditsResponse(s.accountRepo, expected, response)
 	return response, err

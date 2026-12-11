@@ -340,7 +340,7 @@ func TestResponseFidelityAudit_SSEErrorEventNamePreservesParam(t *testing.T) {
 	body := "event: error\ndata: {\"error\":{\"code\":\"invalid_request\",\"message\":\"bad tool parameter\",\"param\":\"tools.0.parameters\"}}\n\n" +
 		"data: [DONE]\n\n"
 	_, err := fidelityAuditHTTPService().handleStreamingResponse(context.Background(), fidelityAuditResponse(io.NopCloser(strings.NewReader(body))), c, fidelityAuditAccount(), time.Now(), "gpt-5.1", "gpt-5.1")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "upstream response failed: bad tool parameter")
 	var payload []byte
 	forEachOpenAISSEDataPayload(rec.Body.String(), func(data []byte) { payload = append([]byte(nil), data...) })
 	require.Equal(t, "error", gjson.GetBytes(payload, "type").String())

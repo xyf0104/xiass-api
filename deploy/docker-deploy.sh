@@ -72,12 +72,16 @@ main() {
         exit 1
     fi
 
+    # Keep failed downloads out of the deployment directory so they can be retried.
+    DOWNLOAD_DIR=$(mktemp -d)
+    trap 'rm -rf "$DOWNLOAD_DIR"' EXIT
+
     # Download docker-compose.local.yml and save as docker-compose.yml
     print_info "Downloading docker-compose.yml..."
     if command_exists curl; then
-        curl -sSL "${GITHUB_RAW_URL}/docker-compose.local.yml" -o docker-compose.yml
+        curl -fsSL "${GITHUB_RAW_URL}/docker-compose.local.yml" -o "$DOWNLOAD_DIR/docker-compose.yml"
     elif command_exists wget; then
-        wget -q "${GITHUB_RAW_URL}/docker-compose.local.yml" -O docker-compose.yml
+        wget -q "${GITHUB_RAW_URL}/docker-compose.local.yml" -O "$DOWNLOAD_DIR/docker-compose.yml"
     else
         print_error "Neither curl nor wget is installed. Please install one of them."
         exit 1
@@ -87,10 +91,12 @@ main() {
     # Download .env.example
     print_info "Downloading .env.example..."
     if command_exists curl; then
-        curl -sSL "${GITHUB_RAW_URL}/.env.example" -o .env.example
+        curl -fsSL "${GITHUB_RAW_URL}/.env.example" -o "$DOWNLOAD_DIR/.env.example"
     else
-        wget -q "${GITHUB_RAW_URL}/.env.example" -O .env.example
+        wget -q "${GITHUB_RAW_URL}/.env.example" -O "$DOWNLOAD_DIR/.env.example"
     fi
+    mv "$DOWNLOAD_DIR/docker-compose.yml" docker-compose.yml
+    mv "$DOWNLOAD_DIR/.env.example" .env.example
     print_success "Downloaded .env.example"
 
     # Generate .env file with auto-generated secrets

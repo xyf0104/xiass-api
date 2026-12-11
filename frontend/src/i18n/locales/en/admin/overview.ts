@@ -566,7 +566,7 @@ export default {
       usageScopeHint: 'Today and last-30-day charges for this user across all groups.',
       concurrencyScopeHint: 'Requests currently admitted into the system / user limit, including routing, waiting, and failover stages.',
       sortBy: 'Sort By',
-      sortCurrentPageOnly: 'Sorts current page only',
+      sortAllMatchingUsers: 'Sorts all matching users',
       noSubscription: 'No subscription',
       publicGroupCount: '+{count} public',
       exclusiveLabel: 'exclusive',
@@ -1184,6 +1184,8 @@ export default {
         }
       },
       codexModelsManifest: {
+        keepHiddenAutoModes: 'Keep modes hidden by default',
+        keepHiddenAutoModesHint: 'Preserve the visibility of upstream model modes that are hidden by default.',
         title: 'Pinned Accounts for Model Lists',
         hint: 'When enabled, ordinary model lists and Codex Model Manifest are discovered from the pinned accounts first, then merged and filtered using account mappings and the group model list. Rate-limited or overloaded pinned accounts are still used.',
         enable: 'Fetch model lists with specific accounts',
@@ -1211,6 +1213,7 @@ export default {
         matchType: 'Match',
         endpoint: 'Endpoint',
         targetPlatform: 'Target Platform',
+        candidatePlatforms: 'Candidate Platforms',
         upstreamModel: 'Upstream Model',
         upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. deepseek-v4-flash and deepseek-v4-pro each forwarded as-is); set a value to forward every matched request to that fixed model.',
         notes: 'Notes',
@@ -1243,6 +1246,8 @@ export default {
         },
         sources: {
           route: 'Route',
+          accountModel: 'Account Mapping',
+          accountPool: 'Account Pool',
           detector: 'Detector'
         }
       },

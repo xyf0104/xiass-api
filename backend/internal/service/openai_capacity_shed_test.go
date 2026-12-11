@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +106,71 @@ func TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthAccounts(t *testing.T) {
 			require.Zero(t, repo.tempUnschedCalls)
 		})
 	}
+}
+
+func TestOpenAIStreamCapacityShedLongRetryAfterSkipsSameAccountReplay(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, passthrough := range []bool{false, true} {
+		for _, tc := range []struct {
+			name            string
+			retryAfter      string
+			poolMode        bool
+			wantSameAccount bool
+			wantHint        time.Duration
+		}{
+			{name: "short_7s_oauth", retryAfter: "7", wantSameAccount: true, wantHint: 7 * time.Second},
+			{name: "long_315s_oauth_switches", retryAfter: "315", wantSameAccount: false, wantHint: 315 * time.Second},
+			{name: "long_315s_pool_keeps_retry", retryAfter: "315", poolMode: true, wantSameAccount: true, wantHint: 315 * time.Second},
+		} {
+			t.Run(fmt.Sprintf("passthrough=%t/%s", passthrough, tc.name), func(t *testing.T) {
+				svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}}
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				stream := strings.Join([]string{
+					"event: response.created",
+					`data: {"type":"response.created","response":{"id":"resp_1"}}`,
+					"",
+					"event: error",
+					fmt.Sprintf(`data: {"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later.","headers":{"retry-after":%q}}}`, tc.retryAfter),
+					"",
+				}, "\n")
+				resp := &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(stream)),
+				}
+				account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Name: "acc"}
+				if tc.poolMode {
+					account.Type = AccountTypeAPIKey
+					account.Credentials = map[string]any{"pool_mode": true}
+				}
+				var err error
+				if passthrough {
+					_, err = svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, account, time.Now(), "model", "model")
+				} else {
+					_, err = svc.handleStreamingResponse(c.Request.Context(), resp, c, account, time.Now(), "model", "model")
+				}
+				var failoverErr *UpstreamFailoverError
+				require.ErrorAs(t, err, &failoverErr)
+				require.True(t, failoverErr.RequestScopedTransient)
+				require.Equal(t, tc.wantSameAccount, failoverErr.RetryableOnSameAccount)
+				require.Equal(t, tc.wantHint, failoverErr.UpstreamRetryAfter)
+			})
+		}
+	}
+}
+
+func TestOpenAIOAuth429WrappedCapacityShedLongRetryAfterSkipsDeadlineWindow(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 921, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	payload := []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"slow_down","message":"Our servers are currently overloaded. Please try again later.","headers":{"retry-after":"315"}}}`)
+	err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, nil, payload, "Our servers are currently overloaded. Please try again later.", false, false)
+
+	require.True(t, err.RequestScopedTransient)
+	require.False(t, err.RetryableOnSameAccount)
+	require.True(t, err.SameAccountRetryDeadline.IsZero())
+	require.Equal(t, 315*time.Second, err.UpstreamRetryAfter)
 }
 
 // 上游降载的真实序列是「event: error → event: response.failed」。error 帧不算
@@ -339,9 +405,88 @@ func TestOpenAIStreamProcessingFailureAfterOutputIsRecorded(t *testing.T) {
 			require.True(t, ok)
 			require.NotEmpty(t, events)
 			event := events[len(events)-1]
-			require.Equal(t, "stream_failed", event.Kind)
+			require.Equal(t, "stream_failed_after_output", event.Kind)
 			require.Equal(t, "rid-processing-failure", event.UpstreamRequestID)
 			require.Contains(t, event.Message, "An error occurred while processing your request")
+		})
+	}
+}
+
+// 真实降载序列里上游可能只推 event: error 就直接断流。该帧在 Codex 账号上会被
+// 抑制并在 EOF 合成 response.failed，在 API-key 账号上则原样转发；两种情况下
+// 都必须留下 stream_failed_after_output 运维记录，且保留原始错误体。
+func TestOpenAIStreamBareErrorAfterOutputIsRecorded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stream := strings.Join([]string{
+		"event: response.created",
+		`data: {"type":"response.created","response":{"id":"resp_bare_capacity"}}`,
+		"",
+		"event: response.output_text.delta",
+		`data: {"type":"response.output_text.delta","delta":"partial"}`,
+		"",
+		"event: error",
+		`data: {"type":"error","error":{"type":"invalid_request_error","message":"Selected model is at capacity. Please try a different model."},"sequence_number":2}`,
+		"",
+	}, "\n")
+
+	tests := []struct {
+		name             string
+		passthrough      bool
+		accountType      string
+		wantsSynthesized bool
+	}{
+		{name: "native OAuth synthesizes terminal failure", accountType: AccountTypeOAuth, wantsSynthesized: true},
+		{name: "passthrough OAuth synthesizes terminal failure", passthrough: true, accountType: AccountTypeOAuth, wantsSynthesized: true},
+		// API-key accounts do not use the Codex terminal synthesis; the bare error
+		// frame is forwarded as-is and has to be recorded when it is seen.
+		{name: "native API key records forwarded error", accountType: AccountTypeAPIKey},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(stream)),
+				Header:     http.Header{"X-Request-Id": []string{"rid-bare-capacity-after-output"}},
+			}
+			account := &Account{ID: 42, Platform: PlatformOpenAI, Type: tt.accountType, Name: "codex-account"}
+
+			var err error
+			if tt.passthrough {
+				_, err = svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, account, time.Now(), "gpt-5.6-terra", "gpt-5.6-terra")
+			} else {
+				_, err = svc.handleStreamingResponse(c.Request.Context(), resp, c, account, time.Now(), "gpt-5.6-terra", "gpt-5.6-terra")
+			}
+
+			require.Error(t, err)
+			var failoverErr *UpstreamFailoverError
+			require.False(t, errors.As(err, &failoverErr), "post-output failures must not fail over")
+			body := rec.Body.String()
+			require.Contains(t, body, "partial")
+			if tt.wantsSynthesized {
+				require.NotContains(t, body, "event: error")
+				require.Equal(t, 1, strings.Count(body, "event: response.failed"))
+			} else {
+				require.Contains(t, body, "event: error")
+				require.NotContains(t, body, "event: response.failed")
+			}
+			require.Contains(t, body, "Selected model is at capacity")
+
+			rawEvents, ok := c.Get(OpsUpstreamErrorsKey)
+			require.True(t, ok)
+			events, ok := rawEvents.([]*OpsUpstreamErrorEvent)
+			require.True(t, ok)
+			require.Len(t, events, 1, "one post-output failure must produce exactly one ops record")
+			event := events[0]
+			require.Equal(t, "stream_failed_after_output", event.Kind)
+			require.Equal(t, "rid-bare-capacity-after-output", event.UpstreamRequestID)
+			require.Equal(t, int64(42), event.AccountID)
+			require.Equal(t, http.StatusBadGateway, event.UpstreamStatusCode)
+			require.Contains(t, event.Message, "Selected model is at capacity")
 		})
 	}
 }
@@ -350,10 +495,11 @@ func TestOpenAIStreamProcessingFailureAfterOutputIsRecorded(t *testing.T) {
 // 依赖其原码解析重试延时）必须原样保留。
 func TestSanitizeOpenAICapacityShedErrorCodeForClient(t *testing.T) {
 	cases := []struct {
-		name        string
-		payload     string
-		wantChanged bool
-		wantContain string
+		name           string
+		payload        string
+		wantChanged    bool
+		wantContain    string
+		wantNotContain []string
 	}{
 		{
 			name:        "failed事件嵌套code改写",
@@ -412,6 +558,9 @@ func TestSanitizeOpenAICapacityShedErrorCodeForClient(t *testing.T) {
 			if changed {
 				require.NotContains(t, string(out), "server_is_overloaded")
 				require.NotContains(t, string(out), "slow_down")
+			}
+			for _, forbidden := range tc.wantNotContain {
+				require.NotContains(t, string(out), forbidden)
 			}
 		})
 	}

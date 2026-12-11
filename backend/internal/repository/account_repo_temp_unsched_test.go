@@ -258,6 +258,7 @@ func TestAccountRepository_UpdateGrokOAuthCredentialsIfUnchanged_UsesExactAttemp
 	require.Contains(t, normalized, "proxy_id IS NOT DISTINCT FROM $6")
 	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
 	require.Len(t, exec.execArgs[0], 7)
+	require.Equal(t, service.PlatformGrok, exec.execArgs[0][2])
 	require.Equal(t, &proxyID, exec.execArgs[0][5])
 }
 

@@ -183,6 +183,7 @@ type SettingService struct {
 	weekendDiscountMu                  sync.Mutex
 	weekendDiscountCache               *cachedWeekendDiscount
 	settingRepo                        SettingRepository
+	scopedAdminKeyRepo                 ScopedAdminKeyRepository
 	defaultSubGroupReader              DefaultSubscriptionGroupReader
 	proxyRepo                          ProxyRepository // for resolving websearch provider proxy URLs
 	cfg                                *config.Config

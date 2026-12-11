@@ -75,6 +75,74 @@ func cnProviderResponseIndicatesInsufficientBalance(body []byte) bool {
 		strings.Contains(s, "no enough balance")
 }
 
+const cnFrequencyLimitQuotaGuardPercent = 90
+
+var cnFrequencyLimitMarkers = []string{
+	"速率限制", "请求频率", "访问频率", "请求过于频繁", "请求太频繁",
+	"too many requests", "rate limit exceeded", "rate_limit_exceeded",
+	"ratelimit exceeded", "访问量过大",
+}
+
+var cnQuotaExhaustionMarkers = []string{
+	"额度", "已用尽", "用完", "quota", "usage limit", "insufficient", "balance",
+}
+
+func cnProviderResponseIndicatesFrequencyLimit(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	bodyLower := strings.ToLower(string(body))
+	matched := false
+	for _, marker := range cnFrequencyLimitMarkers {
+		if strings.Contains(bodyLower, marker) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	for _, marker := range cnQuotaExhaustionMarkers {
+		if strings.Contains(bodyLower, marker) {
+			return false
+		}
+	}
+	return true
+}
+
+func cnQuotaHasMonthlyWindow(provider string) bool {
+	switch provider {
+	case PlatformOpenCodeGo, PlatformCommandCode, PlatformKimi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Missing quota snapshots retain the existing window-based cooldown.
+func cnProviderQuotaSnapshotNearExhausted(account *Account, percent float64) bool {
+	if account == nil || len(account.Extra) == 0 {
+		return true
+	}
+	provider := account.Platform
+	suffixes := []string{cnExtraSuffix5hUsed, cnExtraSuffixWeeklyUsed}
+	if cnQuotaHasMonthlyWindow(provider) {
+		suffixes = append(suffixes, cnExtraSuffixMonthlyUsed)
+	}
+	seen := false
+	for _, suffix := range suffixes {
+		raw, ok := account.Extra[cnExtraKey(provider, suffix)]
+		if !ok {
+			continue
+		}
+		seen = true
+		if schedulingPercentValue(raw) >= percent {
+			return true
+		}
+	}
+	return !seen
+}
+
 // handleCNProviderInsufficientBalance 把余额不足标记为可恢复的临时停调：
 // 写入 balance_low 快照 + SetTempUnschedulable 一个余额检测周期，
 // 由周期任务在余额恢复后清除。返回前已通知调度阻塞。
@@ -196,6 +264,12 @@ func (s *RateLimitService) applyCNProviderReactive429(
 	if cnProviderResponseIndicatesInsufficientBalance(responseBody) {
 		s.handleCNProviderInsufficientBalance(ctx, account, extractUpstreamErrorMessage(responseBody))
 		return true
+	}
+	if account.IsCodingPlan() && cnProviderResponseIndicatesFrequencyLimit(responseBody) &&
+		!cnProviderQuotaSnapshotNearExhausted(account, cnFrequencyLimitQuotaGuardPercent) {
+		slog.Info("cn_coding_plan_frequency_429",
+			"account_id", account.ID, "platform", account.Platform, "handling", "short_429_cooldown")
+		return false
 	}
 	// 2) Coding Plan 窗口耗尽：冷却到快照中最早的窗口重置点（见
 	// cnProviderQuotaSnapshotReset：429 多由 5h 窗口触发，取较早点避免过度停调）。

@@ -21,17 +21,18 @@ func TestAntigravityCompatCommittedNoContent(t *testing.T) {
 				notifier := &antigravityCompatNotifyingWriter{ResponseWriter: c.Writer, wrote: make(chan struct{}, 1)}
 				c.Writer = notifier
 				reader, pipeWriter := io.Pipe()
-				defer reader.Close()
-				defer pipeWriter.Close()
+				defer func() { _ = reader.Close() }()
+				defer func() { _ = pipeWriter.Close() }()
 				resp := &http.Response{StatusCode: http.StatusOK, Body: reader}
 				var adapter antigravityCompatStreamAdapter = newAntigravityResponsesStreamAdapter("test-model", nil)
 				if protocol == "chat" {
 					adapter = newAntigravityChatStreamAdapter("test-model", false)
 				}
 				interval, maxWait := 10*time.Millisecond, time.Second
-				if outcome == "empty before keepalive" {
+				switch outcome {
+				case "empty before keepalive":
 					interval = time.Second
-				} else if outcome == "timeout after keepalive" {
+				case "timeout after keepalive":
 					maxWait = 100 * time.Millisecond
 				}
 				done := make(chan error, 1)

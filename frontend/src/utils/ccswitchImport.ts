@@ -3,7 +3,7 @@ import type { GroupPlatform } from '@/types'
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-5.5'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'gemini' | 'codex-http' | 'codex-websocket'
 
 export interface CcSwitchImportConfig {
   app: string
@@ -78,6 +78,21 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
 
   if (config.model) {
     entries.splice(2, 0, ['model', config.model])
+  }
+
+  if (config.app === 'codex') {
+    const toml = `model_provider = "xiass"
+model = "${config.model}"
+
+[model_providers.xiass]
+name = ${JSON.stringify(input.providerName)}
+base_url = ${JSON.stringify(config.endpoint)}
+wire_api = "responses"
+requires_openai_auth = true
+supports_websockets = ${input.clientType === 'codex-websocket'}`
+    const bytes = new TextEncoder().encode(JSON.stringify({ config: toml }))
+    const encodedConfig = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))
+    entries.push(['config', encodedConfig])
   }
 
   return `ccswitch://v1/import?${new URLSearchParams(entries).toString()}`

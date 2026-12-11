@@ -721,13 +721,21 @@ func matchModelsDevProvider(registry map[string]modelsDevProvider, accountBaseUR
 		return best, true
 	}
 
-	// Some registry entries omit api. Only the exact first-party OpenAI host may
-	// use the provider ID fallback; custom compatible hosts never inherit it.
-	if accountURL.Hostname() == "api.openai.com" && strings.TrimRight(accountURL.Path, "/") == "" {
-		provider, found := registry["openai"]
+	// Some registry entries omit api. Restrict ID fallback to first-party hosts.
+	providerID := ""
+	if strings.TrimRight(accountURL.Path, "/") == "" {
+		switch accountURL.Hostname() {
+		case "api.openai.com":
+			providerID = "openai"
+		case "ollama.com", "www.ollama.com":
+			providerID = "ollama-cloud"
+		}
+	}
+	if providerID != "" {
+		provider, found := registry[providerID]
 		if found && len(provider.Models) > 0 {
 			if strings.TrimSpace(provider.ID) == "" {
-				provider.ID = "openai"
+				provider.ID = providerID
 			}
 			return provider, true
 		}

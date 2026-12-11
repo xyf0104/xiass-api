@@ -28,16 +28,25 @@ const (
 	PlatformDeepseek    = "deepseek" // DeepSeek
 	PlatformMiniMax     = "minimax"  // MiniMax
 	PlatformOpenCodeGo  = "opencode_go"
+	PlatformTypeSafe    = "typesafe"
+	PlatformCommandCode = "command_code"
+	PlatformCline       = "cline"
+	PlatformOllamaCloud = "ollama_cloud"
 	PlatformComposite   = "composite"
 )
 
 // Account mode constants 区分国产供应商的「按量付费（余额）」与「Coding Plan」两种接入方式。
 // 存储于 credentials["account_mode"]，决定 base_url 预设与额度监控方式。
+// ollama_cloud 的两代额度语义同存于此键：legacy 是 5h/7d 滚动窗口（与 Go 订阅同类，
+// 受阈值停调保护）；credits 是 2026-08-31 新定价后的月度美元信用池（无滚动窗口，
+// 用完不硬停，不走阈值停调）。
 const (
-	AccountModePayG   = "payg"
-	AccountModeCoding = "coding"
-	AccountModeZen    = "zen"
-	AccountModeGo     = "go"
+	AccountModePayG          = "payg"
+	AccountModeCoding        = "coding"
+	AccountModeZen           = "zen"
+	AccountModeGo            = "go"
+	AccountModeOllamaLegacy  = "ollama_legacy"
+	AccountModeOllamaCredits = "ollama_credits"
 )
 
 // API protocol constants 国产供应商的上游 API 协议维度。存储于

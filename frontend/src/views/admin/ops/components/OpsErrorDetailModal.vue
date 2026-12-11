@@ -28,17 +28,22 @@
           </div>
         </div>
 
-        <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+        <div
+          v-if="!isUpstreamError(detail) || (errorType !== 'upstream' && (detail.user_email || detail.user_id != null))"
+          class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900"
+        >
           <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
-            {{ isUpstreamError(detail) ? t('admin.ops.errorDetail.account') : t('admin.ops.errorDetail.user') }}
+            {{ t('admin.ops.errorDetail.user') }}
           </div>
           <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-            <template v-if="isUpstreamError(detail)">
-              {{ detail.account_name || (detail.account_id != null ? String(detail.account_id) : '—') }}
-            </template>
-            <template v-else>
-              {{ detail.user_email || (detail.user_id != null ? String(detail.user_id) : '—') }}
-            </template>
+            {{ detail.user_email || (detail.user_id != null ? String(detail.user_id) : '—') }}
+          </div>
+        </div>
+
+        <div v-if="isUpstreamError(detail)" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.account') }}</div>
+          <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
+            {{ detail.account_name || (detail.account_id != null ? String(detail.account_id) : '—') }}
           </div>
         </div>
 
@@ -101,9 +106,14 @@
         </div>
 
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.upstreamStatus') }}</div>
+          <div class="mt-1 text-sm">{{ detail.upstream_status_code ?? '—' }}</div>
+        </div>
+
+        <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
           <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.message') }}</div>
-          <div class="mt-1 truncate text-sm font-medium text-gray-900 dark:text-white" :title="detail.message">
-            {{ detail.message || '—' }}
+          <div class="mt-1 break-words text-sm font-medium text-gray-900 dark:text-white" :title="rootCauseMessage">
+            {{ rootCauseMessage || '—' }}
           </div>
         </div>
 
@@ -116,10 +126,29 @@
 
       </div>
 
-      <!-- Response content (client request -> error_body; upstream -> upstream_error_detail/message) -->
+      <div v-if="rootCauseMessage" class="rounded-xl bg-amber-50 p-6 dark:bg-amber-900/10">
+        <h3 class="text-sm font-black text-amber-900 dark:text-amber-200">{{ t('admin.ops.errorDetail.rootCause') }}</h3>
+        <div class="mt-3 break-words text-sm">{{ rootCauseMessage }}</div>
+      </div>
+      <div v-if="reportedHeaderGroups.length" class="rounded-xl bg-gray-50 p-6 dark:bg-dark-900" data-testid="error-detail-reported-headers">
+        <h3 class="text-sm font-black">{{ t('admin.ops.errorDetail.reportedHeaders.title') }}</h3>
+        <p class="mt-1 text-xs">{{ t('admin.ops.errorDetail.reportedHeaders.hint') }}</p>
+        <div v-for="group in reportedHeaderGroups" :key="group.key" class="mt-3">
+          <div v-if="group.accountName || group.accountId != null">{{ group.accountName || '—' }} <span v-if="group.accountId != null">#{{ group.accountId }}</span></div>
+          <div v-for="header in group.headers" :key="header.name" class="flex items-center gap-3 py-2">
+            <span class="break-all font-mono text-xs">{{ header.name }}</span>
+            <span class="min-w-0 flex-1 break-all font-mono text-sm">{{ header.value }}</span>
+            <button type="button" class="text-primary-700" @click="copyReportedHeader(header.name, header.value)">{{ t('admin.ops.errorDetail.reportedHeaders.copy') }}</button>
+          </div>
+        </div>
+      </div>
       <div class="rounded-xl bg-gray-50 p-6 dark:bg-dark-900">
-        <h3 class="text-sm font-black uppercase tracking-wider text-gray-900 dark:text-white">{{ t('admin.ops.errorDetail.responseBody') }}</h3>
-        <pre class="mt-4 max-h-[520px] overflow-auto rounded-xl border border-gray-200 bg-white p-4 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-100"><code>{{ prettyJSON(primaryResponseBody || '') }}</code></pre>
+        <h3 class="text-sm font-black uppercase tracking-wider text-gray-900 dark:text-white">{{ t('admin.ops.errorDetail.diagnosticPayloads') }}</h3>
+        <div v-if="!diagnosticPayloadSections.length" class="mt-4 text-sm">{{ t('common.noData') }}</div>
+        <div v-for="section in diagnosticPayloadSections" :key="section.key" class="mt-4">
+          <div class="mb-2 text-xs font-bold">{{ t(`admin.ops.errorDetail.payloads.${section.key}`) }}</div>
+          <pre class="max-h-[520px] overflow-auto rounded-xl border border-gray-200 bg-white p-4 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-100"><code>{{ prettyJSON(section.value) }}</code></pre>
+        </div>
       </div>
 
       <!-- Upstream errors list (only for request errors) -->
@@ -203,7 +232,8 @@ import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores'
 import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
 import { formatDateTime } from '@/utils/format'
-import { resolvePrimaryResponseBody, resolveUpstreamPayload } from '../utils/errorDetailResponse'
+import { useClipboard } from '@/composables/useClipboard'
+import { extractReportedHeaderGroups, resolveUpstreamPayload } from '../utils/errorDetailResponse'
 
 interface Props {
   show: boolean
@@ -228,9 +258,30 @@ const showUpstreamList = computed(() => props.errorType === 'request')
 
 const requestId = computed(() => detail.value?.request_id || detail.value?.client_request_id || '')
 
-const primaryResponseBody = computed(() => {
-  return resolvePrimaryResponseBody(detail.value, props.errorType)
+function meaningfulPayload(candidate: unknown): string {
+  const value = String(candidate || '').trim()
+  return !value || value === '[]' || value === '{}' || value.toLowerCase() === 'null' ? '' : value
+}
+const rootCauseMessage = computed(() => {
+  const current = detail.value
+  return current ? [current.upstream_error_message, current.upstream_error_detail, current.message, current.error_body].map(meaningfulPayload).find(Boolean) || '' : ''
 })
+const diagnosticPayloadSections = computed(() => {
+  const current = detail.value
+  if (!current) return []
+  const candidates = [
+    { key: 'client', value: meaningfulPayload(current.error_body) },
+    { key: 'upstream_message', value: meaningfulPayload(current.upstream_error_message) },
+    { key: 'upstream_detail', value: meaningfulPayload(current.upstream_error_detail) },
+    { key: 'upstream_events', value: meaningfulPayload(current.upstream_errors) }
+  ]
+  return candidates.filter((section, index) => section.value && candidates.findIndex(candidate => candidate.value === section.value) === index)
+})
+const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(detail.value?.upstream_errors))
+const { copyToClipboard } = useClipboard()
+function copyReportedHeader(name: string, value: string) {
+  void copyToClipboard(`${name}: ${value}`, t('admin.ops.errorDetail.reportedHeaders.copied'))
+}
 
 
 

@@ -17,7 +17,7 @@ export function buildCodexModelsManifestUrl(
   clientVersion = DEFAULT_CODEX_CLIENT_VERSION
 ): string {
   const url = normalizeCodexBaseUrl(baseUrl)
-  const params = new URLSearchParams({ client_version: clientVersion })
+  const params = new URLSearchParams({ client_version: clientVersion, format: 'codex' })
   return `${url}/models?${params.toString()}`
 }
 

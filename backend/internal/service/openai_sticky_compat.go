@@ -169,6 +169,9 @@ func (s *OpenAIGatewayService) validateOpenAIStickyCandidate(ctx context.Context
 }
 
 func (s *OpenAIGatewayService) setStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string, accountID int64, ttl time.Duration) error {
+	if openAIImageSizeSpilloverPass(ctx) {
+		return nil
+	}
 	if s == nil || s.cache == nil || accountID <= 0 {
 		return nil
 	}

@@ -454,9 +454,17 @@ func TestOpenAIAutoResetManualHTTPRefusalVersusAmbiguousResult(t *testing.T) {
 			tokenCache := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "synthetic"}}
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				require.Equal(t, http.MethodPost, r.Method)
 				w.Header().Set("content-type", "application/json")
+				if r.Method == http.MethodGet && r.URL.Path == manualResetCreditsPath {
+					_, _ = w.Write([]byte(`{"available_count":1,"credits":[{"id":"synthetic-credit","expires_at":"2099-01-01T00:00:00Z"}]}`))
+					return
+				}
+				if r.Method != http.MethodPost || r.URL.Path != manualResetConsumePath {
+					t.Errorf("unexpected reset request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				calls++
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"error":"synthetic rejection"}`))
 			}))

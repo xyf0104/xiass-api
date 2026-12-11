@@ -2,6 +2,31 @@ package xai
 
 import "testing"
 
+func TestModelMappingWithOptionsKeepsExplicitModels(t *testing.T) {
+	t.Parallel()
+	mapping := ModelMappingWithOptions(ModelMappingOptions{
+		DefaultText:          "grok-4.7",
+		EnableCrossClientMap: true,
+	})
+	for source, want := range map[string]string{
+		"grok":         "grok-4.7",
+		"grok-4.5":     "grok-4.5",
+		"xai/grok-4.5": "grok-4.5",
+		"gpt-*":        "grok-4.7",
+		"claude-*":     "grok-4.7",
+	} {
+		if got := mapping[source]; got != want {
+			t.Errorf("mapping[%q] = %q, want %q", source, got, want)
+		}
+	}
+	if _, ok := mapping["xai/xai/grok"]; ok {
+		t.Fatal("mapping contains a recursively prefixed alias")
+	}
+	if _, ok := ModelMappingWithOptions(ModelMappingOptions{})["claude-*"]; ok {
+		t.Fatal("cross-client aliases must be explicitly enabled")
+	}
+}
+
 func TestStripGrokProviderPrefix(t *testing.T) {
 	t.Parallel()
 
@@ -78,6 +103,7 @@ func TestDefaultModelsIncludeGrok47AndPreserveExistingCatalog(t *testing.T) {
 		"grok-4.20-multi-agent-0309",
 		"grok-imagine",
 		"grok-imagine-image",
+		DefaultImagineImage20Model,
 		"grok-imagine-image-quality",
 		"grok-imagine-edit",
 		"grok-imagine-video",
@@ -95,12 +121,16 @@ func TestDefaultModelsIncludeGrok47AndPreserveExistingCatalog(t *testing.T) {
 
 	mapping := DefaultModelMapping()
 	for source, want := range map[string]string{
-		"grok-4.7":        "grok-4.7",
-		"grok-4.7-latest": "grok-4.7",
-		"grok":            "grok-4.5",
-		"grok-latest":     "grok-4.5",
-		"grok-build":      "grok-build-0.1",
-		"grok-composer":   "grok-composer-2.5-fast",
+		"grok-4.7":                           "grok-4.7",
+		"grok-4.7-latest":                    "grok-4.7",
+		"grok":                               "grok-4.5",
+		"grok-latest":                        "grok-4.5",
+		"grok-build":                         "grok-build-0.1",
+		"grok-composer":                      "grok-composer-2.5-fast",
+		DefaultImagineImage20Model:           DefaultImagineImage20Model,
+		"xai/" + DefaultImagineImage20Model:  DefaultImagineImage20Model,
+		"x-ai/" + DefaultImagineImage20Model: DefaultImagineImage20Model,
+		"grok/" + DefaultImagineImage20Model: DefaultImagineImage20Model,
 	} {
 		if got := mapping[source]; got != want {
 			t.Errorf("DefaultModelMapping()[%q] = %q, want %q", source, got, want)

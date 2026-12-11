@@ -343,6 +343,21 @@ export default {
         phase: '阶段',
         status: '状态码',
         message: '消息',
+        upstreamStatus: '上游状态码',
+        rootCause: '根本原因',
+        diagnosticPayloads: '诊断详情',
+        reportedHeaders: {
+          title: '上报的请求头',
+          hint: '上游上报的请求头，用于排查问题',
+          copy: '复制',
+          copied: '请求头已复制'
+        },
+        payloads: {
+          client: '客户端响应',
+          upstream_message: '上游消息',
+          upstream_detail: '上游详情',
+          upstream_events: '上游事件'
+        },
         basicInfo: '基本信息',
         platform: '平台',
         model: '模型',

@@ -3,6 +3,7 @@ package antigravity
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -10,8 +11,63 @@ import (
 	"time"
 )
 
+var ErrMalformedFunctionCall = errors.New("upstream returned MALFORMED_FUNCTION_CALL")
+
+var ErrInvalidOutputWithoutContent = errors.New("upstream finished with an invalid-output reason and no content")
+
+var refusalFinishReasons = map[string]bool{
+	"SAFETY":             true,
+	"PROHIBITED_CONTENT": true,
+	"SPII":               true,
+	"BLOCKLIST":          true,
+	"IMAGE_SAFETY":       true,
+	"RECITATION":         true,
+}
+
+var invalidOutputFinishReasons = map[string]bool{
+	"MALFORMED_FUNCTION_CALL": true,
+	"UNEXPECTED_TOOL_CALL":    true,
+	"TOO_MANY_TOOL_CALLS":     true,
+	"MALFORMED_RESPONSE":      true,
+}
+
+func hasVisibleContent(blocks []ClaudeContentItem) bool {
+	for _, block := range blocks {
+		if block.Type == "text" || block.Type == "tool_use" {
+			return true
+		}
+	}
+	return false
+}
+
+func claudeStopReason(finishReason string, usedTool bool) string {
+	switch {
+	case refusalFinishReasons[finishReason]:
+		return "refusal"
+	case usedTool:
+		return "tool_use"
+	case finishReason == "MAX_TOKENS":
+		return "max_tokens"
+	default:
+		return "end_turn"
+	}
+}
+
+// ResponseTransformOptions configures Gemini-to-Claude response conversion.
+type ResponseTransformOptions struct {
+	// ThinkingSignaturePrefix applies only to thinking blocks.
+	ThinkingSignaturePrefix string
+	// DropTextSignatures keeps thinking and tool signatures intact.
+	DropTextSignatures bool
+}
+
 // TransformGeminiToClaude 将 Gemini 响应转换为 Claude 格式（非流式）
 func TransformGeminiToClaude(geminiResp []byte, originalModel string) ([]byte, *ClaudeUsage, error) {
+	return TransformGeminiToClaudeWithOptions(geminiResp, originalModel, ResponseTransformOptions{})
+}
+
+// TransformGeminiToClaudeWithOptions 同 TransformGeminiToClaude，按 opts 调整输出。
+func TransformGeminiToClaudeWithOptions(geminiResp []byte, originalModel string, opts ResponseTransformOptions) ([]byte, *ClaudeUsage, error) {
 	// 解包 v1internal 响应
 	var v1Resp V1InternalResponse
 	if err := json.Unmarshal(geminiResp, &v1Resp); err != nil {
@@ -36,7 +92,23 @@ func TransformGeminiToClaude(geminiResp []byte, originalModel string) ([]byte, *
 
 	// 使用处理器转换
 	processor := NewNonStreamingProcessor()
+	processor.dropTextSignatures = opts.DropTextSignatures
 	claudeResp := processor.Process(&v1Resp.Response, v1Resp.ResponseID, originalModel)
+	if len(v1Resp.Response.Candidates) > 0 && !hasVisibleContent(claudeResp.Content) {
+		switch finishReason := v1Resp.Response.Candidates[0].FinishReason; {
+		case finishReason == "MALFORMED_FUNCTION_CALL":
+			return nil, nil, ErrMalformedFunctionCall
+		case invalidOutputFinishReasons[finishReason]:
+			return nil, nil, fmt.Errorf("%w: %s", ErrInvalidOutputWithoutContent, finishReason)
+		}
+	}
+	if opts.ThinkingSignaturePrefix != "" {
+		for i := range claudeResp.Content {
+			if block := &claudeResp.Content[i]; block.Type == "thinking" && block.Signature != "" {
+				block.Signature = opts.ThinkingSignaturePrefix + block.Signature
+			}
+		}
+	}
 
 	// 序列化
 	respBytes, err := json.Marshal(claudeResp)
@@ -55,6 +127,8 @@ type NonStreamingProcessor struct {
 	thinkingSignature string
 	trailingSignature string
 	hasToolCall       bool
+	// dropTextSignatures 见 ResponseTransformOptions.DropTextSignatures。
+	dropTextSignatures bool
 }
 
 // NewNonStreamingProcessor 创建非流式响应处理器
@@ -127,11 +201,16 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 			toolID = fmt.Sprintf("%s-%s", part.FunctionCall.Name, generateRandomID())
 		}
 
+		// 无参调用也要带 input 字段：Anthropic 的 tool_use 块要求 input 是对象。
+		input := part.FunctionCall.Args
+		if input == nil {
+			input = map[string]any{}
+		}
 		item := ClaudeContentItem{
 			Type:  "tool_use",
 			ID:    toolID,
 			Name:  part.FunctionCall.Name,
-			Input: part.FunctionCall.Args,
+			Input: input,
 		}
 
 		if signature != "" {
@@ -164,6 +243,9 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 				p.thinkingSignature = signature
 			}
 		} else {
+			if p.dropTextSignatures {
+				signature = ""
+			}
 			// 普通 Text
 			if part.Text == "" {
 				// 空 text 带签名 - 暂存
@@ -269,11 +351,9 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 		}
 	}
 
-	stopReason := "end_turn"
-	if p.hasToolCall {
-		stopReason = "tool_use"
-	} else if finishReason == "MAX_TOKENS" {
-		stopReason = "max_tokens"
+	stopReason := claudeStopReason(finishReason, p.hasToolCall)
+	if geminiResp.promptBlocked() {
+		stopReason = "refusal"
 	}
 
 	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，

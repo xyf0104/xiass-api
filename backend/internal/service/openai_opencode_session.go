@@ -1,9 +1,11 @@
 package service
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
-	"strconv"
+	"os"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -12,15 +14,50 @@ import (
 )
 
 const (
-	openCodeSessionHeader         = openCodeNativeSessionHeader
-	openCodeInboundBodyContextKey = "opencode_inbound_body"
+	openCodeSessionHeader           = openCodeNativeSessionHeader
+	openCodeInboundBodyContextKey   = "opencode_inbound_body"
+	openCodeUserAgentVersionEnv     = "OPENCODE_USER_AGENT_VERSION"
+	defaultOpenCodeUserAgentVersion = "1.19.6"
 )
+
+var (
+	openCodeUserAgentVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	openCodeUpstreamUserAgent       = "opencode/" + resolveOpenCodeUserAgentVersion(os.Getenv(openCodeUserAgentVersionEnv))
+)
+
+func resolveOpenCodeUserAgentVersion(envValue string) string {
+	if version := NormalizeOpenCodeUserAgentVersion(envValue); version != "" {
+		return version
+	}
+	return defaultOpenCodeUserAgentVersion
+}
+
+func NormalizeOpenCodeUserAgentVersion(version string) string {
+	version = strings.TrimSpace(version)
+	if !openCodeUserAgentVersionPattern.MatchString(version) {
+		return ""
+	}
+	return version
+}
 
 func rememberOpenCodeInboundBody(c *gin.Context, body []byte) {
 	if c == nil || len(body) == 0 {
 		return
 	}
-	c.Set(openCodeInboundBodyContextKey, body)
+	sessionID := sanitizeSessionID(openCodeSessionIDFromPayload(body))
+	c.Set(openCodeInboundBodyContextKey, openCodeSessionHintBody(sessionID))
+}
+
+func rememberOpenCodeInboundSessionFromView(c *gin.Context, view openAIRequestView) {
+	if c == nil || len(view.body) == 0 {
+		return
+	}
+	raw := view.PromptCacheKey
+	if raw == "" {
+		raw = openCodeSessionIDFromMetadataUserID(view.MetadataUserID)
+	}
+	sessionID := sanitizeSessionID(raw)
+	c.Set(openCodeInboundBodyContextKey, openCodeSessionHintBody(sessionID))
 }
 
 func openCodeInboundBodies(c *gin.Context) [][]byte {
@@ -81,6 +118,30 @@ func isOfficialOpenCodeHost(targetURL string) bool {
 	return err == nil && strings.EqualFold(parsed.Scheme, "https") && strings.EqualFold(parsed.Hostname(), "opencode.ai")
 }
 
+func applyOpenCodeUpstreamUserAgent(account *Account, targetURL string, headers http.Header) {
+	if headers == nil {
+		return
+	}
+	var userAgent string
+	switch {
+	case isOfficialCommandCodeHost(targetURL):
+		userAgent = CodexCanonicalUserAgent()
+	case account != nil && account.IsOpenCodeGo(), isOfficialOpenCodeHost(targetURL):
+		userAgent = openCodeUpstreamUserAgent
+	default:
+		return
+	}
+	if userAgent == "" {
+		return
+	}
+	for key := range headers {
+		if strings.EqualFold(key, "User-Agent") {
+			delete(headers, key)
+		}
+	}
+	headers.Set("User-Agent", userAgent)
+}
+
 func resolveOpenCodeSessionID(c *gin.Context, headers http.Header, generate bool, bodies ...[]byte) string {
 	if c != nil && c.Request != nil {
 		if sessionID := sanitizeSessionID(c.GetHeader(openCodeSessionHeader)); sessionID != "" {
@@ -135,7 +196,14 @@ func openCodeSessionHintBody(promptCacheKey string) []byte {
 	if key == "" {
 		return nil
 	}
-	return []byte(`{"prompt_cache_key":` + strconv.Quote(key) + `}`)
+	// strconv.Quote emits Go escapes such as \U000f0001 that are not JSON, so a
+	// reader would truncate the id at that rune; json.Marshal escapes every
+	// string into valid JSON.
+	encoded, err := json.Marshal(key)
+	if err != nil {
+		return nil
+	}
+	return []byte(`{"prompt_cache_key":` + string(encoded) + `}`)
 }
 
 func existingOpenCodeSessionHeader(headers http.Header) string {

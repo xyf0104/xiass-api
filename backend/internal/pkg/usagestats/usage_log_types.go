@@ -338,6 +338,8 @@ type AccountUsageHistory struct {
 	Cost       float64 `json:"cost"`        // 标准计费（total_cost）
 	ActualCost float64 `json:"actual_cost"` // 账号成本（基础价 × 分组成本倍率，未配置时回退账号倍率）
 	UserCost   float64 `json:"user_cost"`   // 用户口径费用（actual_cost，受分组倍率影响）
+	// UpstreamErrors 当日上游错误次数；运维监控关闭时为 nil。
+	UpstreamErrors *int64 `json:"upstream_errors,omitempty"`
 }
 
 // AccountUsageSummary represents summary statistics for an account
@@ -354,7 +356,10 @@ type AccountUsageSummary struct {
 	AvgDailyRequests  float64 `json:"avg_daily_requests"`
 	AvgDailyTokens    float64 `json:"avg_daily_tokens"`
 	AvgDurationMs     float64 `json:"avg_duration_ms"`
-	Today             *struct {
+	// 上游错误次数；运维监控关闭时为 nil。
+	TotalUpstreamErrors *int64 `json:"total_upstream_errors,omitempty"`
+	TodayUpstreamErrors *int64 `json:"today_upstream_errors,omitempty"`
+	Today               *struct {
 		Date     string  `json:"date"`
 		Cost     float64 `json:"cost"`
 		UserCost float64 `json:"user_cost"`

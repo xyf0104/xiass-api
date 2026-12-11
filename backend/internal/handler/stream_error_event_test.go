@@ -91,6 +91,30 @@ func TestGatewayResponsesFailoverExhausted_CapacityEmitsRetryableTerminalEvent(t
 	assert.Equal(t, "Selected model is at capacity. Please try a different model.", errObj["message"])
 }
 
+func TestGatewayResponsesFailoverExhausted_HeartbeatAndSemanticOutput(t *testing.T) {
+	for _, semanticOutput := range []bool{false, true} {
+		t.Run(map[bool]string{false: "heartbeat", true: "semantic_output"}[semanticOutput], func(t *testing.T) {
+			c, w := newGinContextForEndpoint(t, EndpointResponses)
+			c.Header("Content-Type", "text/event-stream")
+			written, err := c.Writer.WriteString(": ping\n\n")
+			require.NoError(t, err)
+			recordGatewayStreamHeartbeat(c, written)
+			c.Writer.Flush()
+			if semanticOutput {
+				_, err = c.Writer.WriteString("event: response.created\ndata: {}\n\n")
+				require.NoError(t, err)
+			}
+			(&GatewayHandler{}).handleResponsesFailoverExhausted(c, &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests}, true)
+			if semanticOutput {
+				require.NotContains(t, w.Body.String(), "response.failed")
+			} else {
+				_, errObj := parseResponsesFailedSSE(t, strings.TrimPrefix(w.Body.String(), ": ping\n\n"))
+				require.Equal(t, "rate_limit_exceeded", errObj["code"])
+			}
+		})
+	}
+}
+
 // 当 setOpsRequestContext 写过 model，合成事件应回填该字段（与 codebase 已有 makeResponsesCompletedEvent 对齐）。
 func TestOpenAIHandleStreamingAwareError_ResponsesStreamingIncludesModel(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)

@@ -244,7 +244,7 @@ func (s *AccountTestService) buildGrokUpstreamModelsRequest(ctx context.Context,
 			req.Header.Set("X-Email", email)
 		}
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
 	return req, nil
 }
 
@@ -313,7 +313,7 @@ func (s *AccountTestService) buildAnthropicUpstreamModelsRequest(ctx context.Con
 		setAnthropicAPIKeyAuthHeader(req.Header, account, apiKeyAuthToken)
 	}
 	// 账号级请求头覆写：模型列表探测与真实转发保持一致的最终头
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
 	return req, nil
 }
 
@@ -373,8 +373,11 @@ func (s *AccountTestService) buildOpenAIUpstreamModelsRequest(ctx context.Contex
 
 	// An Anthropic-protocol CN account still exposes models through its
 	// OpenAI-format endpoint, not through the Messages base URL.
-	baseURL := account.GetOpenAIFormatBaseURL()
+	baseURL := upstreamModelRegistryBaseURL(account)
 	if strings.TrimSpace(baseURL) == "" {
+		if account.IsMultiProtocolAPIKey() {
+			return nil, newUpstreamModelSyncConfigError("No OpenAI base URL is configured for this account", nil)
+		}
 		baseURL = "https://api.openai.com"
 	}
 	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
@@ -389,7 +392,7 @@ func (s *AccountTestService) buildOpenAIUpstreamModelsRequest(ctx context.Contex
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	// 账号级请求头覆写：模型列表探测与真实转发保持一致的最终头
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
 	return req, nil
 }
 
@@ -450,13 +453,13 @@ func (s *AccountTestService) buildOpenAIOAuthUpstreamModelsRequest(ctx context.C
 	req.Header.Set("User-Agent", identity.userAgent)
 	req.Header.Set("Version", identity.version)
 	setOpenAIChatGPTAccountHeaders(req.Header, credentialAccount)
-	credentialAccount.ApplyHeaderOverrides(req.Header)
+	credentialAccount.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
 	enforceCodexIdentityHeadersWithUA(req.Header, credentialAccount.GetOpenAIUserAgent())
 	return req, nil
 }
 
 func (s *AccountTestService) buildGeminiUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
-	baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
+	baseURL := upstreamModelRegistryBaseURL(account)
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = geminicli.AIStudioBaseURL
 	}
@@ -588,8 +591,11 @@ func buildOpenAIAPIKeyModelsRequest(ctx context.Context, account *Account, valid
 	if apiKey == "" {
 		return nil, newUpstreamModelSyncConfigError("No OpenAI API key is available", nil)
 	}
-	baseURL := account.GetOpenAIFormatBaseURL()
+	baseURL := upstreamModelRegistryBaseURL(account)
 	if strings.TrimSpace(baseURL) == "" {
+		if account.IsMultiProtocolAPIKey() {
+			return nil, newUpstreamModelSyncConfigError("No OpenAI base URL is configured for this account", nil)
+		}
 		baseURL = "https://api.openai.com"
 	}
 	normalizedBaseURL, err := validateBaseURL(baseURL)
@@ -602,7 +608,7 @@ func buildOpenAIAPIKeyModelsRequest(ctx context.Context, account *Account, valid
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
 	return req, nil
 }
 

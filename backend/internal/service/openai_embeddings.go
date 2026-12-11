@@ -52,6 +52,9 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 	}
 	baseURL := account.GetOpenAIBaseURL()
 	if baseURL == "" {
+		if account.IsMultiProtocolAPIKey() {
+			return nil, fmt.Errorf("account %d has no openai embeddings base url", account.ID)
+		}
 		baseURL = "https://api.openai.com"
 	}
 	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
@@ -83,7 +86,7 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 	}
 
 	// 账号级请求头覆写（仅 openai api_key 账号启用时生效）
-	account.ApplyHeaderOverrides(upstreamReq.Header)
+	account.ApplyHeaderOverrides(upstreamReq.Context(), upstreamReq.Header)
 
 	proxyURL := ""
 	if account.requestProxy() != nil {

@@ -101,7 +101,7 @@ const CodexUsageProbeModel = "codex-auto-review"
 //go:embed instructions.txt
 var DefaultInstructions string
 
-// instructionsGPT51 / instructionsGPT52 / instructionsGPT55 为 gpt-5.1 / gpt-5.2 / gpt-5.5
+// instructionsGPT51 / instructionsGPT52 / instructionsGPT55 / instructionsGPT56 为 gpt-5.1 / gpt-5.2 / gpt-5.5 / gpt-5.6
 // 非 codex 模型对应的真实 Codex 编码 agent base prompt，用于模型感知的 instructions 选择。
 // GPT-5.5 同时作为最新版本的 fallback（覆盖 5.3 / 5.4 等未单独维护 prompt 的版本）。
 //
@@ -114,8 +114,9 @@ var instructionsGPT52 string
 //go:embed instructions_gpt5_5.txt
 var instructionsGPT55 string
 
-// Source: openai/codex codex-rs/models-manager/models.json at 121f91fd5d9d.
-//
+//go:embed instructions_gpt5_6.txt
+var instructionsGPT56 string
+
 //go:embed instructions_gpt6_astra.txt
 var instructionsGPT6Astra string
 
@@ -155,6 +156,7 @@ func codexInstructionsTemplate(descriptor []byte) string {
 // CodexBaseInstructionsForModel 按模型返回最匹配的真实 Codex base instructions：
 //   - gpt-6 / gpt-6-sol / gpt-6-astra / gpt-6-luna（含供应商前缀与日期变体）→ GPT-6 prompt
 //   - 含 "codex" 的模型（gpt-5-codex / gpt-5.x-codex / codex-max / spark 等）→ GPT-5-Codex prompt
+//   - gpt-5.6 系非 codex 模型 → GPT-5.6 prompt
 //   - gpt-5.5 系非 codex 模型 → GPT-5.5 prompt
 //   - gpt-5.2 系非 codex 模型 → GPT-5.2 prompt
 //   - gpt-5.1 系非 codex 模型 → GPT-5.1 prompt
@@ -185,6 +187,10 @@ func CodexBaseInstructionsForModel(model string) string {
 		}
 	case strings.Contains(m, "codex"):
 		return DefaultInstructions
+	case strings.HasPrefix(m, "gpt-5.6"):
+		if strings.TrimSpace(instructionsGPT56) != "" {
+			return instructionsGPT56
+		}
 	case strings.HasPrefix(m, "gpt-5.5"):
 		return latestCodexInstructions()
 	case strings.HasPrefix(m, "gpt-5.2"):

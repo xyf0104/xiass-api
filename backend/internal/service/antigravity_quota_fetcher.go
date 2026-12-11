@@ -20,10 +20,11 @@ const (
 	forbiddenTypeForbidden  = "forbidden"
 
 	// 机器可读的错误码
-	errorCodeForbidden       = "forbidden"
-	errorCodeUnauthenticated = "unauthenticated"
-	errorCodeRateLimited     = "rate_limited"
-	errorCodeNetworkError    = "network_error"
+	errorCodeForbidden          = "forbidden"
+	errorCodeUnauthenticated    = "unauthenticated"
+	errorCodeAccessTokenExpired = "access_token_expired"
+	errorCodeRateLimited        = "rate_limited"
+	errorCodeNetworkError       = "network_error"
 )
 
 type AntigravityQuotaWindow struct {
@@ -68,8 +69,12 @@ func (f *AntigravityQuotaFetcher) FetchQuota(ctx context.Context, account *Accou
 		return nil, fmt.Errorf("create antigravity client failed: %w", err)
 	}
 
-	// 调用 API 获取配额
-	modelsResp, modelsRaw, err := client.FetchAvailableModels(ctx, accessToken, projectID)
+	baseURLs := configuredAntigravityCatalogBaseURLs(account)
+	if len(baseURLs) == 0 {
+		return nil, errors.New("no antigravity base url configured")
+	}
+	baseURL := baseURLs[0]
+	modelsResp, modelsRaw, err := client.FetchAvailableModelsFromURL(ctx, baseURL, accessToken, projectID)
 	if err != nil {
 		// 403 Forbidden: 不报错，返回 is_forbidden 标记
 		var forbiddenErr *antigravity.ForbiddenError
@@ -97,7 +102,7 @@ func (f *AntigravityQuotaFetcher) FetchQuota(ctx context.Context, account *Accou
 
 	// 转换为 UsageInfo
 	usageInfo := f.buildUsageInfo(modelsResp, tierRaw, tierNormalized, loadResp)
-	if summary, err := client.RetrieveUserQuotaSummary(ctx, accessToken, projectID); err != nil {
+	if summary, err := client.RetrieveUserQuotaSummaryFromURL(ctx, baseURL, accessToken, projectID); err != nil {
 		slog.Warn("failed to fetch antigravity quota summary", "account_id", account.ID, "error", err)
 	} else {
 		usageInfo.AntigravityQuotaGroups = buildAntigravityQuotaGroups(summary)
@@ -162,7 +167,7 @@ func (f *AntigravityQuotaFetcher) buildUsageInfo(modelsResp *antigravity.FetchAv
 		}
 
 		// remainingFraction 是剩余比例 (0.0-1.0)，转换为使用率百分比
-		utilization := int((1.0 - modelInfo.QuotaInfo.RemainingFraction) * 100)
+		utilization := (1.0 - modelInfo.QuotaInfo.RemainingFraction) * 100
 
 		info.AntigravityQuota[modelName] = &AntigravityModelQuota{
 			Utilization: utilization,

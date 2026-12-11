@@ -53,3 +53,26 @@ func TestCodexBaseInstructionsForModel(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexBaseInstructionsForModelGPT56(t *testing.T) {
+	if strings.TrimSpace(instructionsGPT56) == "" {
+		t.Fatal("GPT-5.6 instructions must be embedded")
+	}
+	for _, model := range []string{
+		"gpt-5.6", "gpt-5.6-2026-08-01", "openai/gpt-5.6",
+		" OPENAI/GPT_5.6 ", "gpt5.6",
+	} {
+		t.Run(model, func(t *testing.T) {
+			if got := CodexBaseInstructionsForModel(model); got != instructionsGPT56 {
+				t.Errorf("model %q did not select GPT-5.6 instructions", model)
+			}
+		})
+	}
+	for _, model := range []string{"gpt-5.6-codex", "openai/gpt-5.6-codex-max"} {
+		t.Run(model, func(t *testing.T) {
+			if got := CodexBaseInstructionsForModel(model); got != DefaultInstructions {
+				t.Errorf("model %q did not select Codex instructions", model)
+			}
+		})
+	}
+}

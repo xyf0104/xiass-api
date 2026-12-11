@@ -87,11 +87,15 @@ func TestAppendUpstreamGeminiModelsPreservesMetadata(t *testing.T) {
 // Exercise the real handler's native-upstream branch, including scope fallback.
 type geminiMixedModelsUpstream struct {
 	service.HTTPUpstream
-	status int
-	body   string
+	status  int
+	body    string
+	lastReq *http.Request
+	calls   int
 }
 
-func (u *geminiMixedModelsUpstream) Do(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (u *geminiMixedModelsUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	u.lastReq = req
+	u.calls++
 	return &http.Response{StatusCode: u.status, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"native-id"}}, Body: io.NopCloser(strings.NewReader(u.body))}, nil
 }
 func TestGeminiNativeModelsMergesNativeUpstream(t *testing.T) {

@@ -267,7 +267,7 @@ func replayNativeWSIngress(t *testing.T, mode string, headers map[string]string,
 			var want, got map[string]any
 			require.NoError(t, json.Unmarshal(expected, &want))
 			require.NoError(t, json.Unmarshal(actual, &got))
-			assert.Equal(t, nativeWireDigest(want), nativeWireDigest(got), "turn %d response event %d changed", i+1, j)
+			assert.Equal(t, want, got, "turn %d response event %d changed", i+1, j)
 		}
 		select {
 		case result := <-results:
@@ -354,12 +354,12 @@ func nativeWSReplayToolEvents(t *testing.T) (map[string]any, [][]byte) {
 		"name": "sleep", "namespace": "clock", "arguments": `{"duration_ms":1}`, "status": "completed",
 	}
 	response := map[string]any{
-		"id": "resp_audit_tool", "model": "gpt-6-astra", "status": "completed", "output": []any{call},
+		"id": "resp_audit_tool", "created_at": 1760000000, "model": "gpt-6-astra", "status": "completed", "output": []any{call},
 		"usage": map[string]any{"input_tokens": 30, "output_tokens": 10},
 	}
 	var events [][]byte
 	for _, event := range []map[string]any{
-		{"type": "response.created", "response": map[string]any{"id": response["id"], "model": response["model"], "status": "in_progress", "output": []any{}}},
+		{"type": "response.created", "response": map[string]any{"id": response["id"], "created_at": response["created_at"], "model": response["model"], "status": "in_progress", "output": []any{}}},
 		{"type": "response.function_call_arguments.delta", "item_id": call["id"], "output_index": 0, "delta": call["arguments"]},
 		{"type": "response.function_call_arguments.done", "item_id": call["id"], "output_index": 0, "arguments": call["arguments"]},
 		{"type": "response.output_item.done", "output_index": 0, "item": call},

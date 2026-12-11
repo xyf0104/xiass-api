@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 )
@@ -194,6 +195,19 @@ func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {
 	if group == nil {
 		return nil
 	}
+	if cp := matchGroupModelPricingOnce(group, model); cp != nil {
+		return cp
+	}
+	// 字面名（含 ":tag"）未命中时按剥 tag 名再跑一轮。通配 "prefix*" 本就能
+	// 前缀命中带 tag 名，仅 exact 需要补；字面优先，配置名本身带 tag（如
+	// bedrock 的 "-v1:0"）时字面即命中，不会走到这里。
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		return matchGroupModelPricingOnce(group, stripped)
+	}
+	return nil
+}
+
+func matchGroupModelPricingOnce(group *Group, model string) *ChannelModelPricing {
 	model = normalizeChannelPricingModelName(model)
 	// Keep exact tier and wildcard cards ahead of Carbon's base-card fallback.
 	if isCarbonPricingModel(model) && model != "gemini-4-carbon" {
@@ -245,6 +259,11 @@ func (r *ModelPricingResolver) resolveBasePricing(model string, pricingAt time.T
 //
 // 字面名优先，保证管理员对具体变体的显式配价不被基名覆盖；非 OpenAI 模型
 // normalizeKnownOpenAICodexModel 返回空串，此处天然 no-op。
+//
+// 重试顺序钉死为：字面 → Codex 归一 → 剥 ":tag"。Codex 归一是官方兜底价已
+// 承认的变体名形状，优先级高于剥 tag；剥 tag 只作最后一级（ollama 的
+// /v1/models 返回名可带 tag，如 deepseek-v4-flash:0731）。字面命中时绝不剥：
+// bedrock canonical key（us.anthropic.…-v1:0）本身含 ":0"，字面第一步即返回。
 func (r *ModelPricingResolver) lookupChannelPricingNormalized(ctx context.Context, groupID int64, model string) *ChannelModelPricing {
 	if r.channelService == nil {
 		return nil
@@ -252,14 +271,21 @@ func (r *ModelPricingResolver) lookupChannelPricingNormalized(ctx context.Contex
 	if pricing := r.channelService.GetChannelModelPricing(ctx, groupID, model); pricing != nil {
 		return pricing
 	}
+	// 第二级：OpenAI/Codex 归一重试（issue #5256，行为不变）。
 	normalized := normalizeKnownOpenAICodexModel(model)
 	if isCarbonPricingModel(model) {
 		normalized = "gemini-4-carbon"
 	}
-	if normalized == "" || strings.EqualFold(normalized, strings.TrimSpace(model)) {
-		return nil
+	if normalized != "" && !strings.EqualFold(normalized, strings.TrimSpace(model)) {
+		if pricing := r.channelService.GetChannelModelPricing(ctx, groupID, normalized); pricing != nil {
+			return pricing
+		}
 	}
-	return r.channelService.GetChannelModelPricing(ctx, groupID, normalized)
+	// 第三级：剥 ":tag" 重试（剥后名必与字面名不同，无需再去重）。
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		return r.channelService.GetChannelModelPricing(ctx, groupID, stripped)
+	}
+	return nil
 }
 
 // applyChannelOverrides 应用渠道定价覆盖
@@ -284,9 +310,51 @@ func (r *ModelPricingResolver) applyChannelOverrides(ctx context.Context, groupI
 	}
 }
 
+func channelModelPricingHasTopLevelTokenRate(chPricing *ChannelModelPricing) bool {
+	if chPricing == nil {
+		return false
+	}
+	return chPricing.InputPrice != nil ||
+		chPricing.OutputPrice != nil ||
+		chPricing.CacheWritePrice != nil ||
+		chPricing.CacheWrite1hPrice != nil ||
+		chPricing.CacheWrite12hPrice != nil ||
+		chPricing.CacheReadPrice != nil ||
+		chPricing.ImageInputPrice != nil ||
+		chPricing.ImageOutputPrice != nil
+}
+
+func intervalHasConcreteTokenRate(iv *PricingInterval) bool {
+	if iv == nil {
+		return false
+	}
+	return iv.InputPrice != nil ||
+		iv.OutputPrice != nil ||
+		iv.CacheWritePrice != nil ||
+		iv.CacheWrite1hPrice != nil ||
+		iv.CacheWrite12hPrice != nil ||
+		iv.CacheReadPrice != nil
+}
+
 // applyTokenOverrides 应用 token 模式的渠道覆盖
 func (r *ModelPricingResolver) applyTokenOverrides(chPricing *ChannelModelPricing, resolved *ResolvedPricing) {
+	if chPricing.CacheWrite1hPrice != nil {
+		resolved.SupportsCacheBreakdown = true
+	}
+	for i := range chPricing.Intervals {
+		if chPricing.Intervals[i].CacheWrite1hPrice != nil {
+			resolved.SupportsCacheBreakdown = true
+			break
+		}
+	}
+	resolved.Intervals = filterValidIntervals(chPricing.Intervals)
+
 	if resolved.BasePricing == nil {
+		// 基础目录无价且渠道/分组卡片未显式填写任何顶层单价（例如仅配置 "*" 峰谷或推理倍率）时，
+		// 保持 BasePricing 为 nil，避免把未定价模型伪装成 $0 已定价条目绕过预检与缺价告警。
+		if !channelModelPricingHasTopLevelTokenRate(chPricing) {
+			return
+		}
 		resolved.BasePricing = &ModelPricing{}
 	} else {
 		// 防止修改 fallbackPrices 中的共享指针
@@ -295,20 +363,13 @@ func (r *ModelPricingResolver) applyTokenOverrides(chPricing *ChannelModelPricin
 	}
 
 	applyChannelTokenPriceOverrides(resolved.BasePricing, chPricing)
-	if chPricing.CacheWrite1hPrice != nil {
-		resolved.SupportsCacheBreakdown = true
+	if resolved.SupportsCacheBreakdown {
 		resolved.BasePricing.SupportsCacheBreakdown = true
-	}
-	for i := range chPricing.Intervals {
-		if chPricing.Intervals[i].CacheWrite1hPrice != nil {
-			resolved.SupportsCacheBreakdown = true
-			resolved.BasePricing.SupportsCacheBreakdown = true
-			break
-		}
 	}
 	resolved.BasePricing.FastMultiplier = chPricing.FastMultiplier
 	resolved.BasePricing.FlexMultiplier = chPricing.FlexMultiplier
 	resolved.BasePricing.UltrafastMultiplierOverride = chPricing.UltrafastMultiplier
+	resolved.BasePricing.ReasoningEffortMultipliers = maps.Clone(chPricing.ReasoningEffortMultipliers)
 	if chPricing.MaxReasoningEffortMultiplier != nil {
 		resolved.BasePricing.MaxReasoningEffortMultiplier = chPricing.MaxReasoningEffortMultiplier
 	}
@@ -358,6 +419,9 @@ func (r *ModelPricingResolver) GetIntervalPricing(resolved *ResolvedPricing, tot
 	iv := FindMatchingInterval(resolved.Intervals, totalContextTokens)
 	if iv == nil {
 		return resolved.BasePricing
+	}
+	if resolved.BasePricing == nil && !intervalHasConcreteTokenRate(iv) {
+		return nil
 	}
 
 	pricing := intervalToModelPricing(iv, resolved.BasePricing, resolved.channelPricing)
@@ -428,6 +492,7 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	// 渠道显式图片价覆盖；留空时保留目录图片价。
 	// （区间不携带图片输入价，与 image_output 一致）。
 	if chPricing != nil {
+		pricing.ReasoningEffortMultipliers = maps.Clone(chPricing.ReasoningEffortMultipliers)
 		if chPricing.ImageOutputPrice != nil {
 			pricing.ImageOutputPricePerToken = *chPricing.ImageOutputPrice
 			pricing.ImageOutputPriceExplicit = true

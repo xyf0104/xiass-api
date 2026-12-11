@@ -146,7 +146,7 @@ func TestOpenAINewAcquiredSelectionResult_ReleasesSlotWhenHydrationFails(t *test
 	}
 	releaseCalls := 0
 
-	selection, err := svc.newAcquiredSelectionResult(context.Background(), &Account{ID: 1001}, func() {
+	selection, err := svc.newAcquiredSelectionResult(context.Background(), nil, &Account{ID: 1001}, func() {
 		releaseCalls++
 	})
 
@@ -170,7 +170,7 @@ func TestGatewayNewSelectionResult_ReleasesSlotOnceWhenHydrationFails(t *testing
 	}
 	releaseCalls := 0
 
-	selection, err := svc.newSelectionResult(context.Background(), &Account{ID: 1002}, true, func() {
+	selection, err := svc.newSelectionResult(context.Background(), nil, &Account{ID: 1002}, true, func() {
 		releaseCalls++
 	}, nil)
 
@@ -198,7 +198,7 @@ func TestGatewayNewSelectionResult_PreservesReleaseOwnershipOnSuccess(t *testing
 		releaseCalls++
 	}
 
-	selection, err := svc.newSelectionResult(context.Background(), account, true, release, nil)
+	selection, err := svc.newSelectionResult(context.Background(), nil, account, true, release, nil)
 	if err != nil {
 		t.Fatalf("newSelectionResult error: %v", err)
 	}

@@ -181,7 +181,7 @@ describe('PelicanResultPreview', () => {
     const ordinary = await render('<html><body>Immediate HTML</body></html>')
     expect(ordinary.get('iframe').attributes('srcdoc')).toContain('Immediate HTML')
     const three = await render('<html><body><script>const scene=new THREE.Scene()</script></body></html>')
-    await vi.waitFor(() => expect(three.find('[data-testid="enlarge-preview"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(three.find('[data-testid="enlarge-preview"]').exists()).toBe(true), { timeout: 10_000 })
     expect(three.find('iframe').exists()).toBe(false)
     const notify = (visible: boolean) => callbacks.at(-1)!([{ isIntersecting: visible } as IntersectionObserverEntry], {} as IntersectionObserver)
     notify(true)

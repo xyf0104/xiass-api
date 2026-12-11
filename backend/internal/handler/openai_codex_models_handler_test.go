@@ -260,7 +260,7 @@ func TestCodexModelsReturnsLastUpstreamErrorWhenAccountsAreExhausted(t *testing.
 		1: http.StatusServiceUnavailable,
 		2: http.StatusGatewayTimeout,
 	}
-	recorder := performCodexModelsRequest(t, handler, groupID)
+	recorder := performCodexModelsRequestForGroup(t, handler, codexModelsGroupWithoutLocalFallback(groupID), "")
 
 	if got, want := upstream.calls(), []int64{1, 2}; !equalInt64Slices(got, want) {
 		t.Fatalf("upstream account calls: got %v, want %v", got, want)
@@ -281,7 +281,7 @@ func TestCodexModelsHonorsAccountSwitchLimit(t *testing.T) {
 		3: http.StatusGatewayTimeout,
 		4: http.StatusInternalServerError,
 	}
-	recorder := performCodexModelsRequest(t, handler, groupID)
+	recorder := performCodexModelsRequestForGroup(t, handler, codexModelsGroupWithoutLocalFallback(groupID), "")
 
 	if got, want := upstream.calls(), []int64{1, 2, 3}; !equalInt64Slices(got, want) {
 		t.Fatalf("upstream account calls: got %v, want %v", got, want)
@@ -446,6 +446,11 @@ func performCodexModelsRequestWithGroup(t *testing.T, handler *OpenAIGatewayHand
 	handler.CodexModels(c)
 	c.Writer.WriteHeaderNow()
 	return recorder
+}
+
+func performCodexModelsRequestForGroup(t *testing.T, handler *OpenAIGatewayHandler, group *service.Group, etag string) *httptest.ResponseRecorder {
+	t.Helper()
+	return performCodexModelsRequestWithGroup(t, handler, *group, etag)
 }
 
 func equalInt64Slices(got, want []int64) bool {

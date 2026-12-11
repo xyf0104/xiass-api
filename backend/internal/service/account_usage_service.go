@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -10,12 +11,14 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	httppool "github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	openaipkg "github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -88,6 +91,15 @@ type accountWindowStatsBatchReader interface {
 	GetAccountWindowStatsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]*usagestats.AccountStats, error)
 }
 
+type accountUpstreamErrorStatsReader interface {
+	GetAccountUpstreamErrorCountsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]int64, error)
+	GetAccountDailyUpstreamErrorCounts(ctx context.Context, accountID int64, startTime, endTime time.Time) (map[string]int64, error)
+}
+
+type opsMonitoringStatusReader interface {
+	IsMonitoringEnabled(ctx context.Context) bool
+}
+
 // accountWindowStatsRangeReader is intentionally optional. OpenAI's official
 // 7d percentage is a point-in-time observation, so its estimate must use the
 // local account cost as of that same instant rather than a later live total.
@@ -112,6 +124,13 @@ type apiUsageCache struct {
 type windowStatsCache struct {
 	stats     *WindowStats
 	timestamp time.Time
+	startTime time.Time
+}
+
+// Separate quota windows while keeping at most two cached entries per account.
+type windowStatsCacheKey struct {
+	accountID int64
+	duration  time.Duration
 }
 
 type weeklyEstimateStatsCache struct {
@@ -123,8 +142,9 @@ type weeklyEstimateStatsCache struct {
 
 // antigravityUsageCache 缓存 Antigravity 额度数据
 type antigravityUsageCache struct {
-	usageInfo *UsageInfo
-	timestamp time.Time
+	accessTokenHash [sha256.Size]byte
+	usageInfo       *UsageInfo
+	timestamp       time.Time
 }
 
 const (
@@ -166,6 +186,8 @@ type WindowStats struct {
 	Cost         float64 `json:"cost"`
 	StandardCost float64 `json:"standard_cost"`
 	UserCost     float64 `json:"user_cost"`
+	// UpstreamErrors 仅今日统计填充；运维监控关闭时为 nil。
+	UpstreamErrors *int64 `json:"upstream_errors,omitempty"`
 }
 
 // UsageProgress 使用量进度
@@ -181,8 +203,8 @@ type UsageProgress struct {
 
 // AntigravityModelQuota Antigravity 单个模型的配额信息
 type AntigravityModelQuota struct {
-	Utilization int    `json:"utilization"` // 使用率 0-100
-	ResetTime   string `json:"reset_time"`  // 重置时间 ISO8601
+	Utilization float64 `json:"utilization"` // 使用率 0-100
+	ResetTime   string  `json:"reset_time"`  // 重置时间 ISO8601
 }
 
 // AntigravityModelDetail Antigravity 单个模型的详细能力信息
@@ -263,9 +285,9 @@ type UsageInfo struct {
 	// 状态标记（从 ForbiddenType / HTTP 错误码推导）
 	NeedsVerify bool `json:"needs_verify,omitempty"` // 需要人工验证（forbidden_type=validation）
 	IsBanned    bool `json:"is_banned,omitempty"`    // 账号被封（forbidden_type=violation）
-	NeedsReauth bool `json:"needs_reauth,omitempty"` // token 失效需重新授权（401）
+	NeedsReauth bool `json:"needs_reauth,omitempty"` // 已确认需要重新授权
 
-	// 错误码（机器可读）：forbidden / unauthenticated / rate_limited / network_error
+	// 错误码（机器可读）：forbidden / unauthenticated / access_token_expired / rate_limited / network_error
 	ErrorCode string `json:"error_code,omitempty"`
 
 	// 获取 usage 时的错误信息（降级返回，而非 500）
@@ -318,6 +340,7 @@ type ClaudeUsageFetcher interface {
 type AccountUsageService struct {
 	accountRepo             AccountRepository
 	usageLogRepo            UsageLogRepository
+	opsMonitoring           opsMonitoringStatusReader
 	usageFetcher            ClaudeUsageFetcher
 	geminiQuotaService      *GeminiQuotaService
 	antigravityQuotaFetcher *AntigravityQuotaFetcher
@@ -405,6 +428,9 @@ func batchUsageErrorMessage(err error) string {
 // existing XIASS platform-specific paths intact while allowing batch callers to
 // avoid an additional account repository lookup.
 func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *Account, forceProbe bool) (*UsageInfo, error) {
+	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", true); err != nil {
+		return nil, err
+	}
 	if account == nil {
 		return nil, fmt.Errorf("account is required")
 	}
@@ -431,13 +457,9 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 		return usage, err
 	}
 
-	// Antigravity 平台：使用 AntigravityQuotaFetcher 获取额度
 	if account.Platform == PlatformAntigravity {
-		usage, err := s.getAntigravityUsage(ctx, account)
-		if err == nil {
-			s.tryClearRecoverableAccountError(ctx, account)
-		}
-		return usage, err
+		// Quota responses cannot establish that a refresh credential recovered.
+		return s.getAntigravityUsage(ctx, account, forceProbe)
 	}
 
 	if account.Platform == PlatformGrok {
@@ -556,6 +578,16 @@ func (s *AccountUsageService) GetUsageForAccount(ctx context.Context, account *A
 // Anthropic OAuth/SetupToken 统一走 passive 链路，其他账号复用现有主动查询逻辑。
 // 单个账号失败不会中断整批请求，错误会按账号返回。
 func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []int64, force bool) (map[int64]*UsageInfo, map[int64]string, error) {
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		if len(accountIDs) > 100 {
+			return nil, nil, fmt.Errorf("账户数量超过限制")
+		}
+		for _, id := range accountIDs {
+			if id <= 0 {
+				return nil, nil, fmt.Errorf("账户 ID 无效")
+			}
+		}
+	}
 	uniqueIDs := make([]int64, 0, len(accountIDs))
 	seen := make(map[int64]struct{}, len(accountIDs))
 	for _, accountID := range accountIDs {
@@ -586,6 +618,14 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 			continue
 		}
 		accountsByID[account.ID] = account
+	}
+
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		for _, id := range uniqueIDs {
+			if err := scopedAccountAccess(ctx, s.accountRepo, accountsByID[id], "accounts.usage.read", true); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 
 	var mu sync.Mutex
@@ -641,6 +681,9 @@ func (s *AccountUsageService) GetPassiveUsage(ctx context.Context, accountID int
 }
 
 func (s *AccountUsageService) getPassiveUsageForAccount(ctx context.Context, account *Account) (*UsageInfo, error) {
+	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", false); err != nil {
+		return nil, err
+	}
 	if account != nil && account.IsOpenAIOAuth() {
 		now := time.Now()
 		info := &UsageInfo{Source: "passive"}
@@ -799,7 +842,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 				if force {
 					return nil, fmt.Errorf("force refresh openai codex quota failed: quota service unavailable")
 				}
-			} else if quotaUsage, err := s.openAIQuotaService.RefreshUsage(ctx, account.ID); err != nil {
+			} else if quotaUsage, err := s.openAIQuotaService.RefreshUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID); err != nil {
 				if isOpenAIUsageUnauthorized(err) {
 					return degradedOpenAIUnauthorizedUsage(usage, err)
 				}
@@ -825,7 +868,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 				if force && !hasCodexWindowSnapshot(updates, "7d") {
 					return nil, fmt.Errorf("force refresh openai codex quota failed: upstream returned no 7d quota snapshot")
 				}
-				applied, err := s.persistOpenAICodexProbeSnapshot(account, updates, quotaUsage.requestIdentity)
+				applied, err := s.persistOpenAICodexProbeSnapshotContext(ctx, account, updates, quotaUsage.requestIdentity)
 				if err != nil {
 					if force {
 						return nil, fmt.Errorf("force refresh openai codex quota failed: persist snapshot: %w", err)
@@ -860,7 +903,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 				if force && !hasCodexWindowSnapshot(updates, "7d") {
 					return nil, fmt.Errorf("force refresh openai codex quota failed: upstream returned no 7d quota snapshot")
 				}
-				applied, err := s.persistOpenAICodexProbeSnapshot(account, updates)
+				applied, err := s.persistOpenAICodexProbeSnapshotContext(ctx, account, updates)
 				if err != nil {
 					if force {
 						return nil, fmt.Errorf("force refresh openai codex quota failed: persist snapshot: %w", err)
@@ -1105,6 +1148,10 @@ func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, acco
 }
 
 func (s *AccountUsageService) persistOpenAICodexProbeSnapshot(account *Account, updates map[string]any, identity ...*openAIQuotaRequestIdentity) (bool, error) {
+	return s.persistOpenAICodexProbeSnapshotContext(context.Background(), account, updates, identity...)
+}
+
+func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context.Context, account *Account, updates map[string]any, identity ...*openAIQuotaRequestIdentity) (bool, error) {
 	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 {
 		return false, nil
 	}
@@ -1112,8 +1159,11 @@ func (s *AccountUsageService) persistOpenAICodexProbeSnapshot(account *Account, 
 		return false, nil
 	}
 
-	updateCtx, updateCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer updateCancel()
+	if err := scopedAccountIDAccess(updateCtx, s.accountRepo, account.ID, "accounts.usage.read", true); err != nil {
+		return false, err
+	}
 	if len(identity) > 0 {
 		return persistBoundOpenAIQuotaSnapshot(updateCtx, s.accountRepo, account.ID, identity[0], updates)
 	}
@@ -1247,62 +1297,48 @@ func (s *AccountUsageService) getGeminiUsage(ctx context.Context, account *Accou
 }
 
 // getAntigravityUsage 获取 Antigravity 账户额度
-func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *Account) (*UsageInfo, error) {
+func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
+	now := time.Now()
+	if account.Type == AccountTypeOAuth {
+		if expiresAt := account.GetCredentialAsTime("expires_at"); expiresAt != nil && !now.Before(expiresAt.Add(antigravityOAuthExpirySkew)) {
+			return antigravityUsageWithAccountStatus(&UsageInfo{UpdatedAt: &now, ErrorCode: errorCodeAccessTokenExpired, Error: "OAuth access token expired"}, account), nil
+		}
+	}
 	if s.antigravityQuotaFetcher == nil || !s.antigravityQuotaFetcher.CanFetch(account) {
-		now := time.Now()
 		return &UsageInfo{UpdatedAt: &now}, nil
 	}
 
-	// 1. 检查缓存
-	if cached, ok := s.cache.antigravityCache.Load(account.ID); ok {
-		if cache, ok := cached.(*antigravityUsageCache); ok {
-			ttl := antigravityCacheTTL(cache.usageInfo)
-			if time.Since(cache.timestamp) < ttl {
-				usage := cache.usageInfo
-				if usage.FiveHour != nil && usage.FiveHour.ResetsAt != nil {
-					usage.FiveHour.RemainingSeconds = int(time.Until(*usage.FiveHour.ResetsAt).Seconds())
-				}
-				return usage, nil
-			}
-		}
+	accessTokenHash := sha256.Sum256([]byte(account.GetCredential("access_token")))
+	if usage, ok := s.cachedAntigravityUsage(account.ID, accessTokenHash, force); ok {
+		return antigravityUsageWithAccountStatus(usage, account), nil
 	}
 
-	// 2. singleflight 防止并发击穿
-	flightKey := fmt.Sprintf("ag-usage:%d", account.ID)
+	flightKey := fmt.Sprintf("ag-usage:%d:%x", account.ID, accessTokenHash)
 	result, flightErr, _ := s.cache.antigravityFlight.Do(flightKey, func() (any, error) {
-		// 再次检查缓存（等待期间可能已被填充）
-		if cached, ok := s.cache.antigravityCache.Load(account.ID); ok {
-			if cache, ok := cached.(*antigravityUsageCache); ok {
-				ttl := antigravityCacheTTL(cache.usageInfo)
-				if time.Since(cache.timestamp) < ttl {
-					usage := cache.usageInfo
-					// 重新计算 RemainingSeconds，避免返回过时的剩余秒数
-					recalcAntigravityRemainingSeconds(usage)
-					return usage, nil
-				}
-			}
+		if usage, ok := s.cachedAntigravityUsage(account.ID, accessTokenHash, force); ok {
+			return usage, nil
 		}
 
 		// 使用独立 context，避免调用方 cancel 导致所有共享 flight 的请求失败
-		fetchCtx, fetchCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		fetchCtx, fetchCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer fetchCancel()
 
 		proxyURL := s.antigravityQuotaFetcher.GetProxyURL(fetchCtx, account)
 		fetchResult, err := s.antigravityQuotaFetcher.FetchQuota(fetchCtx, account, proxyURL)
 		if err != nil {
 			degraded := buildAntigravityDegradedUsage(err)
-			enrichUsageWithAccountError(degraded, account)
 			s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
-				usageInfo: degraded,
-				timestamp: time.Now(),
+				accessTokenHash: accessTokenHash,
+				usageInfo:       degraded,
+				timestamp:       time.Now(),
 			})
 			return degraded, nil
 		}
 
-		enrichUsageWithAccountError(fetchResult.UsageInfo, account)
 		s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
-			usageInfo: fetchResult.UsageInfo,
-			timestamp: time.Now(),
+			accessTokenHash: accessTokenHash,
+			usageInfo:       fetchResult.UsageInfo,
+			timestamp:       time.Now(),
 		})
 		return fetchResult.UsageInfo, nil
 	})
@@ -1315,7 +1351,23 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 		now := time.Now()
 		return &UsageInfo{UpdatedAt: &now}, nil
 	}
-	return usage, nil
+	return antigravityUsageWithAccountStatus(usage, account), nil
+}
+
+func (s *AccountUsageService) cachedAntigravityUsage(accountID int64, accessTokenHash [sha256.Size]byte, force bool) (*UsageInfo, bool) {
+	if force {
+		return nil, false
+	}
+	cached, ok := s.cache.antigravityCache.Load(accountID)
+	if !ok {
+		return nil, false
+	}
+	cache, ok := cached.(*antigravityUsageCache)
+	if !ok || cache.accessTokenHash != accessTokenHash || time.Since(cache.timestamp) >= antigravityCacheTTL(cache.usageInfo) {
+		return nil, false
+	}
+	recalcAntigravityRemainingSeconds(cache.usageInfo)
+	return cache.usageInfo, true
 }
 
 func (s *AccountUsageService) getGrokUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
@@ -1498,6 +1550,19 @@ func antigravityCacheTTL(info *UsageInfo) time.Duration {
 	return apiCacheTTL
 }
 
+func antigravityUsageWithAccountStatus(raw *UsageInfo, account *Account) *UsageInfo {
+	usage := *raw
+	if account.Type == AccountTypeOAuth && (usage.ErrorCode == errorCodeUnauthenticated || usage.ErrorCode == errorCodeAccessTokenExpired) {
+		message := strings.ToLower(strings.TrimSpace(account.ErrorMessage))
+		refreshRejected := account.Status == StatusError &&
+			strings.HasPrefix(message, "token refresh failed (non-retryable):") &&
+			(strings.Contains(message, "invalid_grant") || strings.Contains(message, "invalid_refresh_token"))
+		usage.NeedsReauth = refreshRejected || strings.TrimSpace(account.GetCredential("refresh_token")) == ""
+	}
+	enrichUsageWithAccountError(&usage, account)
+	return &usage
+}
+
 // buildAntigravityDegradedUsage 从 FetchQuota 错误构建降级 UsageInfo
 func buildAntigravityDegradedUsage(err error) *UsageInfo {
 	now := time.Now()
@@ -1516,8 +1581,8 @@ func buildAntigravityDegradedUsage(err error) *UsageInfo {
 	case strings.Contains(errStr, "HTTP 401") ||
 		strings.Contains(errStr, "UNAUTHENTICATED") ||
 		strings.Contains(errStr, "invalid_grant"):
+		// This endpoint only checks the access token.
 		info.ErrorCode = errorCodeUnauthenticated
-		info.NeedsReauth = true
 	case strings.Contains(errStr, "HTTP 429"):
 		info.ErrorCode = errorCodeRateLimited
 	default:
@@ -1534,7 +1599,7 @@ func buildAntigravityDegradedUsage(err error) *UsageInfo {
 //
 // 场景 2（降级路径）：被封号的账号 OAuth token 失效，FetchAvailableModels 返回 401，
 //
-//	降级逻辑设置了 needs_reauth，但账号实际是 403 封号/需验证，需覆盖为正确状态。
+//	已知的封禁或验证状态优先于额度查询的认证错误。
 func enrichUsageWithAccountError(info *UsageInfo, account *Account) {
 	if info == nil || account == nil || account.Status != StatusError {
 		return
@@ -1558,70 +1623,130 @@ func enrichUsageWithAccountError(info *UsageInfo, account *Account) {
 // addWindowStats 为 usage 数据添加窗口期统计
 // 使用独立缓存（1 分钟），与 API 缓存分离
 func (s *AccountUsageService) addWindowStats(ctx context.Context, account *Account, usage *UsageInfo) {
-	// 修复：即使 FiveHour 为 nil，也要尝试获取统计数据
-	// 因为 SevenDay/SevenDaySonnet/SevenDayFable 可能需要
-	if usage.FiveHour == nil && usage.SevenDay == nil && usage.SevenDaySonnet == nil && usage.SevenDayFable == nil {
+	if s.usageLogRepo == nil || usage == nil {
 		return
 	}
 
-	// 检查窗口统计缓存（1 分钟）
-	var windowStats *WindowStats
-	if cached, ok := s.cache.windowStatsCache.Load(account.ID); ok {
-		if cache, ok := cached.(*windowStatsCache); ok && time.Since(cache.timestamp) < windowStatsCacheTTL {
-			windowStats = cache.stats
+	now := time.Now()
+	for _, window := range []struct {
+		progress *UsageProgress
+		duration time.Duration
+	}{
+		{usage.FiveHour, 5 * time.Hour},
+		{usage.SevenDay, 7 * 24 * time.Hour},
+	} {
+		if window.progress == nil {
+			continue
 		}
-	}
 
-	// 如果没有缓存，从数据库查询
-	if windowStats == nil {
-		// 使用统一的窗口开始时间计算逻辑（考虑窗口过期情况）
 		startTime := account.GetCurrentWindowStartTime()
+		if supportsAnthropicPassiveUsage(account) {
+			// Only pair local costs with a known, current upstream quota window.
+			// A rolling lookback or expired sample would produce a misleading estimate.
+			if window.progress.ResetsAt == nil || !now.Before(*window.progress.ResetsAt) {
+				continue
+			}
+			startTime = window.progress.ResetsAt.Add(-window.duration)
+			if startTime.After(now) {
+				continue
+			}
+		} else if window.duration != 5*time.Hour {
+			continue
+		}
+
+		key := windowStatsCacheKey{accountID: account.ID, duration: window.duration}
+		if cached, ok := s.cache.windowStatsCache.Load(key); ok {
+			if cache, ok := cached.(*windowStatsCache); ok && cache.startTime.Equal(startTime) && now.Sub(cache.timestamp) < windowStatsCacheTTL {
+				window.progress.WindowStats = cache.stats
+				continue
+			}
+		}
 
 		stats, err := s.usageLogRepo.GetAccountWindowStats(ctx, account.ID, startTime)
 		if err != nil {
 			log.Printf("Failed to get window stats for account %d: %v", account.ID, err)
-			return
+			continue
 		}
-
-		windowStats = &WindowStats{
-			Requests:     stats.Requests,
-			Tokens:       stats.Tokens,
-			Cost:         stats.Cost,
-			StandardCost: stats.StandardCost,
-			UserCost:     stats.UserCost,
+		if stats == nil {
+			continue
 		}
-
-		// 缓存窗口统计（1 分钟）
-		s.cache.windowStatsCache.Store(account.ID, &windowStatsCache{
+		windowStats := windowStatsFromAccountStats(stats)
+		window.progress.WindowStats = windowStats
+		s.cache.windowStatsCache.Store(key, &windowStatsCache{
 			stats:     windowStats,
-			timestamp: time.Now(),
+			timestamp: now,
+			startTime: startTime,
 		})
-	}
-
-	// 为 FiveHour 添加 WindowStats（5h 窗口统计）
-	if usage.FiveHour != nil {
-		usage.FiveHour.WindowStats = windowStats
 	}
 }
 
 // GetTodayStats 获取账号今日统计
 func (s *AccountUsageService) GetTodayStats(ctx context.Context, accountID int64) (*WindowStats, error) {
+	if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.stats.read", false); err != nil {
+		return nil, err
+	}
 	stats, err := s.usageLogRepo.GetAccountTodayStats(ctx, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("get today stats failed: %w", err)
 	}
 
-	return &WindowStats{
+	result := &WindowStats{
 		Requests:     stats.Requests,
 		Tokens:       stats.Tokens,
 		Cost:         stats.Cost,
 		StandardCost: stats.StandardCost,
 		UserCost:     stats.UserCost,
-	}, nil
+	}
+	s.attachTodayUpstreamErrors(ctx, map[int64]*WindowStats{accountID: result}, []int64{accountID})
+	return result, nil
+}
+
+// upstreamErrorStatsReader 返回上游错误统计读取器；运维监控关闭（不再写入错误日志）时返回 nil，
+// 调用方据此不下发错误次数，避免前端把“未记录”误显示为 0。
+func (s *AccountUsageService) upstreamErrorStatsReader(ctx context.Context) accountUpstreamErrorStatsReader {
+	if s.opsMonitoring == nil || !s.opsMonitoring.IsMonitoringEnabled(ctx) {
+		return nil
+	}
+	reader, ok := s.usageLogRepo.(accountUpstreamErrorStatsReader)
+	if !ok {
+		return nil
+	}
+	return reader
+}
+
+// attachTodayUpstreamErrors 为今日统计补充上游错误次数；查询失败仅记录日志，不影响主统计。
+func (s *AccountUsageService) attachTodayUpstreamErrors(ctx context.Context, result map[int64]*WindowStats, accountIDs []int64) {
+	reader := s.upstreamErrorStatsReader(ctx)
+	if reader == nil || len(accountIDs) == 0 {
+		return
+	}
+	counts, err := reader.GetAccountUpstreamErrorCountsBatch(ctx, accountIDs, timezone.Today())
+	if err != nil {
+		slog.Warn("account_today_upstream_errors_query_failed", "accounts", len(accountIDs), "error", err)
+		return
+	}
+	for _, accountID := range accountIDs {
+		stats := result[accountID]
+		if stats == nil {
+			continue
+		}
+		count := counts[accountID]
+		stats.UpstreamErrors = &count
+	}
 }
 
 // GetTodayStatsBatch 批量获取账号今日统计，优先走批量 SQL，失败时回退单账号查询。
 func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs []int64) (map[int64]*WindowStats, error) {
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		if len(accountIDs) > 100 {
+			return nil, fmt.Errorf("账户数量超过限制")
+		}
+		for _, id := range accountIDs {
+			if err := scopedAccountIDAccess(ctx, s.accountRepo, id, "accounts.stats.read", false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	uniqueIDs := make([]int64, 0, len(accountIDs))
 	seen := make(map[int64]struct{}, len(accountIDs))
 	for _, accountID := range accountIDs {
@@ -1647,6 +1772,7 @@ func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs
 			for _, accountID := range uniqueIDs {
 				result[accountID] = windowStatsFromAccountStats(statsByAccount[accountID])
 			}
+			s.attachTodayUpstreamErrors(ctx, result, uniqueIDs)
 			return result, nil
 		}
 	}
@@ -1676,6 +1802,7 @@ func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs
 			result[accountID] = &WindowStats{}
 		}
 	}
+	s.attachTodayUpstreamErrors(ctx, result, uniqueIDs)
 	return result, nil
 }
 
@@ -1683,6 +1810,16 @@ func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs
 // same start time. Account-list callers use it to avoid one aggregation query
 // per account while preserving the existing single-account fallback behavior.
 func (s *AccountUsageService) GetAccountWindowStatsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]*usagestats.AccountStats, error) {
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		if len(accountIDs) > 100 {
+			return nil, fmt.Errorf("账户数量超过限制")
+		}
+		for _, id := range accountIDs {
+			if err := scopedAccountIDAccess(ctx, s.accountRepo, id, "accounts.stats.read", false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	uniqueIDs := make([]int64, 0, len(accountIDs))
 	seen := make(map[int64]struct{}, len(accountIDs))
 	for _, accountID := range accountIDs {
@@ -1952,15 +2089,57 @@ func sameOpenAIWeeklyEstimateWindow(previous, current, now time.Time) bool {
 }
 
 func (s *AccountUsageService) GetAccountUsageStats(ctx context.Context, accountID int64, startTime, endTime time.Time) (*usagestats.AccountUsageStatsResponse, error) {
+	if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.stats.read", false); err != nil {
+		return nil, err
+	}
 	stats, err := s.usageLogRepo.GetAccountUsageStats(ctx, accountID, startTime, endTime)
 	if err != nil {
 		return nil, fmt.Errorf("get account usage stats failed: %w", err)
 	}
+	if reader := s.upstreamErrorStatsReader(ctx); reader != nil && stats != nil {
+		counts, err := reader.GetAccountDailyUpstreamErrorCounts(ctx, accountID, startTime, endTime)
+		if err != nil {
+			slog.Warn("account_daily_upstream_errors_query_failed", "account_id", accountID, "error", err)
+		} else {
+			mergeAccountDailyUpstreamErrors(stats, counts, timezone.Now().Format("2006-01-02"))
+		}
+	}
 	return stats, nil
+}
+
+func mergeAccountDailyUpstreamErrors(stats *usagestats.AccountUsageStatsResponse, counts map[string]int64, todayStr string) {
+	seen := make(map[string]struct{}, len(stats.History))
+	for i := range stats.History {
+		h := &stats.History[i]
+		count := counts[h.Date]
+		h.UpstreamErrors = &count
+		seen[h.Date] = struct{}{}
+	}
+	for date, count := range counts {
+		if _, ok := seen[date]; ok {
+			continue
+		}
+		t, err := time.Parse("2006-01-02", date)
+		if err != nil {
+			continue
+		}
+		stats.History = append(stats.History, usagestats.AccountUsageHistory{Date: date, Label: t.Format("01/02"), UpstreamErrors: &count})
+	}
+	sort.Slice(stats.History, func(i, j int) bool { return stats.History[i].Date < stats.History[j].Date })
+	var total int64
+	for _, count := range counts {
+		total += count
+	}
+	today := counts[todayStr]
+	stats.Summary.TotalUpstreamErrors = &total
+	stats.Summary.TodayUpstreamErrors = &today
 }
 
 // GetAccountBillingBreakdown returns the user or final-upstream-model cost breakdown for an account.
 func (s *AccountUsageService) GetAccountBillingBreakdown(ctx context.Context, accountID int64, startTime, endTime time.Time, userID *int64, userTimezone string) (*usagestats.AccountBillingBreakdownResponse, error) {
+	if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.stats.read", false); err != nil {
+		return nil, err
+	}
 	if accountID <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_ID", "account_id must be greater than 0")
 	}
@@ -2268,5 +2447,8 @@ func buildGeminiUsageProgress(used, limit int64, resetAt time.Time, tokens int64
 // GetAccountWindowStats 获取账号在指定时间窗口内的使用统计
 // 用于账号列表页面显示当前窗口费用
 func (s *AccountUsageService) GetAccountWindowStats(ctx context.Context, accountID int64, startTime time.Time) (*usagestats.AccountStats, error) {
+	if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.stats.read", false); err != nil {
+		return nil, err
+	}
 	return s.usageLogRepo.GetAccountWindowStats(ctx, accountID, startTime)
 }

@@ -4,6 +4,7 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -423,10 +424,12 @@ func TestPricingRequestToService_NilPriceFields(t *testing.T) {
 
 func TestPricingRequestToService_Multipliers(t *testing.T) {
 	req := channelModelPricingRequest{
-		Models:              []string{"gpt-5"},
-		FastMultiplier:      float64Ptr(2.5),
-		FlexMultiplier:      float64Ptr(0.5),
-		UltrafastMultiplier: float64Ptr(4),
+		Models:                       []string{"gpt-5"},
+		FastMultiplier:               float64Ptr(2.5),
+		FlexMultiplier:               float64Ptr(0.5),
+		UltrafastMultiplier:          float64Ptr(4),
+		MaxReasoningEffortMultiplier: float64Ptr(3),
+		ReasoningEffortMultipliers:   map[string]float64{"high": 1.5, "max": 2},
 		Intervals: []pricingIntervalRequest{{
 			MinTokens:            272000,
 			InputMultiplier:      float64Ptr(2),
@@ -440,6 +443,8 @@ func TestPricingRequestToService_Multipliers(t *testing.T) {
 	require.Equal(t, float64Ptr(2.5), allowed[0].FastMultiplier)
 	require.Equal(t, float64Ptr(0.5), allowed[0].FlexMultiplier)
 	require.Equal(t, float64Ptr(4), allowed[0].UltrafastMultiplier)
+	require.Equal(t, float64Ptr(3), allowed[0].MaxReasoningEffortMultiplier)
+	require.Equal(t, req.ReasoningEffortMultipliers, allowed[0].ReasoningEffortMultipliers)
 	require.Equal(t, float64Ptr(2), allowed[0].Intervals[0].InputMultiplier)
 	require.Equal(t, float64Ptr(1.5), allowed[0].Intervals[0].OutputMultiplier)
 
@@ -447,6 +452,8 @@ func TestPricingRequestToService_Multipliers(t *testing.T) {
 	require.Nil(t, dropped[0].FastMultiplier)
 	require.Nil(t, dropped[0].FlexMultiplier)
 	require.Nil(t, dropped[0].UltrafastMultiplier)
+	require.Nil(t, dropped[0].MaxReasoningEffortMultiplier)
+	require.Equal(t, req.ReasoningEffortMultipliers, dropped[0].ReasoningEffortMultipliers)
 	require.Nil(t, dropped[0].Intervals[0].InputMultiplier)
 	require.Nil(t, dropped[0].Intervals[0].OutputMultiplier)
 	require.Nil(t, dropped[0].Intervals[0].CacheWriteMultiplier)
@@ -455,13 +462,34 @@ func TestPricingRequestToService_Multipliers(t *testing.T) {
 
 func TestPricingToResponse_Multipliers(t *testing.T) {
 	response := pricingToResponse(&service.ChannelModelPricing{
-		FastMultiplier:      float64Ptr(2),
-		FlexMultiplier:      float64Ptr(0.5),
-		UltrafastMultiplier: float64Ptr(4),
+		FastMultiplier:               float64Ptr(2),
+		FlexMultiplier:               float64Ptr(0.5),
+		UltrafastMultiplier:          float64Ptr(4),
+		MaxReasoningEffortMultiplier: float64Ptr(3),
+		ReasoningEffortMultipliers:   map[string]float64{"high": 1.5},
 	})
 	require.Equal(t, float64Ptr(2), response.FastMultiplier)
 	require.Equal(t, float64Ptr(0.5), response.FlexMultiplier)
 	require.Equal(t, float64Ptr(4), response.UltrafastMultiplier)
+	require.Equal(t, float64Ptr(3), response.MaxReasoningEffortMultiplier)
+	require.Equal(t, map[string]float64{"high": 1.5}, response.ReasoningEffortMultipliers)
+}
+
+func TestChannelReasoningPricingJSONRoundTrip(t *testing.T) {
+	for _, accountStats := range []bool{false, true} {
+		t.Run(fmt.Sprint("account_stats=", accountStats), func(t *testing.T) {
+			var request channelModelPricingRequest
+			require.NoError(t, json.Unmarshal([]byte(`{"models":["model"],"reasoning_effort_multipliers":{"high":1.5,"max":2}}`), &request))
+			pricing := pricingRequestToService([]channelModelPricingRequest{request}, !accountStats)
+			encoded, err := json.Marshal(pricingToResponse(&pricing[0]))
+			require.NoError(t, err)
+			var restored channelModelPricingRequest
+			require.NoError(t, json.Unmarshal(encoded, &restored))
+			require.Equal(t, request.ReasoningEffortMultipliers, restored.ReasoningEffortMultipliers)
+			restored.ReasoningEffortMultipliers["high"] = 3
+			require.Equal(t, 1.5, pricing[0].ReasoningEffortMultipliers["high"])
+		})
+	}
 }
 
 // ---------------------------------------------------------------------------

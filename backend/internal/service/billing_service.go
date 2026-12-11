@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"strings"
 	"sync"
@@ -111,6 +112,7 @@ type ModelPricing struct {
 	UltrafastMultiplierOverride        *float64 // nil inherits the default; explicit zero is free.
 	FlexMultiplier                     *float64
 	MaxReasoningEffortMultiplier       *float64
+	ReasoningEffortMultipliers         map[string]float64
 	CacheCreation5mPrice               float64  // 5分钟缓存创建每token价格 (USD)
 	CacheCreation12hPricePerToken      *float64 // nil keeps legacy flat cache-write pricing.
 	CacheCreation1hPrice               float64  // 1小时缓存创建每token价格 (USD)
@@ -286,6 +288,9 @@ func defaultMaxReasoningEffortMultiplier(model string) *float64 {
 }
 
 func maxReasoningEffortBillingMultiplier(model, effort string, pricing *ModelPricing) float64 {
+	if pricing != nil && pricing.ReasoningEffortMultipliers != nil {
+		return reasoningEffortBillingMultiplier(effort, pricing.ReasoningEffortMultipliers)
+	}
 	if NormalizeMaxReasoningEffort(effort) != "max" {
 		return 1
 	}
@@ -865,6 +870,12 @@ func (s *BillingService) initFallbackPricing() {
 
 	// ---- MiniMax M 系列 ----
 	// Source: https://platform.minimax.io/docs/guides/pricing-paygo
+	s.fallbackPrices["minimax-m4"] = &ModelPricing{
+		InputPricePerToken:     0.80e-6,
+		OutputPricePerToken:    3.10e-6,
+		CacheReadPricePerToken: 0.05e-6,
+	}
+
 	// 注意：MiniMax M3 在 >512K context 时价格翻倍，本兜底采用 ≤512K 标准 tier（保守口径，对用户有利）。
 	// 如需支持长上下文 multiplier，可后续参考 GPT-5.4 模式扩展 LongContextXxx 字段。
 	s.fallbackPrices["minimax-m3"] = &ModelPricing{
@@ -913,6 +924,69 @@ func (s *BillingService) initFallbackPricing() {
 		ImageInputPricePerToken: 0.252e-6, // ¥1.8/MTok ≈ $0.252（图片输入）
 		OutputPricePerToken:     0,
 		SupportsCacheBreakdown:  false,
+	}
+
+	// ---- Ollama Cloud 托管模型（ollama 独占，别家无同名条目）----
+	// Source: https://ollama.com/pricing（官方定价页，2026-09-12 检索）。
+	// 与别家同名的 ollama 模型（glm-5.3 / kimi-k3 / minimax-m3 / deepseek-v4-pro
+	// 等）复用上方既有同名条目，不在此重复。键名用 /v1/models 的 API id 形态；
+	// 家族匹配规则见 getFallbackPricing 的 Ollama 分支。Ollama 无 priority tier
+	// 公布价，*Priority 字段一律不填；未列出的 ollama 模型名保持 nil（白名单
+	// 语义，getFallbackPricing 末尾 return nil），显式拒绝而非误配。
+	// gpt-oss 两档（120b / 20b）价差约 4 倍，匹配必须按完整 tag 前缀分开，
+	// 禁止裸 "gpt-oss" 前缀（见 getFallbackPricing）。
+	s.fallbackPrices["gpt-oss:120b"] = &ModelPricing{
+		InputPricePerToken:     0.15e-6,  // $0.15 per MTok
+		OutputPricePerToken:    0.60e-6,  // $0.60 per MTok
+		CacheReadPricePerToken: 0.014e-6, // $0.014 per MTok (cache hit)
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["gpt-oss:20b"] = &ModelPricing{
+		InputPricePerToken:     0.07e-6,  // $0.07 per MTok
+		OutputPricePerToken:    0.30e-6,  // $0.30 per MTok
+		CacheReadPricePerToken: 0.035e-6, // $0.035 per MTok (cache hit)
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["gemma4:31b"] = &ModelPricing{
+		InputPricePerToken:     0.14e-6, // $0.14 per MTok
+		OutputPricePerToken:    0.40e-6, // $0.40 per MTok
+		CacheReadPricePerToken: 0.05e-6, // $0.05 per MTok (cache hit)
+		SupportsCacheBreakdown: false,
+	}
+	// mistral-large-3 / qwen3.5 / nemotron-3-nano 官方未公布 cached-input 档
+	// （定价页标注 "-"，非 0）。CacheReadPricePerToken 为 0 的语义是把缓存输入
+	// 按免费计（computeTokenBreakdown 直接乘该字段），为不低估成本，保守取输入价。
+	s.fallbackPrices["mistral-large-3:675b"] = &ModelPricing{
+		InputPricePerToken:     0.50e-6, // $0.50 per MTok
+		OutputPricePerToken:    1.50e-6, // $1.50 per MTok
+		CacheReadPricePerToken: 0.50e-6, // cached-input 未公布，保守按输入价
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["qwen3.5:397b"] = &ModelPricing{
+		InputPricePerToken:     0.60e-6, // $0.60 per MTok
+		OutputPricePerToken:    3.60e-6, // $3.60 per MTok
+		CacheReadPricePerToken: 0.60e-6, // cached-input 未公布，保守按输入价
+		SupportsCacheBreakdown: false,
+	}
+	// nemotron 三款价差约 12 倍（输出 $0.24 vs $3.00 per MTok），逐款精确匹配，
+	// 禁止裸 "nemotron" 兜底前缀（见 getFallbackPricing）。
+	s.fallbackPrices["nemotron-3-super"] = &ModelPricing{
+		InputPricePerToken:     0.015e-6, // $0.015 per MTok
+		OutputPricePerToken:    0.60e-6,  // $0.60 per MTok
+		CacheReadPricePerToken: 0.015e-6, // $0.015 per MTok (cache hit)
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["nemotron-3-nano:30b"] = &ModelPricing{
+		InputPricePerToken:     0.06e-6, // $0.06 per MTok
+		OutputPricePerToken:    0.24e-6, // $0.24 per MTok
+		CacheReadPricePerToken: 0.06e-6, // cached-input 未公布，保守按输入价
+		SupportsCacheBreakdown: false,
+	}
+	s.fallbackPrices["nemotron-3-ultra"] = &ModelPricing{
+		InputPricePerToken:     0.10e-6, // $0.10 per MTok
+		OutputPricePerToken:    3.00e-6, // $3.00 per MTok
+		CacheReadPricePerToken: 0.10e-6, // $0.10 per MTok (cache hit)
+		SupportsCacheBreakdown: false,
 	}
 
 	// xAI Grok 4.5: $2 input / $0.30 cached input / $6 output below 200k.
@@ -983,6 +1057,16 @@ func (s *BillingService) initFallbackPricing() {
 // getFallbackPricing 根据模型系列获取回退价格
 func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	modelLower := normalizeAntigravityClaudeTierAlias(strings.ToLower(model))
+	if isGPTImage26Model(modelLower) {
+		pricing := openAIGPTImage25FallbackPricing
+		return &ModelPricing{
+			InputPricePerToken:          pricing.InputCostPerToken,
+			CacheReadPricePerToken:      pricing.CacheReadInputTokenCost,
+			ImageInputPricePerToken:     pricing.InputCostPerImageToken,
+			ImageCacheReadPricePerToken: pricing.CacheReadInputImageTokenCost,
+			ImageOutputPricePerToken:    pricing.OutputCostPerImageToken,
+		}
+	}
 
 	if claude.IsFable52(modelLower) {
 		return s.fallbackPrices["claude-fable-5-2"]
@@ -1156,7 +1240,10 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 		return s.fallbackPrices["kimi-k2"]
 	}
 
-	// MiniMax M 系列（M3 / M2.7 / M2.5 / M2.1 / M2；含 highspeed 变体）
+	// MiniMax M 系列（M4 / M3 / M2.7 / M2.5 / M2.1 / M2；含 highspeed 变体）
+	if lastOpenAIModelSegment(modelLower) == "minimax-m4" {
+		return s.fallbackPrices["minimax-m4"]
+	}
 	if strings.Contains(modelLower, "minimax-m3") {
 		return s.fallbackPrices["minimax-m3"]
 	}
@@ -1174,6 +1261,37 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 	if strings.Contains(modelLower, "minimax-m2") || strings.Contains(modelLower, "minimax-m-2") {
 		return s.fallbackPrices["minimax-m2"]
+	}
+
+	// ---- Ollama Cloud 托管模型（ollama 独占，Source: https://ollama.com/pricing）----
+	// gpt-oss 两档（120b/20b）价差约 4 倍，必须按完整 tag 前缀分开匹配，禁止裸
+	// "gpt-oss" 前缀；nemotron 三款价差约 12 倍，逐款精确匹配，禁止裸 "nemotron"
+	// 兜底。前缀/子串规则天然覆盖 "-cloud" 变体（真实请求形态，见
+	// openai_gateway_ollama_cloud_max_tokens_test.go）与其它 tag 后缀。未列出的
+	// ollama 模型名沿用白名单语义：落到函数末尾 return nil（拒绝计费）。
+	if strings.HasPrefix(modelLower, "gpt-oss:120b") {
+		return s.fallbackPrices["gpt-oss:120b"]
+	}
+	if strings.HasPrefix(modelLower, "gpt-oss:20b") {
+		return s.fallbackPrices["gpt-oss:20b"]
+	}
+	if strings.Contains(modelLower, "gemma4") {
+		return s.fallbackPrices["gemma4:31b"]
+	}
+	if strings.Contains(modelLower, "mistral-large-3") {
+		return s.fallbackPrices["mistral-large-3:675b"]
+	}
+	if strings.HasPrefix(modelLower, "qwen3.5:397b") {
+		return s.fallbackPrices["qwen3.5:397b"]
+	}
+	if strings.Contains(modelLower, "nemotron-3-super") {
+		return s.fallbackPrices["nemotron-3-super"]
+	}
+	if strings.Contains(modelLower, "nemotron-3-nano") {
+		return s.fallbackPrices["nemotron-3-nano:30b"]
+	}
+	if strings.Contains(modelLower, "nemotron-3-ultra") {
+		return s.fallbackPrices["nemotron-3-ultra"]
 	}
 
 	// 火山方舟 豆包 Embedding（多模态向量化）。
@@ -1307,12 +1425,57 @@ func (s *BillingService) HasIdentifiedTokenPricing(model string) bool {
 	return ok && pricing != nil
 }
 
+// HasIdentifiedPositiveTokenPricing 判断模型是否在价格表中能被确定性识别且具备正 token 单价。
+// 用于区分「真实标准模型名（如 claude-sonnet-4-5）」与「未识别公开别名（如 haiku-pro）或
+// LiteLLM 中的 $0 实验占位条目（如 gemini-flash-experimental）」。
+func (s *BillingService) HasIdentifiedPositiveTokenPricing(model string) bool {
+	if s == nil {
+		return false
+	}
+	model = strings.ToLower(strings.TrimSpace(model))
+	if model == "" {
+		return false
+	}
+	if s.pricingService != nil {
+		if pricing := s.pricingService.GetIdentifiedModelPricing(model); pricing != nil && !pricing.TokenPricingAbsent {
+			return pricing.InputCostPerToken > 0 || pricing.OutputCostPerToken > 0
+		}
+	}
+	pricing, ok := s.fallbackPrices[model]
+	return ok && pricing != nil && (pricing.InputPricePerToken > 0 || pricing.OutputPricePerToken > 0)
+}
+
 // GetModelPricing 获取模型价格配置
 func (s *BillingService) GetModelPricing(model string) (*ModelPricing, error) {
 	return s.getModelPricingAt(model, timezone.Now())
 }
 
 func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*ModelPricing, error) {
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		// 带 ":tag" 模型：先做字面确定性识别（保证 "foo:0" 与 bedrock "...-v1:0" 优先于剥后名），
+		// 再做剥 ":tag" 正价确定性识别（防止第一轮家族/OpenAI catch-all 在生产目录含 gpt-5.4 时把
+		// "gpt-4o-mini:free" / "claude-haiku-4-5:latest" 短路成错价，同时避免目录中的 $0 家族基名占位
+		// 遮蔽 "gpt-oss:120b-cloud" 的内置正价），最后回退字面完整链。
+		if pricing, err := s.getModelPricingAtOnce(model, pricingAt, true); err == nil {
+			return pricing, nil
+		}
+		retry, retryErr := s.getModelPricingAtOnce(stripped, pricingAt, true)
+		if retryErr == nil && (retry.InputPricePerToken > 0 || retry.OutputPricePerToken > 0) {
+			return retry, nil
+		}
+		if pricing, err := s.getModelPricingAtOnce(model, pricingAt, false); err == nil {
+			return pricing, nil
+		}
+		if retryErr == nil {
+			return retry, nil
+		}
+		return nil, ErrModelPricingUnavailable
+	}
+	return s.getModelPricingAtOnce(model, pricingAt, false)
+}
+
+// getModelPricingAtOnce 跑一遍查找链；identifiedOnly 时只接受确定性命中。
+func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time, identifiedOnly bool) (*ModelPricing, error) {
 	// 标准化模型名称（转小写）
 	model = strings.ToLower(model)
 
@@ -1320,7 +1483,11 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 	if s.pricingService != nil || isCarbonPricingModel(model) {
 		litellmPricing := carbonFallbackPricingAt(model, pricingAt)
 		if s.pricingService != nil {
-			litellmPricing = s.pricingService.GetModelPricingAt(model, pricingAt)
+			if identifiedOnly {
+				litellmPricing = s.pricingService.getIdentifiedModelPricingAt(model, pricingAt)
+			} else {
+				litellmPricing = s.pricingService.GetModelPricingAt(model, pricingAt)
+			}
 		}
 		// 仅有图片价、无 token 价的条目（如 LiteLLM 的 imagen 类模型）不能用于
 		// token 计费：直接返回会把 token 流量按 $0 计费。跳过后走 fallback，
@@ -1361,7 +1528,12 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 	}
 
 	// 2. 使用硬编码回退价格
-	fallback := s.getFallbackPricing(model)
+	var fallback *ModelPricing
+	if identifiedOnly {
+		fallback = s.fallbackPrices[model]
+	} else {
+		fallback = s.getFallbackPricing(model)
+	}
 	if fallback != nil {
 		// 按模型名去重:每个模型每进程最多打一条 warn,避免热路径每请求刷屏（issue #3394）。
 		// model 在函数入口已 ToLower,故 GLM-5.2 / glm-5.2 视为同一条目。
@@ -1390,6 +1562,8 @@ func (s *BillingService) GetModelPricingWithChannel(model string, channelPricing
 	applyChannelTokenPriceOverrides(pricing, channelPricing)
 	pricing.FastMultiplier = channelPricing.FastMultiplier
 	pricing.FlexMultiplier = channelPricing.FlexMultiplier
+	pricing.MaxReasoningEffortMultiplier = channelPricing.MaxReasoningEffortMultiplier
+	pricing.ReasoningEffortMultipliers = maps.Clone(channelPricing.ReasoningEffortMultipliers)
 	if channelPricing.ImageOutputPrice != nil {
 		pricing.ImageOutputPricePerToken = *channelPricing.ImageOutputPrice
 	} else {
@@ -1498,7 +1672,7 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 		}
 		breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier,
 			applyLongContextBilling && !input.DisableModelLongContextPricing)
-		applyCostBreakdownMultiplier(breakdown, maxReasoningEffortBillingMultiplier(input.Model, input.ReasoningEffort, nil))
+		applyCostBreakdownMultiplier(breakdown, maxReasoningEffortBillingMultiplier(input.Model, input.ReasoningEffort, pricing))
 		return breakdown, nil
 	}
 
@@ -1530,6 +1704,9 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 	switch resolved.Mode {
 	case BillingModePerRequest, BillingModeImage, BillingModeVideo:
 		breakdown, err = s.calculatePerRequestCost(resolved, input)
+		if err == nil && resolved.channelPricing != nil {
+			applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, resolved.channelPricing.ReasoningEffortMultipliers))
+		}
 	default: // BillingModeToken
 		breakdown, err = s.calculateTokenCost(resolved, input)
 	}
@@ -1588,23 +1765,31 @@ func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input Cos
 
 	breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongCtx)
 	applyCostBreakdownMultiplier(breakdown, maxReasoningEffortBillingMultiplier(input.Model, input.ReasoningEffort, pricing))
-	applyFinalTokenPricing(breakdown, resolved.FinalTokenPricing, input.Tokens, input.RateMultiplier, pricingContext)
+	finalMultiplier := reasoningEffortBillingMultiplier(input.ReasoningEffort, pricing.ReasoningEffortMultipliers)
+	if resolved.FinalTokenPricing != nil && resolved.FinalTokenPricing.ReasoningEffortMultipliers != nil {
+		finalMultiplier = reasoningEffortBillingMultiplier(input.ReasoningEffort, resolved.FinalTokenPricing.ReasoningEffortMultipliers)
+	}
+	applyFinalTokenPricing(breakdown, resolved.FinalTokenPricing, input.Tokens, input.RateMultiplier, pricingContext, finalMultiplier)
 	return breakdown, nil
 }
 
 // Final group prices directly control user billing; raw TotalCost remains the
 // upstream/account-cost snapshot. Nil inherits legacy billing, while zero is
 // an explicit free price.
-func applyFinalTokenPricing(breakdown *CostBreakdown, p *ChannelModelPricing, tokens UsageTokens, rate float64, contextTokens int) {
+func applyFinalTokenPricing(breakdown *CostBreakdown, p *ChannelModelPricing, tokens UsageTokens, rate float64, contextTokens int, reasoningMultipliers ...float64) {
 	if breakdown == nil || p == nil || rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return
 	}
 	p = resolveFinalTokenPricingForContext(p, contextTokens)
+	multiplier := 1.0
+	if len(reasoningMultipliers) > 0 {
+		multiplier = reasoningMultipliers[0]
+	}
 	actual := breakdown.ActualCost
 	if p.InputPrice != nil {
 		actual -= breakdown.InputCost * rate
 		imageInputTokens := min(max(tokens.ImageInputTokens, 0), max(tokens.InputTokens, 0))
-		actual += float64(max(tokens.InputTokens-imageInputTokens, 0)) * *p.InputPrice
+		actual += float64(max(tokens.InputTokens-imageInputTokens, 0)) * *p.InputPrice * multiplier
 	}
 	if p.OutputPrice != nil {
 		actual -= breakdown.OutputCost * rate
@@ -1612,18 +1797,18 @@ func applyFinalTokenPricing(breakdown *CostBreakdown, p *ChannelModelPricing, to
 		if textOutputTokens < 0 {
 			textOutputTokens = 0
 		}
-		actual += float64(textOutputTokens) * *p.OutputPrice
+		actual += float64(textOutputTokens) * *p.OutputPrice * multiplier
 	}
 	if p.CacheReadPrice != nil {
 		actual -= breakdown.textCacheReadCost * rate
 		imageCacheReadTokens := min(max(tokens.ImageCacheReadTokens, 0), max(tokens.CacheReadTokens, 0))
-		actual += float64(max(tokens.CacheReadTokens-imageCacheReadTokens, 0)) * *p.CacheReadPrice
+		actual += float64(max(tokens.CacheReadTokens-imageCacheReadTokens, 0)) * *p.CacheReadPrice * multiplier
 	}
 
 	if hasOpenAICacheCreationTTL(tokens) {
 		if p.CacheWritePrice != nil {
 			actual -= breakdown.cacheCreation30mCost * rate
-			actual += float64(tokens.CacheCreation30mTokens) * *p.CacheWritePrice
+			actual += float64(tokens.CacheCreation30mTokens) * *p.CacheWritePrice * multiplier
 		}
 		longPrice := p.CacheWrite12hPrice
 		if longPrice == nil {
@@ -1631,20 +1816,20 @@ func applyFinalTokenPricing(breakdown *CostBreakdown, p *ChannelModelPricing, to
 		}
 		if longPrice != nil {
 			actual -= breakdown.cacheCreation12hCost * rate
-			actual += float64(tokens.CacheCreation12hTokens) * *longPrice
+			actual += float64(tokens.CacheCreation12hTokens) * *longPrice * multiplier
 		}
 	} else if p.CacheWritePrice != nil {
 		actual -= breakdown.cacheCreation5mCost * rate
 		actual -= breakdown.cacheCreation1hCost * rate
 		cache5mTokens, cache1hTokens := normalizeCacheCreationBreakdown(tokens)
-		actual += float64(cache5mTokens) * *p.CacheWritePrice
+		actual += float64(cache5mTokens) * *p.CacheWritePrice * multiplier
 		cacheWrite1hPrice := p.CacheWritePrice
 		if p.CacheWrite1hPrice != nil {
 			cacheWrite1hPrice = p.CacheWrite1hPrice
 		}
-		actual += float64(cache1hTokens) * *cacheWrite1hPrice
+		actual += float64(cache1hTokens) * *cacheWrite1hPrice * multiplier
 		if cache5mTokens == 0 && cache1hTokens == 0 && tokens.CacheCreationTokens > 0 {
-			actual += float64(tokens.CacheCreationTokens) * *p.CacheWritePrice
+			actual += float64(tokens.CacheCreationTokens) * *p.CacheWritePrice * multiplier
 		}
 	}
 	if actual < 0 && actual > -1e-12 {

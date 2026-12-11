@@ -93,7 +93,7 @@
       </div>
 
       <!-- Percentage -->
-      <span :class="['w-[32px] shrink-0 text-right text-[10px] font-medium', textClass]">
+      <span :class="[precisePercent ? 'w-12' : 'w-[32px]', 'shrink-0 whitespace-nowrap text-right text-[10px] font-medium', textClass]">
         {{ displayPercent }}
       </span>
 
@@ -142,6 +142,7 @@ const props = defineProps<{
   windowStats?: WindowStats | null
   showNowWhenIdle?: boolean
   remainingCapacity?: boolean
+  precisePercent?: boolean
   highlightBilling?: boolean
   wide?: boolean
 }>()
@@ -237,12 +238,16 @@ const barWidth = computed(() => {
 
 // Display percentage (cap at 999% for readability)
 const displayPercent = computed(() => {
-  const percent = Math.round(
-    props.remainingCapacity
-      ? Math.min(Math.max(props.utilization, 0), 100)
-      : props.utilization
-  )
-  return percent > 999 ? '>999%' : `${percent}%`
+  const percent = props.remainingCapacity
+    ? Math.min(Math.max(props.utilization, 0), 100)
+    : props.utilization
+  if (!props.precisePercent) {
+    const rounded = Math.round(percent)
+    return rounded > 999 ? '>999%' : `${rounded}%`
+  }
+  if (percent > 999) return '>999%'
+  if (percent > 0 && percent < 0.01) return '<0.01%'
+  return `${Number(percent.toFixed(2))}%`
 })
 
 const shouldShowResetTime = computed(() => {

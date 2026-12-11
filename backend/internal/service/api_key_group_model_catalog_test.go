@@ -103,6 +103,19 @@ func (r *gatewayModelsCatalogRepoStub) ListSchedulable(context.Context) ([]Accou
 	return r.schedulableAccounts(), nil
 }
 
+func (r *gatewayModelsCatalogRepoStub) ListModelAvailabilityCandidates(_ context.Context, _ *int64, platforms []string, _ bool) ([]Account, error) {
+	var candidates []Account
+	for _, account := range r.schedulableAccounts() {
+		for _, platform := range platforms {
+			if account.Platform == platform {
+				candidates = append(candidates, account)
+				break
+			}
+		}
+	}
+	return candidates, nil
+}
+
 func (r *gatewayModelsCatalogRepoStub) schedulableAccounts() []Account {
 	accounts := make([]Account, 0, len(r.accounts))
 	for _, account := range r.accounts {

@@ -148,8 +148,10 @@ third-party actions in the visible browser. XIASS does not bypass those steps.
 后台在线更新通过 Watchtower 只重建应用容器。需要自动创建更新前备份时执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xyf0104/xiass-api/main/deploy/xiass-update.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/xyf0104/xiass-api/main/deploy/xiass-update.sh | sudo env XIASS_UPDATE_FULL_BACKUP=true bash
 ```
+
+脚本默认采用低停机更新，完整备份通过 `XIASS_UPDATE_FULL_BACKUP=true` 启用。备份包含数据库、应用数据与配置，升级前应确认备份可用。
 
 若实例使用自定义 Git fork，脚本不会自动替换其来源。仅在确认要改用正式发布源时使用：
 

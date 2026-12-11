@@ -141,8 +141,96 @@ func TestOpenAIResponsesCompletedEventIsEmpty(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "completed with output item",
-			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"message","id":"msg_1"}]}}`,
+			name: "reasoning only with explicit null error",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","error":null,"output":[{"type":"reasoning","id":"rs_1","summary":[]}]}}`,
+			want: true,
+		},
+		{
+			name: "reasoning only with empty error object",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","error":{},"output":[{"type":"reasoning","id":"rs_1","summary":[]}]}}`,
+			want: true,
+		},
+		{
+			name: "top-level explicit null error",
+			data: `{"type":"response.completed","error":null,"response":{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[]}]}}`,
+			want: true,
+		},
+		{
+			name: "completed with message text",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"hello"}]}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with message refusal",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"message","id":"msg_1","content":[{"type":"refusal","refusal":"no"}]}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with message empty content",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"message","id":"msg_1","content":[{"type":"output_text","text":""}]}]}}`,
+			want: true,
+		},
+		{
+			name: "completed with reasoning and message text",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[]},{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"hello"}]}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with function call",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{}"}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with custom tool call",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"shell","input":"ls"}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with tool search call",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"tool_search_call","id":"ts_1","call_id":"call_1"}]}}`,
+			want: false,
+		},
+		{
+			name: "completed with image generation call",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"image_generation_call","id":"img_1","status":"completed"}]}}`,
+			want: false,
+		},
+		{
+			name: "reasoning only with reasoning usage",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs_1","encrypted_content":"enc"}],"usage":{"input_tokens":40,"output_tokens":9,"output_tokens_details":{"reasoning_tokens":9}}}}`,
+			want: true,
+		},
+		{
+			name: "reasoning only with accumulated usage",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[]}]}}`,
+			usage: &OpenAIUsage{
+				InputTokens:  40,
+				OutputTokens: 9,
+			},
+			want: true,
+		},
+		{
+			name: "reasoning only with non-empty summary",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}]}]}}`,
+			want: true,
+		},
+		{
+			name: "empty output array with usage falls back to usage",
+			data: `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[],"usage":{"input_tokens":5,"output_tokens":2}}}`,
+			want: false,
+		},
+		{
+			name: "top level output array",
+			data: `{"type":"response.completed","output":[{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"hello"}]}]}`,
+			want: false,
+		},
+		{
+			name: "output not an array falls back to usage",
+			data: `{"type":"response.completed","response":{"id":"r1","output":{"type":"message"}}}`,
+			usage: &OpenAIUsage{
+				InputTokens:  3,
+				OutputTokens: 1,
+			},
 			want: false,
 		},
 		{

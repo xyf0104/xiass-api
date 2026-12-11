@@ -29,7 +29,7 @@ func TestUsageRecordTaskCopiesEgressBeforeAsyncDispatch(t *testing.T) {
 	account := &service.Account{ID: 12, RequestProxy: &service.Proxy{ID: 23, Name: "selected", Protocol: "http", Host: "proxy.test", Port: 3128}}
 	parent := service.UsageEgressContext(context.Background(), nil, account)
 	var recorded *service.UsageEgress
-	task := wrapUsageRecordTaskContext(parent, func(ctx context.Context) {
+	task, _ := wrapUsageRecordTaskContext(parent, func(ctx context.Context) {
 		recorded = service.UsageEgressFromContext(ctx)
 	})
 	account.RequestProxy.ID = 99

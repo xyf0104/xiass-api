@@ -50,7 +50,18 @@
       class="space-y-5"
     >
       <div>
-        <label class="input-label">{{ t('admin.accounts.accountName') }}</label>
+        <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <label class="input-label mb-0">{{ t('admin.accounts.accountName') }}</label>
+          <UpstreamGroupSyncButton
+            v-if="form.type === 'apikey'"
+            v-model:name="form.name"
+            v-model:notes="form.notes"
+            :source="upstreamGroupSource"
+            allow-auto
+            :auto="upstreamGroupSyncEnabled"
+            @update:auto="setUpstreamGroupSync"
+          />
+        </div>
         <input
           v-model="form.name"
           type="text"
@@ -60,6 +71,9 @@
           :disabled="isBatchMode"
           data-tour="account-form-name"
         />
+        <p v-if="form.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
+          {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
+        </p>
       </div>
       <div v-if="!isBatchMode">
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
@@ -179,6 +193,19 @@
           >
             <PlatformIcon :platform="platform" size="sm" />
             {{ t(`admin.accounts.platforms.${platform}`) }}
+          </button>
+          <button
+            type="button"
+            @click="selectOllamaCloudPlatform()"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'ollama_cloud'
+                ? 'bg-white text-stone-700 shadow-sm dark:bg-dark-600 dark:text-stone-300'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            <PlatformIcon platform="ollama_cloud" size="sm" />
+            Ollama
           </button>
         </div>
       </div>
@@ -2206,6 +2233,7 @@
 
           <HeaderOverrideEditor
             :rows="headerOverrideRows"
+            :allow-variables="false"
             @update:rows="headerOverrideRows = $event"
           />
         </div>
@@ -2464,6 +2492,15 @@
                     :placeholder="t('admin.accounts.tempUnschedulable.keywordsPlaceholder')"
                   />
                   <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.keywordsHint') }}</p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="input-label">{{ t('admin.accounts.tempUnschedulable.scope') }}</label>
+                  <Select
+                    v-model="rule.scope"
+                    :options="tempUnschedScopeOptions"
+                    :aria-label="t('admin.accounts.tempUnschedulable.scope')"
+                    data-testid="temp-unsched-scope"
+                  />
                 </div>
                 <div class="sm:col-span-2">
                   <label class="input-label">{{ t('admin.accounts.tempUnschedulable.description') }}</label>
@@ -2940,6 +2977,8 @@
         />
       </div>
 
+      <UpstreamRequestIdHeaderField v-model="upstreamRequestIdHeader" :platform="form.platform" :type="form.type" />
+
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
@@ -3309,6 +3348,38 @@
         </div>
       </div>
 
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="create-codex-request-compression-toggle"
+            :aria-checked="codexRequestCompressionEnabled"
+            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
@@ -3457,22 +3528,15 @@
               {{ t('admin.accounts.mixedScheduling') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <!-- Tooltip（向下显示避免被弹窗裁剪） -->
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.mixedSchedulingTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.mixedSchedulingTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
         <div v-if="form.platform === 'antigravity'" class="mt-3 flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
@@ -3485,21 +3549,15 @@
               {{ t('admin.accounts.allowOverages') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.allowOveragesTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.allowOveragesTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
 
         <!-- Group Selection - 仅标准模式显示 -->
@@ -3901,6 +3959,8 @@ import type {
   CreateAccountRequest,
   CodexSessionImportMessage,
   OpenAICompactMode,
+  TempUnschedulableRule,
+  TempUnschedulableScope,
   OpenAIResponsesMode,
   OpenAIEndpointCapability
   , AccountProxyBindingInput
@@ -3919,12 +3979,16 @@ import Toggle from '@/components/common/Toggle.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
+import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
   applyAntigravityProjectID,
   applyHeaderOverride,
   applyInterceptWarmup,
   GROK_CUSTOM_BASE_URL_ENABLED_CREDENTIAL_KEY,
+  OLLAMA_BASE_URL,
   defaultCNAdaptiveBaseUrls,
   defaultCNBaseUrl,
   isHeaderOverrideCapable,
@@ -4063,6 +4127,7 @@ interface TempUnschedRuleForm {
   keywords: string
   duration_minutes: number | null
   description: string
+  scope: TempUnschedulableScope | ''
 }
 
 // State
@@ -4103,7 +4168,20 @@ const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_acco
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
+const upstreamRequestIdHeader = ref('')
+const withUpstreamRequestIdHeader = (extra?: Record<string, unknown>) => {
+  const name = upstreamRequestIdHeader.value.trim()
+  return name ? { ...extra, upstream_request_id_header: name } : extra
+}
+const upstreamGroupSyncEnabled = ref(false)
+function setUpstreamGroupSync(enabled: boolean) {
+  upstreamGroupSyncEnabled.value = enabled
+  if (enabled) upstreamBillingAutoProbeEnabled.value = true
+}
 const upstreamBillingAutoProbeEnabled = ref(true)
+watch(upstreamBillingAutoProbeEnabled, (enabled) => {
+  if (!enabled) upstreamGroupSyncEnabled.value = false
+})
 
 // ── 国产供应商（Kimi / Zhipu / DeepSeek）账号类型、API 协议与端点 ──
 const cnPlatformOptions: Array<'kimi' | 'zhipu' | 'deepseek'> = ['kimi', 'zhipu', 'deepseek']
@@ -4189,6 +4267,11 @@ function selectCNPlatform(platform: 'kimi' | 'zhipu' | 'deepseek') {
   apiKeyBaseUrl.value = defaultCNBaseUrl(platform, accountMode.value, apiProtocol.value)
   resetAdaptiveBaseUrls(platform, accountMode.value)
 }
+
+function selectOllamaCloudPlatform() {
+  form.platform = 'ollama_cloud'
+  accountCategory.value = 'apikey'
+}
 // 账号类型 / 协议变更时同步默认 base url。
 watch(accountMode, (mode, previousMode) => {
   if (!isCNPlatform.value) return
@@ -4256,6 +4339,7 @@ const apiKeyBaseUrlPlaceholder = computed(() => {
     case 'openai': return 'https://api.openai.com'
     case 'gemini': return 'https://generativelanguage.googleapis.com'
     case 'grok': return 'https://api.x.ai/v1'
+    case 'ollama_cloud': return OLLAMA_BASE_URL
     default: return 'https://api.anthropic.com'
   }
 })
@@ -4265,6 +4349,7 @@ const apiKeyValuePlaceholder = computed(() => {
     case 'openai': return 'sk-proj-...'
     case 'gemini': return 'AIza...'
     case 'grok': return 'xai-...'
+    case 'ollama_cloud': return '...'
     case 'kimi': return 'sk-...'
     case 'zhipu': return '<api-key>.<secret>'
     case 'deepseek': return 'sk-...'
@@ -4295,6 +4380,26 @@ const syncPreviewCredentials = computed(() => {
     }
   }
   return undefined
+})
+
+const upstreamGroupSource = computed(() => {
+  if (form.platform === 'antigravity') {
+    const baseUrl = upstreamBaseUrl.value.trim()
+    const apiKey = upstreamApiKey.value.trim()
+    return baseUrl && apiKey
+      ? { platform: form.platform, base_url: baseUrl, api_key: apiKey, proxy_id: form.proxy_id }
+      : null
+  }
+  const credentials = syncPreviewCredentials.value
+  const apiKey = credentials?.api_key.trim()
+  return apiKey
+    ? {
+        platform: form.platform,
+        base_url: credentials?.base_url || apiKeyBaseUrlPlaceholder.value,
+        api_key: apiKey,
+        proxy_id: form.proxy_id
+      }
+    : null
 })
 
 const editQuotaLimit = ref<number | null>(null)
@@ -4369,7 +4474,9 @@ const validateGrokOAuthUpstreamConfig = (): boolean => {
     }
   }
   if (headerOverrideEnabled.value) {
-    const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+    const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+      allowVariables: false
+    })
     if (headerError) {
       appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
       return false
@@ -4401,6 +4508,7 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+const codexRequestCompressionEnabled = ref(false)
 type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
 const codexImageToolMode = ref<CodexImageToolMode>('inherit')
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
@@ -4711,11 +4819,17 @@ const geminiHelpLinks = {
 
 // Computed: current preset mappings based on platform
 const presetMappings = computed(() => getPresetMappingsByPlatform(form.platform))
+const tempUnschedScopeOptions = computed(() => [
+  { value: '', label: t('admin.accounts.tempUnschedulable.scopeAutomatic') },
+  { value: 'model', label: t('admin.accounts.tempUnschedulable.scopeModel') },
+  { value: 'account', label: t('admin.accounts.tempUnschedulable.scopeAccount') }
+])
 const tempUnschedPresets = computed(() => [
   {
     label: t('admin.accounts.tempUnschedulable.presets.overloadLabel'),
     rule: {
       error_code: 529,
+      scope: 'model' as const,
       keywords: 'overloaded, too many',
       duration_minutes: 60,
       description: t('admin.accounts.tempUnschedulable.presets.overloadDesc')
@@ -4725,6 +4839,7 @@ const tempUnschedPresets = computed(() => [
     label: t('admin.accounts.tempUnschedulable.presets.rateLimitLabel'),
     rule: {
       error_code: 429,
+      scope: 'model' as const,
       keywords: 'rate limit, too many requests',
       duration_minutes: 10,
       description: t('admin.accounts.tempUnschedulable.presets.rateLimitDesc')
@@ -4734,6 +4849,7 @@ const tempUnschedPresets = computed(() => [
     label: t('admin.accounts.tempUnschedulable.presets.unavailableLabel'),
     rule: {
       error_code: 503,
+      scope: 'model' as const,
       keywords: 'unavailable, maintenance',
       duration_minutes: 30,
       description: t('admin.accounts.tempUnschedulable.presets.unavailableDesc')
@@ -4858,6 +4974,10 @@ watch(
 watch(
   [accountCategory, addMethod, antigravityAccountType, () => form.platform],
   ([category, method, agType]) => {
+    if (form.platform === 'ollama_cloud') {
+      form.type = 'apikey'
+      return
+    }
     // Antigravity upstream 类型（实际创建为 apikey）
     if (form.platform === 'antigravity' && agType === 'upstream') {
       form.type = 'apikey'
@@ -4893,7 +5013,7 @@ watch(
             ? 'https://api.x.ai/v1'
           : newPlatform === 'kimi' || newPlatform === 'zhipu' || newPlatform === 'deepseek'
             ? defaultCNBaseUrl(newPlatform, accountMode.value, apiProtocol.value)
-            : 'https://api.anthropic.com'
+            : apiKeyBaseUrlPlaceholder.value
     // Clear model-related settings
     allowedModels.value = []
     modelMappings.value = []
@@ -4981,6 +5101,7 @@ watch(
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      codexRequestCompressionEnabled.value = false
     }
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
@@ -5134,6 +5255,7 @@ const addTempUnschedRule = (preset?: TempUnschedRuleForm) => {
   }
   tempUnschedRules.value.push({
     error_code: null,
+    scope: 'model',
     keywords: '',
     duration_minutes: 30,
     description: ''
@@ -5154,12 +5276,7 @@ const moveTempUnschedRule = (index: number, direction: number) => {
 }
 
 const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
-  const out: Array<{
-    error_code: number
-    keywords: string[]
-    duration_minutes: number
-    description: string
-  }> = []
+  const out: TempUnschedulableRule[] = []
 
   for (const rule of rules) {
     const errorCode = Number(rule.error_code)
@@ -5178,7 +5295,8 @@ const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
       error_code: Math.trunc(errorCode),
       keywords,
       duration_minutes: Math.trunc(duration),
-      description: rule.description.trim()
+      description: rule.description.trim(),
+      ...(rule.scope ? { scope: rule.scope } : {})
     })
   }
 
@@ -5360,6 +5478,7 @@ const resetForm = () => {
   adaptiveBaseUrls.value = { chat_completions: '', anthropic: '', responses: '' }
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
+  upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
   isBatchMode.value = false
   batchText.value = ''
@@ -5528,6 +5647,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.codex_cli_only_allow_app_server = true
   } else {
     delete extra.codex_cli_only_allow_app_server
+  }
+  if (accountCategory.value === 'oauth-based' && codexRequestCompressionEnabled.value) {
+    extra.codex_request_compression = true
+  } else {
+    delete extra.codex_request_compression
   }
   // 收敛是显式 opt-in：off 即默认值，不落键；device/session/full 必须显式写入，
   // 否则管理员的选择会被当成默认而丢失（#5610）。
@@ -5849,14 +5973,7 @@ const handleSubmit = async () => {
     }
 
     // 构建不含 api_key 的 credentials 模板（所有账号共享）
-    const defaultBaseUrl =
-      form.platform === 'openai'
-        ? 'https://api.openai.com'
-        : form.platform === 'gemini'
-          ? 'https://generativelanguage.googleapis.com'
-          : form.platform === 'grok'
-            ? 'https://api.x.ai/v1'
-            : 'https://api.anthropic.com'
+    const defaultBaseUrl = apiKeyBaseUrlPlaceholder.value
 
     const baseCredentials: Record<string, unknown> = {
       base_url: apiKeyBaseUrl.value.trim() || defaultBaseUrl,
@@ -5916,7 +6033,7 @@ const handleSubmit = async () => {
             type: 'apikey',
             credentials,
             group_ids: form.group_ids,
-            extra,
+            extra: withUpstreamRequestIdHeader(extra),
             proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
             auto_pause_on_expired: autoPauseOnExpired.value,
           }))
@@ -5947,14 +6064,7 @@ const handleSubmit = async () => {
   }
 
   // Determine default base URL based on platform
-  const defaultBaseUrl =
-    form.platform === 'openai'
-      ? 'https://api.openai.com'
-      : form.platform === 'gemini'
-        ? 'https://generativelanguage.googleapis.com'
-        : form.platform === 'grok'
-          ? 'https://api.x.ai/v1'
-          : 'https://api.anthropic.com'
+  const defaultBaseUrl = apiKeyBaseUrlPlaceholder.value
 
   // Build credentials with optional model mapping
   const credentials: Record<string, unknown> = {
@@ -6013,8 +6123,9 @@ const handleSubmit = async () => {
   await doCreateAccount({
     ...form,
     group_ids: form.group_ids,
-    extra,
+    extra: withUpstreamRequestIdHeader(extra),
     upstream_billing_probe_enabled: upstreamBillingAutoProbeEnabled.value,
+    upstream_billing_group_sync_enabled: upstreamGroupSyncEnabled.value,
     auto_pause_on_expired: autoPauseOnExpired.value
   })
 }
@@ -6169,7 +6280,7 @@ const createAccountAndFinish = async (
     platform,
     type,
     credentials,
-    extra: finalExtra,
+    extra: withUpstreamRequestIdHeader(finalExtra),
     proxy_id: form.proxy_id,
     concurrency: form.concurrency,
     load_factor: form.load_factor ?? undefined,
@@ -6180,6 +6291,7 @@ const createAccountAndFinish = async (
     // 上游倍率探测对全部 API-key 平台开放（antigravity upstream 走本 helper）；
     // 非 apikey 类型（bedrock/oauth）不传，后端不动作。
     upstream_billing_probe_enabled: type === 'apikey' ? upstreamBillingAutoProbeEnabled.value : undefined,
+    upstream_billing_group_sync_enabled: type === 'apikey' ? upstreamGroupSyncEnabled.value : undefined,
     auto_pause_on_expired: autoPauseOnExpired.value
   })
 }
@@ -6236,7 +6348,7 @@ const handleGrokValidateRT = async (refreshTokenInput: string) => {
           platform: 'grok',
           type: 'oauth',
           credentials,
-          extra,
+          extra: withUpstreamRequestIdHeader(extra),
           proxy_id: form.proxy_id,
           proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
           concurrency: form.concurrency,
@@ -6404,7 +6516,7 @@ const handleOpenAIExchange = async (authCode: string) => {
         platform: 'openai',
         type: 'oauth',
         credentials,
-        extra,
+        extra: withUpstreamRequestIdHeader(extra),
         proxy_id: form.proxy_id,
         proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
         concurrency: form.concurrency,
@@ -6528,7 +6640,7 @@ const handleOpenAIImportCodexSession = async (content: string) => {
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
-      extra,
+      extra: withUpstreamRequestIdHeader(extra),
       update_existing: true
     })
 
@@ -6607,7 +6719,7 @@ const handleOpenAIImportCodexPAT = async (accessToken: string) => {
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
-      extra
+      extra: withUpstreamRequestIdHeader(extra)
     })
 
     appStore.showSuccess(t('admin.accounts.messages.accountCreated'))
@@ -6695,7 +6807,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
             platform: 'openai',
             type: 'oauth',
             credentials,
-            extra,
+            extra: withUpstreamRequestIdHeader(extra),
             proxy_id: form.proxy_id,
             proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
             concurrency: form.concurrency,
@@ -6788,14 +6900,13 @@ const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
         // Generate account name with index for batch
         const accountName = refreshTokens.length > 1 ? `${form.name} #${i + 1}` : form.name
 
-        // Note: Antigravity doesn't have buildExtraInfo, so we pass empty extra or rely on credentials
         const createPayload = withAntigravityConfirmFlag({
           name: accountName,
           notes: form.notes,
           platform: 'antigravity',
           type: 'oauth',
           credentials,
-          extra: {},
+          extra: withUpstreamRequestIdHeader(buildAntigravityExtra()),
           proxy_id: form.proxy_id,
           proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
           concurrency: form.concurrency,
@@ -7177,7 +7288,7 @@ const handleCookieAuth = async (sessionKey: string) => {
           platform: form.platform,
           type: addMethod.value, // Use addMethod as type: 'oauth' or 'setup-token'
           credentials,
-          extra,
+          extra: withUpstreamRequestIdHeader(extra),
           proxy_id: form.proxy_id,
           proxy_bindings: proxyMode.value === 'multi' ? normalizedProxyBindings() : undefined,
           concurrency: form.concurrency,

@@ -129,17 +129,22 @@ func TestOpenAIQuotaAuthReadOnlyQueryDoesNotMutate401(t *testing.T) {
 func TestOpenAIQuotaAuthManualResetRejectionIsRecordedWithoutReplay(t *testing.T) {
 	for _, status := range []int{401, 403} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			calls := 0
+			var requests []string
 			svc, repo, account := newQuotaAuthService(t, func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				require.Equal(t, http.MethodPost, r.Method)
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				if r.Method == http.MethodGet && r.URL.Path == manualResetCreditsPath {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"available_count":0,"credits":[]}`))
+					return
+				}
 				w.WriteHeader(status)
 			})
 			_, err := svc.consumeResetCredit(context.Background(), account.ID, "", "synthetic-idempotency-key", nil, nil)
 			require.Equal(t, status, infraerrors.Code(err))
 			require.Equal(t, "OPENAI_QUOTA_RESET_REJECTED", infraerrors.Reason(err))
 			require.ErrorContains(t, err, "no credit was consumed")
-			require.Equal(t, 1, calls, "authentication refusal must not replay credit consumption")
+			require.Equal(t, []string{"GET " + manualResetCreditsPath, "POST " + manualResetConsumePath}, requests,
+				"authentication refusal must not replay credit consumption")
 			if status == 401 {
 				require.Equal(t, []bool{true}, repo.authCalls)
 			} else {

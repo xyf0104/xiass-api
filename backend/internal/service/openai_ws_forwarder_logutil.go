@@ -172,6 +172,10 @@ func openAIWSEventShouldParseUsage(eventType string) bool {
 	}
 }
 
+func openAIWSMessageShouldParseUsage(eventType string, message []byte) bool {
+	return (openAIWSEventShouldParseUsage(eventType) || strings.TrimSpace(eventType) == "error") && bytes.Contains(message, []byte(`"usage"`))
+}
+
 func parseOpenAIWSEventEnvelope(message []byte) (eventType string, responseID string, response gjson.Result) {
 	if len(message) == 0 {
 		return "", "", gjson.Result{}

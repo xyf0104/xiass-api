@@ -68,7 +68,7 @@ func TestGatewayNativeCacheTTLResponseBoundary(t *testing.T) {
 	}
 }
 
-func TestResponsesTerminalUsageMatchesAnthropicOutput(t *testing.T) {
+func TestGatewayBridgeResponsesTerminalUsageMatchesAnthropicOutput(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, stream := range []bool{false, true} {
 		name := "buffered"

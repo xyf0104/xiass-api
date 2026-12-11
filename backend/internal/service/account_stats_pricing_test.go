@@ -30,6 +30,30 @@ func resolveAccountStatsCost(
 	)
 }
 
+func resolveAccountStatsCostForModels(
+	ctx context.Context,
+	channelService *ChannelService,
+	billingService *BillingService,
+	accountID int64,
+	groupID int64,
+	upstreamModel string,
+	requestedModel string,
+	tokens UsageTokens,
+	requestCount int,
+	totalCost float64,
+	serviceTier string,
+	reasoningEfforts ...string,
+) *float64 {
+	return resolveAccountStatsCostForModelsWithUpstreamPriceFactor(
+		ctx, channelService, billingService, accountID, groupID, upstreamModel, requestedModel,
+		tokens, requestCount, totalCost, serviceTier, true, 1, reasoningEfforts...,
+	)
+}
+
+func tryModelFilePricing(billingService *BillingService, model string, tokens UsageTokens, serviceTier string, reasoningEfforts ...string) *float64 {
+	return tryModelFilePricingWithLongContextGate(billingService, model, tokens, serviceTier, true, reasoningEfforts...)
+}
+
 func tryCustomRules(
 	channel *Channel, accountID, groupID int64,
 	platform, model string, tokens UsageTokens, requestCount int,

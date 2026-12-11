@@ -43,6 +43,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		payment.ProviderSet,
 		middleware.ProviderSet,
 		handler.ProviderSet,
+		repository.NewGeminiCachedContentRepository,
+		service.ProvideGeminiCachedContentService,
 
 		// Server layer ProviderSet
 		server.ProviderSet,
@@ -114,6 +116,7 @@ func provideCleanup(
 	openaiOAuth *service.OpenAIOAuthService,
 	openaiQuota *service.OpenAIQuotaService,
 	geminiOAuth *service.GeminiOAuthService,
+	geminiCachedContent *service.GeminiCachedContentService,
 	antigravityOAuth *service.AntigravityOAuthService,
 	grokOAuth *service.GrokOAuthService,
 	openAIGateway *service.OpenAIGatewayService,
@@ -339,6 +342,10 @@ func provideCleanup(
 			}},
 			{"GeminiOAuthService", func() error {
 				geminiOAuth.Stop()
+				return nil
+			}},
+			{"GeminiCachedContentService", func() error {
+				geminiCachedContent.Stop()
 				return nil
 			}},
 			{"AntigravityOAuthService", func() error {

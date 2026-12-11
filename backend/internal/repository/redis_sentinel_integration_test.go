@@ -25,7 +25,7 @@ import (
 // to promote the replica. Fixed matching host/container ports make Sentinel's
 // advertised 127.0.0.1 endpoints reachable by the host-side application client.
 func TestRedisSentinelActualRoleSwitchIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	masterPort := reserveRedisTestPort(t)
@@ -108,10 +108,19 @@ exec tail -f /tmp/sentinel.log
 		info, err := newMaster.Info(ctx, "replication").Result()
 		return err == nil && strings.Contains(info, "role:slave") && strings.Contains(info, "master_link_status:up")
 	}, 20*time.Second, 100*time.Millisecond)
+	// Keep fixture convergence bounded when the Docker VM corrects its clock.
+	require.NoError(t, sentinel.Process(ctx, redis.NewStatusCmd(ctx,
+		"SENTINEL", "DEBUG", "INFO-PERIOD", 1000, "PUBLISH-PERIOD", 250, "TILT-PERIOD", 1000)))
 	require.Eventually(t, func() bool {
 		replicas, err := sentinel.Replicas(ctx, "cache-primary").Result()
-		return err == nil && len(replicas) == 1 && replicas[0]["ip"] == "127.0.0.1" &&
-			replicas[0]["port"] == strconv.Itoa(replicaPort)
+		if err != nil || len(replicas) != 1 {
+			return false
+		}
+		replica := replicas[0]
+		infoAge, err := strconv.Atoi(replica["info-refresh"])
+		return err == nil && infoAge < 2000 && replica["ip"] == "127.0.0.1" &&
+			replica["port"] == strconv.Itoa(replicaPort) && replica["flags"] == "slave" &&
+			replica["role-reported"] == "slave" && replica["master-link-status"] == "ok"
 	}, 20*time.Second, 100*time.Millisecond)
 
 	cfg := redisDiscoveryTestConfig()
@@ -132,10 +141,10 @@ exec tail -f /tmp/sentinel.log
 	require.Eventually(t, func() bool {
 		addr, err := sentinel.GetMasterAddrByName(ctx, "cache-primary").Result()
 		return err == nil && len(addr) == 2 && addr[0] == "127.0.0.1" && addr[1] == strconv.Itoa(replicaPort)
-	}, 20*time.Second, 100*time.Millisecond)
+	}, 60*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool {
 		return redisTestRole(ctx, newMaster) == "master" && redisTestRole(ctx, oldMaster) == "slave"
-	}, 20*time.Second, 100*time.Millisecond)
+	}, 60*time.Second, 100*time.Millisecond)
 	require.Eventually(t, func() bool {
 		return client.Set(ctx, "after-role-switch", "new-master", 0).Err() == nil &&
 			newMaster.Get(ctx, "after-role-switch").Val() == "new-master"

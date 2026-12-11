@@ -96,6 +96,7 @@ const supportedAccountTypes: Record<Account['platform'], readonly Account['type'
   zhipu: ['apikey'],
   deepseek: ['apikey'],
   minimax: ['apikey'],
+  ollama_cloud: [],
   opencode_go: ['apikey']
 }
 

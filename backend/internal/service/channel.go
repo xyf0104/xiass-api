@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -90,28 +91,29 @@ type AccountStatsPricingRule struct {
 
 // ChannelModelPricing 渠道模型定价条目
 type ChannelModelPricing struct {
-	ID                           int64             `json:"id,omitempty"`
-	ChannelID                    int64             `json:"channel_id,omitempty"`
-	Platform                     string            `json:"platform"`     // 所属平台（anthropic/openai/gemini/...）
-	Models                       []string          `json:"models"`       // 绑定的模型列表
-	BillingMode                  BillingMode       `json:"billing_mode"` // 计费模式
-	PriceMode                    string            `json:"price_mode,omitempty"`
-	InputPrice                   *float64          `json:"input_price"` // base: USD/token; final: RMB/token
-	OutputPrice                  *float64          `json:"output_price"`
-	CacheWritePrice              *float64          `json:"cache_write_price"`
-	CacheWrite1hPrice            *float64          `json:"cache_write_1h_price,omitempty"`
-	CacheWrite12hPrice           *float64          `json:"cache_write_12h_price,omitempty"`
-	CacheReadPrice               *float64          `json:"cache_read_price"`
-	FastMultiplier               *float64          `json:"fast_multiplier,omitempty"`
-	FlexMultiplier               *float64          `json:"flex_multiplier,omitempty"`
-	UltrafastMultiplier          *float64          `json:"ultrafast_multiplier,omitempty"`
-	MaxReasoningEffortMultiplier *float64          `json:"max_reasoning_effort_multiplier,omitempty"`
-	ImageInputPrice              *float64          `json:"image_input_price"`
-	ImageOutputPrice             *float64          `json:"image_output_price"`
-	PerRequestPrice              *float64          `json:"per_request_price"`
-	Intervals                    []PricingInterval `json:"intervals"`
-	CreatedAt                    time.Time         `json:"created_at,omitempty"`
-	UpdatedAt                    time.Time         `json:"updated_at,omitempty"`
+	ID                           int64              `json:"id,omitempty"`
+	ChannelID                    int64              `json:"channel_id,omitempty"`
+	Platform                     string             `json:"platform"`     // 所属平台（anthropic/openai/gemini/...）
+	Models                       []string           `json:"models"`       // 绑定的模型列表
+	BillingMode                  BillingMode        `json:"billing_mode"` // 计费模式
+	PriceMode                    string             `json:"price_mode,omitempty"`
+	InputPrice                   *float64           `json:"input_price"` // base: USD/token; final: RMB/token
+	OutputPrice                  *float64           `json:"output_price"`
+	CacheWritePrice              *float64           `json:"cache_write_price"`
+	CacheWrite1hPrice            *float64           `json:"cache_write_1h_price,omitempty"`
+	CacheWrite12hPrice           *float64           `json:"cache_write_12h_price,omitempty"`
+	CacheReadPrice               *float64           `json:"cache_read_price"`
+	FastMultiplier               *float64           `json:"fast_multiplier,omitempty"`
+	FlexMultiplier               *float64           `json:"flex_multiplier,omitempty"`
+	UltrafastMultiplier          *float64           `json:"ultrafast_multiplier,omitempty"`
+	MaxReasoningEffortMultiplier *float64           `json:"max_reasoning_effort_multiplier,omitempty"`
+	ReasoningEffortMultipliers   map[string]float64 `json:"reasoning_effort_multipliers"`
+	ImageInputPrice              *float64           `json:"image_input_price"`
+	ImageOutputPrice             *float64           `json:"image_output_price"`
+	PerRequestPrice              *float64           `json:"per_request_price"`
+	Intervals                    []PricingInterval  `json:"intervals"`
+	CreatedAt                    time.Time          `json:"created_at,omitempty"`
+	UpdatedAt                    time.Time          `json:"updated_at,omitempty"`
 }
 
 // PricingInterval 定价区间（token 区间 / 按次分层 / 图片分辨率分层）
@@ -168,6 +170,7 @@ func (p *ChannelModelPricing) UnmarshalJSON(data []byte) error {
 		"FastMultiplier": "fast_multiplier", "FlexMultiplier": "flex_multiplier",
 		"UltrafastMultiplier":          "ultrafast_multiplier",
 		"MaxReasoningEffortMultiplier": "max_reasoning_effort_multiplier",
+		"ReasoningEffortMultipliers":   "reasoning_effort_multipliers",
 		"ImageInputPrice":              "image_input_price", "ImageOutputPrice": "image_output_price",
 		"PerRequestPrice": "per_request_price", "Intervals": "intervals",
 		"CreatedAt": "created_at", "UpdatedAt": "updated_at",
@@ -273,6 +276,7 @@ func (p *ChannelModelPricing) GetTierByLabel(label string) *PricingInterval {
 // Clone 返回 ChannelModelPricing 的拷贝（切片独立，指针字段共享，调用方只读安全）
 func (p ChannelModelPricing) Clone() ChannelModelPricing {
 	cp := p
+	cp.ReasoningEffortMultipliers = maps.Clone(p.ReasoningEffortMultipliers)
 	if p.Models != nil {
 		cp.Models = make([]string, len(p.Models))
 		copy(cp.Models, p.Models)
@@ -357,6 +361,20 @@ func (c *Channel) IsBedrockCCCompatEnabled(platform string) bool {
 	}
 	// 直接检查 bedrock_cc_compat 开关，不再检查 platform 子字段
 	enabled, ok := c.FeaturesConfig[featureKeyBedrockCCCompat].(bool)
+	return ok && enabled
+}
+
+// featureKeyExposeResponseModel is the Channel.FeaturesConfig key that lets
+// regular users see the final upstream response model in their usage records.
+const featureKeyExposeResponseModel = "expose_response_model"
+
+// IsResponseModelExposed 返回该渠道是否允许普通用户在使用记录中看到实际响应模型。
+// 默认关闭；仅暴露请求模型与最终响应模型，不暴露中间映射链。
+func (c *Channel) IsResponseModelExposed() bool {
+	if c == nil || c.FeaturesConfig == nil {
+		return false
+	}
+	enabled, ok := c.FeaturesConfig[featureKeyExposeResponseModel].(bool)
 	return ok && enabled
 }
 

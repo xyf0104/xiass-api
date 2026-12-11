@@ -126,6 +126,16 @@
               </div>
             </div>
 
+            <!-- Account count: accounts currently bound to this proxy -->
+            <span
+              v-if="proxy.account_count !== undefined"
+              class="account-count-badge"
+              :title="t('admin.proxies.selectorAccountCountTitle')"
+              data-test="proxy-account-count"
+            >
+              {{ t('admin.proxies.selectorAccountCount', proxy.account_count) }}
+            </span>
+
             <!-- Individual test button -->
             <button
               type="button"
@@ -241,10 +251,10 @@ const selectedLabel = computed(() => {
 })
 
 const filteredProxies = computed(() => {
-  if (!searchQuery.value) {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) {
     return props.proxies
   }
-  const query = searchQuery.value.toLowerCase()
   return props.proxies.filter((proxy) => {
     const name = proxy.name.toLowerCase()
     const host = proxy.host.toLowerCase()
@@ -472,6 +482,11 @@ onUnmounted(() => {
 .select-empty {
   @apply px-4 py-8 text-center text-sm;
   @apply text-gray-500 dark:text-dark-400;
+}
+
+.account-count-badge {
+  @apply inline-flex flex-shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs tabular-nums;
+  @apply bg-gray-100 text-gray-600 dark:bg-dark-600 dark:text-gray-400;
 }
 
 .test-btn {

@@ -101,7 +101,7 @@ func (s *GrokQuotaService) syncGrokObservedModels(ctx context.Context, account *
 			req.Header.Set("X-Email", email)
 		}
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 
 	proxyURL := ""
 	if s.proxyRepo != nil && account.ProxyID != nil {
