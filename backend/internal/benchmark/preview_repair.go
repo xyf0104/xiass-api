@@ -156,7 +156,7 @@ func repairPreviewFraction(script string, at int) (string, bool) {
 		for unicode.IsDigit(zero - 1) {
 			zero--
 		}
-		digits.WriteByte('0' + byte((r-zero)%10))
+		_ = digits.WriteByte('0' + byte((r-zero)%10))
 		end += size
 	}
 	padding := end - start - digits.Len()

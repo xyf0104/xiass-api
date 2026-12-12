@@ -87,7 +87,11 @@ func TestGPT63ImageInputCatalog(t *testing.T) {
 	if string(catalog.Descriptors[slug]) != legacy {
 		t.Fatal("third-party modalities changed")
 	}
-	repairLegacyXIASSCatalog("api.xiass.com", catalog)
+	site, err := parseSiteURL(defaultXIASSAPIURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairLegacyXIASSCatalog(site.Hostname(), catalog)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(catalog.Descriptors[slug], &fields); err != nil || string(fields["input_modalities"]) != `["text","image"]` || string(fields["custom"]) != "true" {
 		t.Fatalf("legacy repair failed: %v, %s", err, catalog.Descriptors[slug])

@@ -540,7 +540,8 @@ func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 func repairLegacyXIASSCatalog(host string, catalog discoveredModelCatalog) {
 	const slug = "gpt-6.3-astra"
 	raw := catalog.Descriptors[slug]
-	if !strings.EqualFold(host, "api.xiass.com") || len(raw) == 0 {
+	site, err := parseSiteURL(defaultXIASSAPIURL)
+	if err != nil || !strings.EqualFold(host, site.Hostname()) || len(raw) == 0 {
 		return
 	}
 	var model modelCatalogModel
