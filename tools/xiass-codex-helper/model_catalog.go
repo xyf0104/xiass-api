@@ -445,6 +445,8 @@ func readNativeModelDescriptors(path string) map[string]json.RawMessage {
 	return models
 }
 
+var errEmptyModelCatalog = errors.New("compatible API did not return any usable model IDs")
+
 func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 	result := discoveredModelCatalog{Descriptors: make(map[string]json.RawMessage)}
 	if len(body) > modelCatalogMaxBytes {
@@ -498,7 +500,7 @@ func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 		}
 	}
 	if len(result.IDs) == 0 {
-		return result, errors.New("compatible API did not return any usable model IDs")
+		return result, errEmptyModelCatalog
 	}
 	sort.Strings(result.IDs)
 	return result, nil

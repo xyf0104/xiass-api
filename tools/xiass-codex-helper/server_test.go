@@ -136,6 +136,30 @@ func TestDiscoverCompatibleModelsAcceptsCodexManifestModels(t *testing.T) {
 	}
 }
 
+func TestDiscoverCompatibleModelsFallsBackFromEmptyCodexManifest(t *testing.T) {
+	var versions []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		versions = append(versions, r.URL.Query().Get("client_version"))
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer local-key" {
+			t.Error("fallback changed endpoint or credentials")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("client_version") != "" {
+			_, _ = w.Write([]byte(`{"models":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-image-2"}]}`))
+	}))
+	defer server.Close()
+	models, err := discoverCompatibleModels(server.URL+"/v1", "local-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 2 || versions[0] != "0.146.0" || versions[1] != "" || strings.Join(models, ",") != "gpt-image-2" {
+		t.Fatal("empty Codex roster did not fall back to standard model directory")
+	}
+}
+
 func TestHelperServerBrowserCloseRequiresLocalStateAndRequestsShutdown(t *testing.T) {
 	helper, err := newTestHelperServer(NewConfigManager(t.TempDir()), defaultXIASSAPIURL, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO1")
 	if err != nil {
