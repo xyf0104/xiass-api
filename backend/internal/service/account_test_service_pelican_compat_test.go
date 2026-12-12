@@ -11,6 +11,7 @@ import (
 )
 
 func TestPelicanPrefacedHTMLAndContinuationAcrossAdapters(t *testing.T) {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[for (let i = 0; i < 2; i++) {}]]></script></svg>`
 	for _, adapter := range pelicanAdapterCases() {
 		for _, tc := range []struct {
 			name, previous, next, want string
@@ -24,6 +25,10 @@ func TestPelicanPrefacedHTMLAndContinuationAcrossAdapters(t *testing.T) {
 			{"fenced continuation tail", "<html>old ", "Remaining code:\n```html\n tail</html>\n```", "<html>old  tail</html>", false},
 			{"replacement document", "<html>old", "Replacement:\n```html\n<html>new</html>\n```", "<html>new</html>", false},
 			{"partial continuation", "Intro:\n```html\n<html>old ", "tail", "<html>old tail", true},
+			{"fenced SVG with prose", "", "Here is the animation:\n```svg\n" + svg + "\n```\nDone.", benchmark.WrapPreviewSVG(svg), false},
+			{"bare SVG", "", svg, benchmark.WrapPreviewSVG(svg), false},
+			{"SVG continuation", "<svg><text>One ", "pelican</text></svg>\n```", benchmark.WrapPreviewSVG("<svg><text>One pelican</text></svg>"), false},
+			{"truncated SVG", "", "```svg\n<svg><text>Incomplete\n```", "<svg><text>Incomplete\n", true},
 		} {
 			t.Run(adapter.name+"/"+tc.name, func(t *testing.T) {
 				ctx := context.Background()

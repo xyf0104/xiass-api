@@ -18,7 +18,7 @@ export default {
       pelicanBenchmark: {
         title: '智商测试',
         testTypes: '测试项目', testNames: { pelican: '鹈鹕测试', candy: '糖果测试' },
-        htmlPrompt: 'HTML 提示词', resetPrompt: '恢复默认', threeDPreset: '使用 3D 预设',
+        htmlPrompt: 'HTML 提示词', resetPrompt: '恢复默认', threeDPreset: '使用 3D 预设', svgPreset: '超写实 SVG',
         testRequired: '请选择至少一项测试。', promptRequired: '请填写 HTML 提示词，或恢复默认。',
         promptLength: '{count} / {max} 字符', promptTooLong: '提示词最多 {max} 个字符，当前 {count} 个。请缩短提示词或恢复默认后再开始测试。',
         candyProblemTitle: '查看糖果题目',

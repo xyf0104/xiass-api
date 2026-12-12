@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PelicanBenchmarkModal from '../PelicanBenchmarkModal.vue'
-import { DEFAULT_PELICAN_PROMPT, PelicanPartialStartError, type PelicanBenchmarkAccount, type PelicanBenchmarkRun } from '@/api/admin/pelicanBenchmark'
+import { DEFAULT_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, PelicanPartialStartError, type PelicanBenchmarkAccount, type PelicanBenchmarkRun } from '@/api/admin/pelicanBenchmark'
 import zh from '@/i18n/locales/zh/admin/accounts'
 
 const api = vi.hoisted(() => ({
@@ -226,6 +226,9 @@ describe('PelicanBenchmarkModal', () => {
     expect(preset).toContain('window.THREE')
     expect(preset).toContain('复古青绿色自行车')
     expect(preset).not.toMatch(/https?:\/\//)
+    await wrapper.get('[data-testid="prompt-svg"]').trigger('click')
+    expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(REALISTIC_SVG_PELICAN_PROMPT)
+    expect(REALISTIC_SVG_PELICAN_PROMPT).toContain('把 SVG 直接内嵌进 HTML')
     await wrapper.get('[data-testid="prompt-reset"]').trigger('click')
     expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
     await wrapper.get('[data-testid="start-1"]').trigger('click')

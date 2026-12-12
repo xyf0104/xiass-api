@@ -31,8 +31,8 @@ func iqAdapterFixture(tc pelicanAdapterCase, text string) (*Account, *pelicanRec
 }
 
 func TestIQInstructionsKeepOriginalHTMLDefault(t *testing.T) {
-	require.Equal(t, "Return only the requested HTML document.", pelicanInstructions(context.Background()))
-	require.Equal(t, "Return only the requested HTML document.", pelicanInstructions(benchmark.WithTest(context.Background(), benchmark.TestPelican, "custom")))
+	require.Equal(t, "Return only the requested, complete standalone HTML or SVG document.", pelicanInstructions(context.Background()))
+	require.Equal(t, "Return only the requested, complete standalone HTML or SVG document.", pelicanInstructions(benchmark.WithTest(context.Background(), benchmark.TestPelican, "custom")))
 	instructions := pelicanInstructions(benchmark.WithTest(context.Background(), benchmark.TestCandy, benchmark.CandyPrompt))
 	require.NotEmpty(t, instructions)
 	require.NotContains(t, instructions, "HTML")
