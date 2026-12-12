@@ -1,14 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ModuleKind, ScriptTarget, transpileModule } from 'typescript'
 import PelicanResultPreview from '../PelicanResultPreview.vue'
+import * as thumbnail from '@/utils/pelicanThumbnail'
 
 const api = vi.hoisted(() => ({ getPelicanResult: vi.fn() }))
 vi.mock('@/api/admin/pelicanBenchmark', () => api)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const wrappers: VueWrapper[] = []
+beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined))
 async function render(html: string, preview_html?: string) {
   api.getPelicanResult.mockResolvedValue(Object.freeze({ id: 'result', status: 'succeeded', html, preview_html }))
   const wrapper = mount(PelicanResultPreview, { props: { id: 'result', title: 'Preview' } })
@@ -170,7 +174,7 @@ describe('PelicanResultPreview', () => {
     expect(wrapper.get('[data-testid="download-preview"]').exists()).toBe(true)
   })
 
-  it('limits offscreen 3D contexts without delaying ordinary HTML or refetching results', async () => {
+  it('waits until visible to fetch animated HTML and removes its offscreen iframe without refetching', async () => {
     const callbacks: IntersectionObserverCallback[] = []
     const disconnect = vi.fn()
     vi.stubGlobal('IntersectionObserver', class {
@@ -178,29 +182,76 @@ describe('PelicanResultPreview', () => {
       observe() {}
       disconnect = disconnect
     })
-    const ordinary = await render('<html><body>Immediate HTML</body></html>')
-    expect(ordinary.get('iframe').attributes('srcdoc')).toContain('Immediate HTML')
-    const three = await render('<html><body><script>const scene=new THREE.Scene()</script></body></html>')
-    await vi.waitFor(() => expect(three.find('[data-testid="enlarge-preview"]').exists()).toBe(true))
-    expect(three.find('iframe').exists()).toBe(false)
-    const notify = (visible: boolean) => callbacks.at(-1)!([{ isIntersecting: visible } as IntersectionObserverEntry], {} as IntersectionObserver)
-    notify(true)
-    await flushPromises()
-    expect(three.get('iframe').attributes('srcdoc')).toContain('window.THREE=exports')
-    notify(false)
-    await flushPromises()
-    expect(three.find('iframe').exists()).toBe(false)
-    notify(true)
-    await flushPromises()
-    expect(three.find('iframe').exists()).toBe(true)
+    for (const [html, expected] of [
+      ['<html><body>Immediate HTML</body></html>', 'Immediate HTML'],
+      ['<html><body><script>const scene=new THREE.Scene()</script></body></html>', 'window.THREE=exports']
+    ]) {
+      const callsBefore = api.getPelicanResult.mock.calls.length
+      const result = await render(html)
+      expect(api.getPelicanResult).toHaveBeenCalledTimes(callsBefore)
+      expect(result.find('iframe').exists()).toBe(false)
+      const notify = (visible: boolean) => callbacks.at(-1)!([{ isIntersecting: visible } as IntersectionObserverEntry], {} as IntersectionObserver)
+      notify(true)
+      await vi.waitFor(() => expect(result.get('iframe').attributes('srcdoc')).toContain(expected), { timeout: 10_000 })
+      notify(false)
+      await flushPromises()
+      expect(result.find('iframe').exists()).toBe(false)
+      notify(true)
+      await flushPromises()
+      expect(result.find('iframe').exists()).toBe(true)
+    }
     expect(api.getPelicanResult).toHaveBeenCalledTimes(2)
-    three.unmount()
+    wrappers.at(-1)!.unmount()
     expect(disconnect).toHaveBeenCalled()
+  })
+
+  it('replaces an SVG list iframe with a bitmap and still plays the original on enlargement', async () => {
+    const html = '<html><body><svg><circle cx="60" cy="60" r="40"><animate attributeName="cx" values="60;90"/></circle></svg></body></html>'
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    vi.spyOn(thumbnail, 'capturePelicanSVG').mockResolvedValue(png)
+    const wrapper = await render(html)
+    expect(wrapper.get('[data-testid="result-snapshot"]').attributes('src')).toBe(png)
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    await wrapper.get('[data-testid="enlarge-preview"]').trigger('click')
+    expect(document.querySelector('[data-testid="enlarged-preview"]')?.getAttribute('srcdoc')).toContain('<animate')
   })
 })
 
 // Run against a real browser with PELICAN_BROWSER_TEST=1 and PLAYWRIGHT_MODULE.
 describe.skipIf(process.env.PELICAN_BROWSER_TEST !== '1')('Direct HTML under production CSP', () => {
+  it('captures a wide SVG as a still image and retains both edges despite its slice setting', async () => {
+    const require = createRequire(import.meta.url)
+    const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+    const browser = await chromium.launch({ headless: true, ...(process.env.PELICAN_CHROME ? { executablePath: process.env.PELICAN_CHROME } : {}) })
+    try {
+      const page = await browser.newPage()
+      const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../utils/pelicanThumbnail.ts')
+      const { outputText } = transpileModule(readFileSync(sourcePath, 'utf8'), { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 } })
+      await page.addScriptTag({ content: `var exports = {}; ${outputText}\nwindow.pelicanThumbnail = exports;` })
+      const bitmap = await page.evaluate(async () => {
+        const capture = (window as unknown as { pelicanThumbnail: typeof thumbnail }).pelicanThumbnail.capturePelicanSVG
+        const source = '<svg viewBox="0 0 1200 400" preserveAspectRatio="xMidYMid slice"><rect width="1200" height="400" fill="green"/><rect width="80" height="400" fill="red"/><rect x="1120" width="80" height="400" fill="blue"/><script>window.snapshotScriptRan=true</script></svg>'
+        const bitmapURL = await capture(source)
+        const image = new Image()
+        image.src = bitmapURL
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        const pixel = (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data]
+        return { type: bitmapURL.split(';')[0], left: pixel(10, 138), right: pixel(430, 138), top: pixel(220, 10), empty: await capture('<svg viewBox="0 0 10 10"><rect width="1" height="1" opacity="0"/></svg>'), scriptRan: 'snapshotScriptRan' in window }
+      })
+      expect(bitmap.type).toBe('data:image/webp')
+      expect(bitmap.left[0]).toBeGreaterThan(220)
+      expect(bitmap.right[2]).toBeGreaterThan(220)
+      expect(bitmap.top[3]).toBe(0)
+      expect(bitmap.empty).toBe('')
+      expect(bitmap.scriptRan).toBe(false)
+    } finally { await browser.close() }
+  }, 20_000)
+
   const fixtures = {
     long: '<main style="height:6000px;width:1100px">scene</main>',
     wide: '<main style="height:900px;width:3600px">scene</main>',
