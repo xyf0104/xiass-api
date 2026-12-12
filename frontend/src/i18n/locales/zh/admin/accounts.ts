@@ -19,7 +19,6 @@ export default {
         title: '智商测试',
         testTypes: '测试项目', testNames: { pelican: '鹈鹕测试', candy: '糖果测试' },
         htmlPrompt: 'HTML 提示词', resetPrompt: '恢复默认', threeDPreset: '使用 3D 预设',
-        threeDPrompt: '创建一个完整 HTML，展示一只鹈鹕骑自行车的 3D 动画。测试渲染器已提供全局 window.THREE，请直接使用标准 THREE 全局 API。不要使用 import、模块脚本、CDN、外部脚本或外部素材，所有几何、材质、光照、动画和样式都写在 HTML 内。画面应完整、持续运动并自适应窗口大小。你不能进行任何测试、调用 skills 或网络检索，直接输出完整 HTML。',
         testRequired: '请选择至少一项测试。', promptRequired: '请填写 HTML 提示词，或恢复默认。',
         promptLength: '{count} / {max} 字符', promptTooLong: '提示词最多 {max} 个字符，当前 {count} 个。请缩短提示词或恢复默认后再开始测试。',
         candyProblemTitle: '查看糖果题目',
@@ -40,7 +39,8 @@ export default {
         status: { queued: '正在启动', running: '测试中', canceling: '停止中，待退出', succeeded: '已完成', failed: '失败', canceled: '已停止', interrupted: '已中断' },
         skipped: '已跳过 {count} 个不可执行或同类型已在运行的测试，其余请求已提交。',
         partialStart: '部分测试已提交，后续请求未确认。请刷新当前测试核对，已提交任务仍可停止。',
-        modelsFailed: '加载账号模型失败，请重新打开模型选项。',
+        modelsFailed: '模型加载失败，点击重试',
+        candyResult: '糖果测试：{answer}',
         errors: {
           upstream_client_upgrade_required: '上游要求升级 Codex 客户端，请更新兼容配置后重试',
           continuation_source_unavailable: '原测试记录暂不可读取，请稍后重试',

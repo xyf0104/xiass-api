@@ -76,6 +76,24 @@ func TestGenericModelCatalogKeepsReturnedGPT6(t *testing.T) {
 	t.Fatal("a generic API's returned GPT-6 model was removed from the local catalog")
 }
 
+func TestGPT63ImageInputCatalog(t *testing.T) {
+	const slug = "gpt-6.3-astra"
+	if got := strings.Join(newCatalogModel(slug).InputModalities, ","); got != "text,image" {
+		t.Fatal(got)
+	}
+	const legacy = `{"slug":"gpt-6.3-astra","description":"OpenAI GPT coding model routed through Sub2API.","default_reasoning_level":"none","input_modalities":["text"],"custom":true}`
+	catalog := discoveredModelCatalog{Descriptors: map[string]json.RawMessage{slug: json.RawMessage(legacy)}}
+	repairLegacyXIASSCatalog("relay.example", catalog)
+	if string(catalog.Descriptors[slug]) != legacy {
+		t.Fatal("third-party modalities changed")
+	}
+	repairLegacyXIASSCatalog("api.xiass.com", catalog)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(catalog.Descriptors[slug], &fields); err != nil || string(fields["input_modalities"]) != `["text","image"]` || string(fields["custom"]) != "true" {
+		t.Fatalf("legacy repair failed: %v, %s", err, catalog.Descriptors[slug])
+	}
+}
+
 func TestGPT63CatalogRestoresConfigurableReasoningWhenNativeDescriptorIsStale(t *testing.T) {
 	stale := map[string]json.RawMessage{
 		"gpt-6.3-astra": json.RawMessage(`{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"none","description":"default"}],"default_reasoning_level":"none"}`),

@@ -486,6 +486,9 @@ func discoverCompatibleModelCatalog(baseURL, apiKey string) (discoveredModelCata
 			return discoveredModelCatalog{}, errors.New("compatible API catalog exceeds the size limit or could not be read")
 		}
 		catalog, err := parseDiscoveredModelCatalog(body)
+		if err == nil {
+			repairLegacyXIASSCatalog(endpoint.Hostname(), catalog)
+		}
 		if !errors.Is(err, errEmptyModelCatalog) {
 			return catalog, err
 		}

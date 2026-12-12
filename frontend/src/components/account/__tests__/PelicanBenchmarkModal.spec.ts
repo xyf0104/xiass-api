@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('@/api/admin/pelicanBenchmark', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/admin/pelicanBenchmark')>()), ...api,
-  DEFAULT_PELICAN_MODEL: 'gpt-6-astra', PelicanPartialStartError: class extends Error {
+  PelicanPartialStartError: class extends Error {
   constructor(public items: PelicanBenchmarkRun[], public skipped: unknown[], public cause: unknown) { super('Partial start') }
 } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({
@@ -79,9 +79,9 @@ describe('PelicanBenchmarkModal', () => {
     const rows = wrapper.findAll('[data-testid="result-row"]')
     expect(rows).toHaveLength(3)
     expect(rows[0].findAll('[data-testid^="run-"]').map(item => item.attributes('data-testid'))).toEqual(['run-candy', 'run-html'])
-    expect(rows[0].get('[data-testid="candy-details"]').text()).toBe('✅')
+    expect(rows[0].get('[data-testid="candy-details"]').text()).toBe('糖果测试：21 ✅')
     expect(rows[0].find('[data-testid="candy-answer"]').exists()).toBe(false)
-    expect(rows[2].get('[data-testid="candy-details"]').text()).toBe('❌')
+    expect(rows[2].get('[data-testid="candy-details"]').text()).toBe('糖果测试：22 ❌')
   })
 
   it('keeps a failed candy sibling visible beside successful HTML without grading the timeout', async () => {
@@ -171,13 +171,14 @@ describe('PelicanBenchmarkModal', () => {
     api.getPelicanResult.mockImplementation((id: string) => Promise.resolve({ ...run(id, { status: 'succeeded', html_bytes: 120 }), html: '<html><body><svg><circle r="10" /></svg><script>document.body.dataset.animated="yes"</script></body></html>' }))
   })
 
-  it('defaults to the unchanged pelican prompt and retains the legacy request contract', async () => {
+  it('defaults to the 3D pelican prompt and retains the existing request contract', async () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.get('h2').text()).toBe('智商测试')
     expect((wrapper.get('[data-testid="test-type-pelican"]').element as HTMLInputElement).checked).toBe(true)
     expect((wrapper.get('[data-testid="test-type-candy"]').element as HTMLInputElement).checked).toBe(false)
     expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
+    expect(DEFAULT_PELICAN_PROMPT).toContain('3D 鹈鹕骑自行车动画')
     await wrapper.get('[data-testid="start-1"]').trigger('click')
     expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal))
   })
@@ -203,13 +204,27 @@ describe('PelicanBenchmarkModal', () => {
     expect(wrapper.find('[data-testid="stop-candy"]').exists()).toBe(true)
   })
 
-  it('uses the supplied THREE global for the 3D preset and restores the original prompt', async () => {
+  it('upgrades the saved 2D default and keeps future defaults out of storage', async () => {
+    const key = 'xiass:intelligence-test:settings:v1'
+    localStorage.setItem(key, JSON.stringify({ test_types: ['pelican'], prompt: '创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成' }))
     const wrapper = render()
     await flushPromises()
+    const field = wrapper.get('[data-testid="html-prompt"]')
+    expect((field.element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
+    await field.setValue('My own prompt')
+    await wrapper.get('[data-testid="prompt-reset"]').trigger('click')
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ test_types: ['pelican'] })
+  })
+
+  it('uses the default THREE scene for the 3D preset and restores custom prompts', async () => {
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid="html-prompt"]').setValue('Custom HTML scene')
     await wrapper.get('[data-testid="prompt-3d"]').trigger('click')
     const preset = (wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value
+    expect(preset).toBe(DEFAULT_PELICAN_PROMPT)
     expect(preset).toContain('window.THREE')
-    expect(preset).toContain('不要使用 import、模块脚本、CDN、外部脚本或外部素材')
+    expect(preset).toContain('复古青绿色自行车')
     expect(preset).not.toMatch(/https?:\/\//)
     await wrapper.get('[data-testid="prompt-reset"]').trigger('click')
     expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
@@ -346,8 +361,8 @@ describe('PelicanBenchmarkModal', () => {
     const wrapper = render()
     await flushPromises()
     await currentTab(wrapper)
-    expect(wrapper.get('[data-testid="run-pass"]').text()).toContain('✅')
-    expect(wrapper.get('[data-testid="run-wrong"]').text()).toContain('❌')
+    expect(wrapper.get('[data-testid="run-pass"]').text()).toContain('糖果测试：21 ✅')
+    expect(wrapper.get('[data-testid="run-wrong"]').text()).toContain('糖果测试：23 ❌')
     expect(wrapper.get('[data-testid="run-wrong"] [data-testid="candy-details"]').attributes('title')).toContain('23')
     expect(wrapper.text()).toContain('HTTP 503')
     expect(wrapper.get('[data-testid="run-error"]').find('[data-testid="candy-result"]').exists()).toBe(false)
@@ -364,7 +379,8 @@ describe('PelicanBenchmarkModal', () => {
     await wrapper.get('[data-testid="result-filter"]').setValue('succeeded')
     await wrapper.get('[data-testid="tab-history"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="run-wrong"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="run-wrong"]').text()).toContain('糖果测试：23 ❌')
+    expect(wrapper.get('[data-testid="run-pass"]').text()).toContain('糖果测试：21 ✅')
     expect(wrapper.find('[data-testid="run-error"]').exists()).toBe(false)
     expect(wrapper.find('iframe').exists()).toBe(false)
   })
@@ -883,6 +899,37 @@ describe('PelicanBenchmarkModal', () => {
     expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith(ids.map(account_id => ({
       account_id, model: account_id === 1 ? 'gpt-6-astra' : account_id === 4 ? 'gemini-3.7-flash-high' : catalogs[account_id][0]
     })), expect.any(AbortSignal))
+  })
+
+  it('picks the newest available version, tracks fresh defaults and respects explicit choices', async () => {
+    api.getPelicanAccounts.mockResolvedValue({ items: [account(1), account(2), account(3, { platform: 'anthropic' })] })
+    const ids = ['gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.3-sol', 'gpt-6.3-astra', 'gpt-image-2']
+    api.getPelicanModels.mockImplementation(async (id: number) => id === 3 ? ['claude-sonnet-4-5', 'claude-opus-5-5'] : ids)
+    const wrapper = render()
+    const choice = (id: number) => wrapper.get(`[data-testid="model-${id}"]`).element as HTMLSelectElement
+    await flushPromises()
+    expect(choice(1).value).toBe('gpt-6.3-astra')
+    expect(choice(3).value).toBe('claude-opus-5-5')
+    await wrapper.get('[data-testid="model-2"]').setValue('gpt-6.2-sol')
+    ids.push('gpt-6.10-astra')
+    await wrapper.get('[data-testid="refresh"]').trigger('click')
+    await flushPromises()
+    expect(choice(1).value).toBe('gpt-6.10-astra')
+    expect(choice(2).value).toBe('gpt-6.2-sol')
+  })
+
+  it('isolates a failed catalog and clears its retry affordance after recovery', async () => {
+    api.getPelicanAccounts.mockResolvedValue({ items: [account(1), account(2)] })
+    api.getPelicanModels.mockRejectedValueOnce(new Error('private upstream response'))
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="start-1"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="start-2"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('private upstream response')
+    await wrapper.get('[data-testid="retry-models-1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="retry-models-1"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="start-1"]').attributes('disabled')).toBeUndefined()
   })
 
   it('limits model reads to four, deduplicates focus events, and keeps ready rows usable while the queue drains', async () => {

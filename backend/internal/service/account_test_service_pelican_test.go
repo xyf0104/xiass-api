@@ -139,7 +139,7 @@ func TestPelicanResponsesRecordsExactPromptModelAndOwnerProxy(t *testing.T) {
 			require.NotEmpty(t, content)
 			input, ok := content[0].(map[string]any)
 			require.True(t, ok)
-			require.Equal(t, "创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成", input["text"])
+			require.Equal(t, benchmark.Prompt, input["text"])
 			require.Equal(t, account.Proxy.URL(), u.proxy)
 			require.Equal(t, int64(10), u.accountID)
 			require.NotContains(t, u.body, "max_tokens")

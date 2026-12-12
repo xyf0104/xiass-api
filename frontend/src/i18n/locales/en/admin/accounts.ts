@@ -19,7 +19,6 @@ export default {
         title: 'Intelligence Test',
         testTypes: 'Tests', testNames: { pelican: 'Pelican Test', candy: 'Candy Test' },
         htmlPrompt: 'HTML Prompt', resetPrompt: 'Reset to Default', threeDPreset: 'Use 3D Preset',
-        threeDPrompt: 'Create a complete HTML document showing a 3D animation of a pelican riding a bicycle. The test renderer already provides the global window.THREE; use the standard THREE global API directly. Do not use imports, module scripts, CDNs, external scripts or external assets. Include all geometry, materials, lighting, animation and styles in the HTML. Keep the scene fully visible, continuously animated and responsive to the window size. Do not run tests, invoke skills or browse the web. Output the complete HTML directly.',
         testRequired: 'Select at least one test.', promptRequired: 'Enter an HTML prompt or restore the default.',
         promptLength: '{count} / {max} characters', promptTooLong: 'The prompt allows up to {max} characters; it currently contains {count}. Shorten it or restore the default before starting.',
         candyProblemTitle: 'View Candy Problem',
@@ -40,7 +39,8 @@ export default {
         status: { queued: 'Starting', running: 'Running', canceling: 'Stopping, awaiting exit', succeeded: 'Completed', failed: 'Failed', canceled: 'Stopped', interrupted: 'Interrupted' },
         skipped: 'Skipped {count} unavailable tests or tests of the same type already running. Other requests were submitted.',
         partialStart: 'Some tests were submitted; later requests are unconfirmed. Refresh current tests to verify. Submitted tasks can still be stopped.',
-        modelsFailed: 'Unable to load account models. Open the model options again to retry.',
+        modelsFailed: 'Models unavailable. Retry',
+        candyResult: 'Candy result: {answer}',
         errors: {
           upstream_client_upgrade_required: 'Upstream requires a newer Codex client. Update compatibility settings before retrying.',
           continuation_source_unavailable: 'The original test record is temporarily unavailable. Retry later.',

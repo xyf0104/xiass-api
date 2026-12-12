@@ -9,6 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGPT63AstraCodexImageInput(t *testing.T) {
+	const slug = "gpt-6.3-astra"
+	account := Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+		"base_url": "https://relay.example/v1", "model_mapping": map[string]any{slug: slug},
+	}}
+	body, err := buildCodexModelsManifestForAccounts(PlatformOpenAI, []string{slug}, []Account{account}, nil, nil, true)
+	require.NoError(t, err)
+	model := decodeCodexManifestModels(t, body)[0]
+	require.Contains(t, model["input_modalities"], "image")
+	require.Contains(t, effortsFromManifestModel(t, model), "ultra")
+	require.False(t, isOpenAICodexImageInputModel("gpt-6.3-astra-text-only"))
+
+	_, metadata, err := extractUpstreamModelCatalog([]byte(`{"models":[{"slug":"gpt-6.3-astra","input_modalities":["text"]}]}`), false)
+	require.NoError(t, err)
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: metadata})
+	require.False(t, accountCodexModelSupportsImageInput(&account, slug))
+	account.Credentials["base_url"] = "https://api.openai.com/v1"
+	require.True(t, accountCodexModelSupportsImageInput(&account, slug))
+}
+
 func TestAstraUltraCatalogPreservesWorkflowMetadata(t *testing.T) {
 	// Ultra is a Codex workflow. Its inference effort must survive catalog sync,
 	// aliases and group generation instead of silently falling back to max.

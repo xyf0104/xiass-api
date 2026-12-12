@@ -536,6 +536,25 @@ func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 	return result, nil
 }
 
+// Older XIASS gateways synthesized a text-only, no-reasoning descriptor for 6.3 Astra.
+func repairLegacyXIASSCatalog(host string, catalog discoveredModelCatalog) {
+	const slug = "gpt-6.3-astra"
+	raw := catalog.Descriptors[slug]
+	if !strings.EqualFold(host, "api.xiass.com") || len(raw) == 0 {
+		return
+	}
+	var model modelCatalogModel
+	if json.Unmarshal(raw, &model) != nil || model.Description != "OpenAI GPT coding model routed through Sub2API." ||
+		model.DefaultReasoningLevel != "none" || len(model.InputModalities) != 1 || model.InputModalities[0] != "text" {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		fields["input_modalities"] = json.RawMessage(`["text","image"]`)
+		catalog.Descriptors[slug], _ = json.Marshal(fields)
+	}
+}
+
 func newCatalogModel(slug string) modelCatalogModel {
 	model := modelCatalogModel{
 		AdditionalSpeedTiers:           []string{},
@@ -576,6 +595,8 @@ func newCatalogModel(slug string) modelCatalogModel {
 		model.Description = "Fast and affordable agentic coding model."
 		model.Visibility = "hide"
 		model.Priority = 3
+	case "gpt-6.3-astra":
+		model.InputModalities = []string{"text", "image"}
 	case "gpt-6-astra":
 		model.DisplayName = "GPT-6 Astra"
 		model.Description = "GPT-6 agentic coding model provided by XIASS."

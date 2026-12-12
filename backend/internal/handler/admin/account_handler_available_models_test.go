@@ -320,6 +320,28 @@ func TestAccountHandlerGetAvailableModels_OpenAIDefaultsToCurrentTestModels(t *t
 	}, ids)
 }
 
+func TestAccountHandlerGetAvailableModels_OpenAIUsesSyncedCatalog(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		account := service.Account{ID: 43, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+			Extra: map[string]any{"openai_passthrough": passthrough},
+		}
+		if passthrough {
+			account.Credentials = map[string]any{"model_mapping": map[string]any{"old": "retired"}}
+		}
+		account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
+			Source: "upstream", ModelIDs: []string{"gpt-6.2-sol", "gpt-6.3-astra"},
+		})
+		router := setupAvailableModelsRouter(&availableModelsAdminService{stubAdminService: newStubAdminService(), account: account})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/43/models", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp struct{ Data []struct{ ID string } }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Len(t, resp.Data, 2)
+		require.ElementsMatch(t, []string{"gpt-6.2-sol", "gpt-6.3-astra"}, []string{resp.Data[0].ID, resp.Data[1].ID})
+	}
+}
+
 func TestAccountHandlerGetAvailableModels_OpenAIOAuthPassthroughFallsBackToDefaults(t *testing.T) {
 	svc := &availableModelsAdminService{
 		stubAdminService: newStubAdminService(),

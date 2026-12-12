@@ -3222,21 +3222,26 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 
 func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service.Account) {
 	if account.IsOpenAI() {
-		// OpenAI 自动透传会绕过常规模型改写，测试/模型列表也应回落到默认模型集。
-		if account.IsOpenAIPassthroughEnabled() {
-			response.Success(c, openai.DefaultAccountTestModels())
-			return
-		}
-
 		mapping := account.GetModelMapping()
-		if len(mapping) == 0 {
-			response.Success(c, openai.DefaultAccountTestModels())
-			return
+		var ids []string
+		if account.IsOpenAIPassthroughEnabled() || len(mapping) == 0 {
+			// Passthrough ignores old mappings. Prefer the account's synced roster.
+			if snapshot := account.GetUpstreamModelMetadataSnapshot(); snapshot != nil {
+				ids = snapshot.ModelIDs
+			}
+			if len(ids) == 0 {
+				response.Success(c, openai.DefaultAccountTestModels())
+				return
+			}
+		} else {
+			for id := range mapping {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
 		}
 
-		// Return mapped models
-		var models []openai.Model
-		for requestedModel := range mapping {
+		models := make([]openai.Model, 0, len(ids))
+		for _, requestedModel := range ids {
 			var found bool
 			for _, dm := range openai.DefaultModels {
 				if dm.ID == requestedModel {

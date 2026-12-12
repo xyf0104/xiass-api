@@ -122,6 +122,26 @@ describe('Pelican benchmark backend contract', () => {
     expect(await getPelicanModels(7)).toEqual([])
   })
 
+  it('retries a transient catalog failure once and stops when canceled', async () => {
+    vi.useFakeTimers()
+    try {
+      get.mockRejectedValueOnce({ status: 502 }).mockResolvedValueOnce({ data: [{ id: 'gpt-6.3-astra' }] })
+      const recovered = getPelicanModels(7)
+      await vi.runAllTimersAsync()
+      expect(await recovered).toEqual(['gpt-6.3-astra'])
+      const controller = new AbortController()
+      get.mockRejectedValueOnce({ status: 503 })
+      const pending = expect(getPelicanModels(7, controller.signal)).rejects.toMatchObject({ status: 503 })
+      await vi.advanceTimersByTimeAsync(10)
+      controller.abort()
+      await vi.runAllTimersAsync()
+      await pending
+      expect(get).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('propagates model errors without returning stale or default models', async () => {
     get.mockResolvedValueOnce({ data: [{ id: 'grok-4' }] }).mockRejectedValueOnce(new Error('unavailable'))
     expect(await getPelicanModels(7)).toEqual(['grok-4'])

@@ -28,7 +28,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label for="intelligence-html-prompt" class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ t(`${prefix}.htmlPrompt`) }}</label>
               <div class="flex flex-wrap gap-2">
-                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-3d" @click="htmlPrompt = t(`${prefix}.threeDPrompt`)">{{ t(`${prefix}.threeDPreset`) }}</button>
+                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-3d" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT">{{ t(`${prefix}.threeDPreset`) }}</button>
                 <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-reset" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT"><Icon name="refresh" size="sm" />{{ t(`${prefix}.resetPrompt`) }}</button>
               </div>
             </div>
@@ -74,7 +74,18 @@
             </div>
             <span class="plan-label text-xs font-semibold text-primary-700 dark:text-primary-300">{{ planLabel(account.plan_type) }}</span>
             <span class="run-status text-xs text-gray-500 dark:text-gray-400">{{ t(`admin.accounts.status.${account.status}`) }}</span>
-            <Select v-model="models[account.id]" class="model-select min-w-0" :options="modelOptions(account)" :loading="loadingModels.has(account.id)" :placeholder="loadingModels.has(account.id) ? t('common.loading') : t(`${prefix}.model`)" :aria-label="`${account.name}: ${t(`${prefix}.model`)}`" :disabled="busy || loading || loadingModels.has(account.id) || !hasAvailableTest(account.id) || !account.can_test" :data-testid="`model-${account.id}`" @pointerdown="loadModels(account)" @focusin="loadModels(account)" />
+            <div class="model-select min-w-0">
+              <Select v-model="models[account.id]" :options="modelOptions(account)" :loading="loadingModels.has(account.id)"
+                :placeholder="loadingModels.has(account.id) ? t('common.loading') : t(`${prefix}.model`)"
+                :aria-label="`${account.name}: ${t(`${prefix}.model`)}`"
+                :disabled="busy || loading || loadingModels.has(account.id) || !hasAvailableTest(account.id) || !account.can_test"
+                :data-testid="`model-${account.id}`" @update:model-value="manualModels.add(account.id)"
+                @pointerdown="loadModels(account)" @focusin="loadModels(account)" />
+              <button v-if="failedModels.has(account.id)" type="button" class="mt-1 text-left text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                :disabled="busy || loading" :data-testid="`retry-models-${account.id}`" @click="loadModels(account)">
+                {{ t(`${prefix}.modelsFailed`) }}
+              </button>
+            </div>
             <span class="hidden text-gray-400 lg:block">--</span><span class="hidden text-gray-400 lg:block">--</span>
             <button type="button" class="row-action btn btn-secondary h-11 w-11 !p-0" :title="t(`${prefix}.${canStart(account) ? 'start' : 'unavailable'}`)" :aria-label="`${account.name}: ${t(`${prefix}.start`)}`" :disabled="!testSettingsValid || !ready || busy || loading || !canStart(account)" :data-testid="`start-${account.id}`" @click="start([account])"><Icon name="play" size="sm" /></button>
           </div>
@@ -124,7 +135,7 @@ import Icon from '@/components/icons/Icon.vue'
 import PelicanResultPreview from './PelicanResultPreview.vue'
 import CandyResult from './CandyResult.vue'
 import {
-  DEFAULT_PELICAN_MODEL, DEFAULT_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
+  preferredPelicanModel, DEFAULT_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
   getPelicanModels, isPelicanTextModelCandidate, getPelicanResult, restartPelicanTest, startPelicanTests, stopPelicanTests, stopAllPelicanTests, PelicanPartialStartError,
   type PelicanBenchmarkAccount, type PelicanBenchmarkRun, type PelicanBenchmarkTestType, type PelicanBenchmarkSkipped
 } from '@/api/admin/pelicanBenchmark'
@@ -137,16 +148,23 @@ const settingsKey = 'xiass:intelligence-test:settings:v1'
 const testKinds: PelicanBenchmarkTestType[] = ['pelican', 'candy']
 const selectedTestTypes = ref<PelicanBenchmarkTestType[]>(['pelican'])
 const htmlPrompt = ref(DEFAULT_PELICAN_PROMPT)
+// Older versions persisted built-in prompts even when only the test types changed.
+const previousPresets = new Set([
+  '创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成',
+  '创建一个完整 HTML，展示一只鹈鹕骑自行车的 3D 动画。测试渲染器已提供全局 window.THREE，请直接使用标准 THREE 全局 API。不要使用 import、模块脚本、CDN、外部脚本或外部素材，所有几何、材质、光照、动画和样式都写在 HTML 内。画面应完整、持续运动并自适应窗口大小。你不能进行任何测试、调用 skills 或网络检索，直接输出完整 HTML。',
+  'Create a complete HTML document showing a 3D animation of a pelican riding a bicycle. The test renderer already provides the global window.THREE; use the standard THREE global API directly. Do not use imports, module scripts, CDNs, external scripts or external assets. Include all geometry, materials, lighting, animation and styles in the HTML. Keep the scene fully visible, continuously animated and responsive to the window size. Do not run tests, invoke skills or browse the web. Output the complete HTML directly.',
+])
 try {
   const saved = JSON.parse(localStorage.getItem(settingsKey) || 'null')
   if (saved && Array.isArray(saved.test_types) && saved.test_types.every((kind: unknown) => kind === 'pelican' || kind === 'candy')) {
     selectedTestTypes.value = [...new Set<PelicanBenchmarkTestType>(saved.test_types)]
   }
-  if (typeof saved?.prompt === 'string') htmlPrompt.value = saved.prompt
+  if (typeof saved?.prompt === 'string' && !previousPresets.has(saved.prompt)) htmlPrompt.value = saved.prompt
 } catch { /* Storage may be unavailable; defaults remain usable. */ }
 watch([selectedTestTypes, htmlPrompt], () => {
   try {
-    localStorage.setItem(settingsKey, JSON.stringify({ test_types: selectedTestTypes.value, prompt: htmlPrompt.value }))
+    const prompt = htmlPrompt.value === DEFAULT_PELICAN_PROMPT ? undefined : htmlPrompt.value
+    localStorage.setItem(settingsKey, JSON.stringify({ test_types: selectedTestTypes.value, prompt }))
   } catch { /* Settings persistence is optional. */ }
 }, { deep: true })
 const maxPromptCharacters = 8000
@@ -186,7 +204,9 @@ let currentRequest: AbortController | undefined
 let readVersion = 0
 let currentVersion = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+const manualModels = new Set<number>()
 const loadedModels = new Set<number>()
+const failedModels = ref(new Set<number>())
 const loadingModels = ref(new Set<number>())
 const modelConcurrency = 4
 let modelRequest = new AbortController()
@@ -253,12 +273,14 @@ function cancelModelLoads() {
   activeModelRequests = 0
   loadingModels.value.clear()
   loadedModels.clear()
+  failedModels.value.clear()
 }
 
 function loadModels(account: PelicanBenchmarkAccount, selection = models.value[account.id]) {
   if (!props.show || tab.value !== 'new' || modelRequest.signal.aborted || busy.value || !account.can_test || loadedModels.has(account.id) || loadingModels.value.has(account.id)) return
   account.model_ids = []
   models.value[account.id] = ''
+  failedModels.value.delete(account.id)
   loadingModels.value.add(account.id)
   modelQueue.push({ account, selection })
   drainModelQueue()
@@ -277,11 +299,15 @@ async function fetchModels(account: PelicanBenchmarkAccount, selection: string |
     const ids = (await getPelicanModels(account.id, signal)).filter(isPelicanTextModelCandidate)
     if (signal.aborted) return
     account.model_ids = [...new Set(ids)]
-    models.value[account.id] = selection && ids.includes(selection) ? selection
-      : account.platform === 'openai' && ids.includes(DEFAULT_PELICAN_MODEL) ? DEFAULT_PELICAN_MODEL : ids[0] ?? ''
+    if (manualModels.has(account.id) && selection && ids.includes(selection)) {
+      models.value[account.id] = selection
+    } else {
+      manualModels.delete(account.id)
+      models.value[account.id] = preferredPelicanModel(account.model_ids, account.platform)
+    }
     loadedModels.add(account.id)
-  } catch (cause) {
-    if (!signal.aborted) error.value = message(cause, 'modelsFailed')
+  } catch {
+    if (!signal.aborted) failedModels.value.add(account.id)
   } finally {
     if (!signal.aborted) {
       loadingModels.value.delete(account.id)
@@ -586,6 +612,7 @@ watch(() => props.show, show => {
   current.value = []
   history.value = []
   models.value = {}
+  manualModels.clear()
   selectedIds.value = []
   filters.value = { current: '', history: '' }
   waitingForExit.value = false
@@ -629,14 +656,15 @@ onUnmounted(() => {
 .run-duration { grid-area: duration; }
 .row-action { grid-area: action; }
 .paired-results { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
-.test-result-candy { flex: 0 0 44px; }
+.test-result-candy { flex: 0 1 auto; max-width: 156px; overflow-wrap: anywhere; }
 .test-result-pelican { min-width: 0; max-width: 220px; }
-.paired-results.has-candy :deep(.preview-shell) { width: min(220px, calc(100vw - 116px)); height: auto; aspect-ratio: 1100 / 690; }
-.paired-results.has-candy :deep(.thumbnail-frame) { transform: scale(min(.2, calc((100vw - 116px) / 1100px))); }
+.paired-results.has-candy .test-result-pelican { flex: 1 0 132px; container-type: inline-size; }
+.paired-results.has-candy :deep(.preview-shell) { width: 100%; height: auto; aspect-ratio: 1100 / 690; }
+.paired-results.has-candy :deep(.thumbnail-frame) { transform: scale(min(.2, calc(100cqw / 1100px))); }
 .pelican-benchmark :deep(.select-trigger) { min-height: 44px; border-radius: 8px; }
 .pelican-benchmark button:focus-visible { outline: 2px solid var(--color-primary-500, #0ea5e9); outline-offset: 2px; }
 @media (min-width: 1024px) {
-  .benchmark-row { grid-template-columns: minmax(0, 1.5fr) 64px 64px minmax(0, 1fr) minmax(0, 1fr) 64px 276px; grid-template-areas: none; }
+  .benchmark-row { grid-template-columns: minmax(0, 1.5fr) 64px 64px minmax(0, 1fr) minmax(0, 1fr) 64px minmax(280px, 34%); grid-template-areas: none; }
   .account-name, .plan-label, .model-select, .row-action, .run-status, .run-date, .run-duration { grid-area: auto; }
   .plan-label { text-align: left; }
 }
