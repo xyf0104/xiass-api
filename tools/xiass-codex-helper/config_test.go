@@ -79,7 +79,8 @@ func TestApplyAndRestorePreservesOriginalConfig(t *testing.T) {
 	if strings.Contains(text, `x-openai-actor-authorization" = "https://`) {
 		t.Fatal("actor authorization header must contain the XIASS hostname, not a URL")
 	}
-	if err := verifyManagedConfig(written, ApplyConfig{BaseURL: "https://gateway.example.com/v1", APIKey: input.APIKey}, "official"); err != nil {
+	expected := ApplyConfig{BaseURL: "https://gateway.example.com/v1", APIKey: input.APIKey, ModelCatalogPath: filepath.Join(manager.ModelCatalogRoot, "model-catalog-"+result.CatalogSHA[:16]+".json")}
+	if err := verifyManagedConfig(written, expected, "official"); err != nil {
 		t.Fatalf("written config verification failed: %v", err)
 	}
 
@@ -333,7 +334,6 @@ func TestApplyWritesLocalModelCatalogAndUsesOfficialReviewDefault(t *testing.T) 
 
 func TestModelCatalogKeepsBuiltInImageModelCapabilities(t *testing.T) {
 	data, err := buildModelCatalogJSON(
-		"https://gateway.example.com/v1",
 		"gpt-5.6-sol",
 		[]string{"gpt-image-2", "gpt-5.6-sol"},
 		syntheticNativeDescriptors(t),
@@ -600,6 +600,7 @@ experimental_bearer_token = "old-secret"
 	if err != nil {
 		t.Fatal(err)
 	}
+	input.ModelCatalogPath = filepath.Join(manager.ModelCatalogRoot, "model-catalog-"+result.CatalogSHA[:16]+".json")
 	if err := verifyManagedConfig(written, input, providerID); err != nil {
 		t.Fatalf("canonical XIASS config verification failed: %v", err)
 	}
@@ -673,6 +674,7 @@ func TestApplyForceCanonicalProviderRecoversInvalidExistingConfig(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	input.ModelCatalogPath = filepath.Join(manager.ModelCatalogRoot, "model-catalog-"+result.CatalogSHA[:16]+".json")
 	if err := verifyManagedConfig(written, input, providerID); err != nil {
 		t.Fatalf("recovered config verification failed: %v", err)
 	}

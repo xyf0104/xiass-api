@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"runtime"
 	"sort"
@@ -113,10 +112,9 @@ var catalogAvailablePlans = []string{
 	"go", "plus", "pro", "prolite", "team",
 }
 
-// Sources are ordered by authority: provider metadata, then a trusted local
-// native cache. A nil catalog leaves native model resolution to Codex instead
-// of replacing a known model's instructions with a generic ID-only entry.
-func buildModelCatalogJSON(baseURL, selectedModel string, discovered []string, sources ...map[string]json.RawMessage) ([]byte, error) {
+// Sources are ordered by authority: provider metadata, then an exact-ID native
+// cache. Fill missing metadata so every discovered model reaches Codex.
+func buildModelCatalogJSON(selectedModel string, discovered []string, sources ...map[string]json.RawMessage) ([]byte, error) {
 	ids, err := normalizeModelIDs(discovered)
 	if err != nil {
 		return nil, err
@@ -129,18 +127,6 @@ func buildModelCatalogJSON(baseURL, selectedModel string, discovered []string, s
 		ids = appendUniqueModelID(ids, selectedModel)
 	}
 
-	canonical := isCanonicalXIASSBaseURL(baseURL)
-	if canonical {
-		if len(ids) == 0 {
-			ids, err = normalizeModelIDs(catalogModelOrder)
-			if err != nil {
-				return nil, err
-			}
-		}
-		// Older XIASS deployments may return a stale catalog. This is a local
-		// compatibility entry; the server is still authoritative at request time.
-		ids = appendUniqueModelID(ids, xiassCodexEnabledModel)
-	}
 	if len(ids) == 0 {
 		return nil, errors.New("no usable models were provided for the local catalog")
 	}
@@ -199,11 +185,19 @@ func buildModelCatalogJSON(baseURL, selectedModel string, discovered []string, s
 		}
 		raw, _ := json.Marshal(fields)
 		if validateModelDescriptor(raw, true) != nil {
-			if isKnownNativeModel(id) {
-				return nil, nil
-			}
 			fallback := newCatalogModel(id)
 			fallback.Description = "Fallback metadata for an ID-only compatible API model."
+			var partial modelCatalogModel
+			_ = json.Unmarshal(raw, &partial)
+			if partial.ContextWindow > fallback.MaxContextWindow {
+				fallback.MaxContextWindow = partial.ContextWindow
+			}
+			if partial.MaxContextWindow > 0 && partial.MaxContextWindow < fallback.ContextWindow {
+				fallback.ContextWindow = partial.MaxContextWindow
+			}
+			if len(partial.SupportedReasoningLevels) > 0 && partial.DefaultReasoningLevel == "" {
+				fallback.DefaultReasoningLevel = partial.SupportedReasoningLevels[0].Effort
+			}
 			encoded, _ := json.Marshal(fallback)
 			var defaults map[string]json.RawMessage
 			_ = json.Unmarshal(encoded, &defaults)
@@ -298,15 +292,6 @@ func validateModelCatalog(data []byte) error {
 		seen[model.Slug] = struct{}{}
 	}
 	return nil
-}
-
-func isKnownNativeModel(id string) bool {
-	for _, known := range catalogModelOrder {
-		if id == known {
-			return true
-		}
-	}
-	return false
 }
 
 func validateModelDescriptor(raw []byte, complete bool) error {
@@ -517,20 +502,6 @@ func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 	}
 	sort.Strings(result.IDs)
 	return result, nil
-}
-
-func isCanonicalXIASSBaseURL(baseURL string) bool {
-	canonical, err := url.Parse(defaultXIASSAPIURL)
-	if err != nil {
-		return false
-	}
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil || parsed.Scheme != canonical.Scheme || !strings.EqualFold(parsed.Host, canonical.Host) {
-		return false
-	}
-	basePath := strings.TrimRight(parsed.Path, "/")
-	canonicalPath := strings.TrimRight(canonical.Path, "/")
-	return basePath == canonicalPath || basePath == canonicalPath+"/v1"
 }
 
 func newCatalogModel(slug string) modelCatalogModel {

@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,8 +81,6 @@ type operationResponse struct {
 type historyBackupsResponse struct {
 	Items []HistoryBackupInfo `json:"items"`
 }
-
-const xiassCodexEnabledModel = "gpt-6-astra"
 
 func newHelperServer(manager *ConfigManager, site string, state string) (*helperServer, error) {
 	var parsedSite *url.URL
@@ -293,56 +290,12 @@ func (s *helperServer) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	catalog, err := s.loadModelCatalog(normalized.BaseURL, normalized.APIKey)
+	catalog, err := s.loadModelCatalog(normalized.BaseURL, normalized.APIKey, true)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	models := s.augmentConfiguredXIASSModels(normalized.BaseURL, catalog.IDs)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": models})
-}
-
-// augmentConfiguredXIASSModels keeps the local helper compatible with an older
-// XIASS API deployment whose Codex catalog predates a model enabled for the
-// canonical XIASS site. Arbitrary compatible APIs remain authoritative for
-// their own model catalog and are never augmented.
-func (s *helperServer) augmentConfiguredXIASSModels(baseURL string, models []string) []string {
-	site := s.currentSiteURL()
-	if site == nil {
-		return models
-	}
-	canonical, err := url.Parse(defaultXIASSAPIURL)
-	if err != nil || !strings.EqualFold(site.Hostname(), canonical.Hostname()) {
-		return models
-	}
-	parsedBase, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil || parsedBase.Scheme != site.Scheme || !strings.EqualFold(parsedBase.Host, site.Host) {
-		return models
-	}
-	basePath := strings.TrimRight(parsedBase.Path, "/")
-	sitePath := strings.TrimRight(site.Path, "/")
-	if basePath != sitePath && basePath != sitePath+"/v1" {
-		return models
-	}
-
-	seen := make(map[string]struct{}, len(models)+1)
-	augmented := make([]string, 0, len(models)+1)
-	for _, raw := range models {
-		model := strings.TrimSpace(raw)
-		if model == "" {
-			continue
-		}
-		if _, exists := seen[model]; exists {
-			continue
-		}
-		seen[model] = struct{}{}
-		augmented = append(augmented, model)
-	}
-	if _, exists := seen[xiassCodexEnabledModel]; !exists {
-		augmented = append(augmented, xiassCodexEnabledModel)
-	}
-	sort.Strings(augmented)
-	return augmented
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": catalog.IDs})
 }
 
 func (s *helperServer) handleApply(w http.ResponseWriter, r *http.Request) {
@@ -391,14 +344,11 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	// Picker IDs are not a metadata source. Reuse helper-side discovery for the
-	// same connection. A failed fetch falls back
-	// to native metadata without manufacturing known-model instructions.
-	if catalog, discoveryErr := s.loadModelCatalog(input.BaseURL, input.APIKey); discoveryErr == nil {
+	// Use the complete helper-side roster even when the page submits an older
+	// picker list. Retain the supplied IDs if discovery temporarily fails.
+	if catalog, discoveryErr := s.loadModelCatalog(input.BaseURL, input.APIKey, false); discoveryErr == nil {
 		input.ModelCatalogDescriptors = catalog.Descriptors
-		if len(input.ModelCatalogModels) == 0 {
-			input.ModelCatalogModels = s.augmentConfiguredXIASSModels(input.BaseURL, catalog.IDs)
-		}
+		input.ModelCatalogModels = catalog.IDs
 	}
 
 	if !s.beginOperation(w) {
@@ -421,7 +371,7 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, fmt.Errorf("无法安全关闭 Codex，配置未修改：%w", err))
 		return
 	}
-	result, err := s.applyConfig(input)
+	_, err = s.applyConfig(input)
 	if err != nil {
 		if configRollbackFailed(err) {
 			writeJSON(w, http.StatusInternalServerError, operationResponse{
@@ -453,13 +403,9 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 	if manual {
 		configurationName = "自定义 API"
 	}
-	catalogNotice := ""
-	if result.CatalogSHA == "" {
-		catalogNotice = "已知模型的完整元数据暂不可用，未覆盖 Codex 原生模型目录；自定义模型列表可能暂不可见。"
-	}
 	writeJSON(w, http.StatusOK, operationResponse{
 		OK:             true,
-		Message:        configurationName + " 配置已写入并校验（上下文 " + formatTokenCount(input.ModelContextWindow) + "，自动压缩 " + formatTokenCount(input.ModelAutoCompactTokenLimit) + "）；" + catalogNotice + "没有扫描、备份或改写任何会话、索引和数据库。Codex 已自动重新启动。",
+		Message:        configurationName + " 配置与模型目录已写入并校验（上下文 " + formatTokenCount(input.ModelContextWindow) + "，自动压缩 " + formatTokenCount(input.ModelAutoCompactTokenLimit) + "）。Codex 已自动重新启动。",
 		Restarted:      true,
 		ConfigVerified: true,
 	})
@@ -479,11 +425,11 @@ func parseSiteURL(value string) (*url.URL, error) {
 
 // Keep one bounded, short-lived catalog in memory. Templates never cross the
 // browser picker/callback boundary and cannot leak across URLs or API keys.
-func (s *helperServer) loadModelCatalog(baseURL, apiKey string) (discoveredModelCatalog, error) {
+func (s *helperServer) loadModelCatalog(baseURL, apiKey string, forceRefresh bool) (discoveredModelCatalog, error) {
 	s.modelCatalogMu.Lock()
 	defer s.modelCatalogMu.Unlock()
 	key := sha256Hex([]byte(baseURL + "\x00" + apiKey))
-	if key == s.modelCatalogKey && time.Since(s.modelCatalogFetchedAt) < 5*time.Minute {
+	if !forceRefresh && key == s.modelCatalogKey && time.Since(s.modelCatalogFetchedAt) < 5*time.Minute {
 		return s.modelCatalogCache, nil
 	}
 	catalog, err := s.listModels(baseURL, apiKey)

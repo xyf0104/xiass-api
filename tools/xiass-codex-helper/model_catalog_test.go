@@ -12,7 +12,6 @@ import (
 
 func TestXIASSModelCatalogAddsGPT6WithoutCredentials(t *testing.T) {
 	data, err := buildModelCatalogJSON(
-		"https://xiass.example/v1",
 		"gpt-6-astra",
 		[]string{"gpt-5.6-sol", "gpt-5.6-luna"},
 		syntheticNativeDescriptors(t),
@@ -26,7 +25,7 @@ func TestXIASSModelCatalogAddsGPT6WithoutCredentials(t *testing.T) {
 	}
 	var found bool
 	for _, model := range catalog.Models {
-		if model.Slug == xiassCodexEnabledModel {
+		if model.Slug == "gpt-6-astra" {
 			found = model.Visibility == "list" && model.SupportedInAPI
 		}
 	}
@@ -42,21 +41,19 @@ func TestXIASSModelCatalogAddsGPT6WithoutCredentials(t *testing.T) {
 
 func TestGenericModelCatalogDoesNotAddXIASSGPT6(t *testing.T) {
 	data, err := buildModelCatalogJSON(
-		"https://relay.example.com/v1",
 		"relay-model",
 		[]string{"relay-model", "relay-fast"},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), xiassCodexEnabledModel) {
+	if strings.Contains(string(data), "gpt-6-astra") {
 		t.Fatal("generic compatible API catalog was augmented with the XIASS-only GPT-6 model")
 	}
 }
 
 func TestGenericModelCatalogKeepsReturnedGPT6(t *testing.T) {
 	data, err := buildModelCatalogJSON(
-		"https://relay.example.com/v1",
 		"gpt-6-astra",
 		[]string{"gpt-6-astra", "relay-fast"},
 		syntheticNativeDescriptors(t),
@@ -69,7 +66,7 @@ func TestGenericModelCatalogKeepsReturnedGPT6(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, model := range catalog.Models {
-		if model.Slug == xiassCodexEnabledModel {
+		if model.Slug == "gpt-6-astra" {
 			if !model.SupportedInAPI || !modelCatalogContains(model.InputModalities, "image") || !model.SupportsSearchTool {
 				t.Fatalf("returned generic GPT-6 lost capabilities: %+v", model)
 			}
@@ -83,16 +80,16 @@ func TestGeneratedModelCatalogLoadsInInstalledCodex(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("installed Codex catalog parser check is available on the macOS development host")
 	}
-	binary := "/Applications/ChatGPT.app/Contents/Resources/codex"
-	if _, err := os.Stat(binary); err != nil {
+	binary, err := exec.LookPath("codex")
+	if err != nil {
 		t.Skip("installed Codex binary is unavailable")
 	}
 	home := t.TempDir()
 	catalogPath := filepath.Join(home, "model-catalog.json")
+	models := []string{"gpt-5.6-sol", "gpt-6-astra", "gpt-6.3-astra", "gpt-6.3-sol", "future-codex-model"}
 	data, err := buildModelCatalogJSON(
-		defaultXIASSAPIURL+"/v1",
 		"gpt-6-astra",
-		[]string{"gpt-5.6-sol", "gpt-6-astra"},
+		models,
 		syntheticNativeDescriptors(t),
 	)
 	if err != nil {
@@ -114,10 +111,16 @@ func TestGeneratedModelCatalogLoadsInInstalledCodex(t *testing.T) {
 	if err := json.Unmarshal(output, &parsed); err != nil {
 		t.Fatalf("decode Codex catalog output: %v", err)
 	}
-	for _, model := range parsed.Models {
-		if model.Slug == xiassCodexEnabledModel {
-			return
+	for _, id := range models {
+		found := false
+		for _, model := range parsed.Models {
+			if model.Slug == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("installed Codex did not expose model %s", id)
 		}
 	}
-	t.Fatal("installed Codex loaded the catalog but did not expose gpt-6-astra")
 }

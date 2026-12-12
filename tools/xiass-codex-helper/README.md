@@ -45,9 +45,11 @@ API returns them.
 
 The helper can read a compatible API's `/v1/models` response. XIASS returns its
 Codex manifest, while ordinary compatible APIs remain authoritative for their
-own model list. Complete, validated descriptors can be written to a local
-`model_catalog_json`; when complete metadata is unavailable, the helper leaves
-Codex's native model catalog untouched.
+own model list. Reading the list always fetches the latest catalog. Applying
+configuration writes every discovered model to a local `model_catalog_json`,
+including models added after the helper was released. Provider descriptors and
+exact-ID native metadata take precedence, with compatible defaults filling
+missing fields. The latest discovered roster replaces stale picker selections.
 
 The local page provides 235K, 372K, 512K, and 1M context presets. Every preset
 uses a 90% automatic compaction threshold, and custom context values derive the

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"reflect"
 	"testing"
@@ -62,7 +61,7 @@ func TestCatalogAuditAstraMetadataRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal("loopback fixture discovery failed")
 	}
-	data, err := buildModelCatalogJSON(server.URL+"/v1", "gpt-6-astra", discovered.IDs, discovered.Descriptors)
+	data, err := buildModelCatalogJSON("gpt-6-astra", discovered.IDs, discovered.Descriptors)
 	if err != nil {
 		t.Fatal("catalog generation failed")
 	}
@@ -139,8 +138,8 @@ func TestCatalogAuditReasoningConfigIsPreservedNotSelected(t *testing.T) {
 }
 
 func TestCatalogAuditInstalledCodexLoadsGeneratedCatalog(t *testing.T) {
-	binary := "/Applications/ChatGPT.app/Contents/Resources/codex"
-	if _, err := os.Stat(binary); err != nil {
+	binary, err := exec.LookPath("codex")
+	if err != nil {
 		t.Skip("installed Codex binary is unavailable")
 	}
 	home := t.TempDir()
