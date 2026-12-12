@@ -3,6 +3,7 @@ package benchmark
 import (
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -108,23 +109,61 @@ func repairPreviewScript(script string, repairs, parseBytes *int) (string, bool)
 		result := api.Transform(script, api.TransformOptions{Loader: api.LoaderJS, Target: api.ESNext, LogLevel: api.LogLevelSilent})
 		if len(result.Errors) == 0 {
 			// Never use the transform's output: formatting, comments and behavior
-			// must stay byte-for-byte unchanged apart from verified punctuation.
+			// must stay byte-for-byte unchanged outside the diagnosed token.
 			return script, true
 		}
 		for _, problem := range result.Errors {
-			// esbuild defers invalid shorthand initializers until it can rule out
-			// destructuring. Generic "expected colon" errors are ambiguous.
-			if problem.Text != `Unexpected "="` {
+			at := previewErrorOffset(script, problem.Location)
+			if at < 0 || *repairs >= 16 {
 				return "", false
 			}
-			at := previewErrorOffset(script, problem.Location)
-			if at < 0 || script[at] != '=' || *repairs >= 16 {
+			if problem.Text == `Unexpected "."` && script[at] == '.' {
+				fixed, ok := repairPreviewFraction(script, at)
+				if !ok {
+					return "", false
+				}
+				script = fixed
+				*repairs++
+				continue
+			}
+			// esbuild defers invalid shorthand initializers until it can rule out
+			// destructuring. Generic "expected colon" errors are ambiguous.
+			if problem.Text != `Unexpected "="` || script[at] != '=' {
 				return "", false
 			}
 			script = script[:at] + ":" + script[at+1:]
 			*repairs++
 		}
 	}
+}
+
+// A generated coordinate can contain decimal digits from another script, e.g.
+// [.২৬]. Only fix the parser-reported literal, preserving later byte offsets.
+func repairPreviewFraction(script string, at int) (string, bool) {
+	start := at + 1
+	end := start
+	var digits strings.Builder
+	for end < len(script) {
+		r, size := utf8.DecodeRuneInString(script[end:])
+		if !unicode.IsDigit(r) {
+			break
+		}
+		if digits.Len() >= 16 {
+			return "", false
+		}
+		// Unicode decimal digit blocks consist of consecutive sets of ten.
+		zero := r
+		for unicode.IsDigit(zero - 1) {
+			zero--
+		}
+		digits.WriteByte('0' + byte((r-zero)%10))
+		end += size
+	}
+	padding := end - start - digits.Len()
+	if padding == 0 || end == len(script) || !strings.ContainsRune(",])}; \t\r\n", rune(script[end])) {
+		return "", false
+	}
+	return script[:start] + digits.String() + strings.Repeat(" ", padding) + script[end:], true
 }
 
 func previewErrorOffset(script string, loc *api.Location) int {

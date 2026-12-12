@@ -1,6 +1,10 @@
 <template>
   <div class="min-w-0 max-w-full text-right" data-testid="candy-result">
-    <button v-if="compact" type="button" class="flex h-11 w-11 items-center justify-center text-2xl" :title="`${t(`${prefix}.testNames.candy`)}: ${verdictLabel}${run.answer == null ? '' : ` · ${run.answer}`}`" :aria-label="`${t(`${prefix}.testNames.candy`)}: ${verdictLabel} · ${t(`${prefix}.candyFullAnswer`)}`" data-testid="candy-details" @click="expanded = true">{{ run.passed === true ? '✅' : run.passed === false ? '❌' : '—' }}</button>
+    <button v-if="compact" type="button" class="inline-flex min-h-11 max-w-full items-center gap-1 text-sm font-semibold" :class="verdictClass"
+      :title="`${resultLabel} · ${verdictLabel}`" :aria-label="`${resultLabel} · ${verdictLabel} · ${t(`${prefix}.candyFullAnswer`)}`"
+      data-testid="candy-details" @click="expanded = true">
+      <span>{{ resultLabel }} {{ run.passed === true ? '✅' : run.passed === false ? '❌' : '—' }}</span>
+    </button>
     <template v-else>
     <p class="flex flex-wrap items-center justify-end gap-1.5 text-sm font-semibold" :class="verdictClass" :aria-label="verdictLabel">
       <span aria-hidden="true">{{ run.passed === true ? '✅' : run.passed === false ? '❌' : '—' }}</span>
@@ -38,6 +42,8 @@ let loaded = false
 let request: AbortController | undefined
 const verdictLabel = computed(() => t(`${prefix}.${props.run.passed === true ? 'candyPassed' : props.run.passed === false ? 'candyFailed' : 'candyUngraded'}`))
 const verdictClass = computed(() => props.run.passed === true ? 'text-emerald-700 dark:text-emerald-400' : props.run.passed === false ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400')
+
+const resultLabel = computed(() => t(`${prefix}.candyResult`, { answer: props.run.answer ?? '—' }))
 
 async function loadAnswer() {
   request?.abort()

@@ -12,7 +12,7 @@ import type { Account, ClaudeModel, PaginatedResponse } from '@/types'
  * sandboxed thumbnails. Follow-up actions also read detail to confirm task termination.
  * POST /admin/pelican-benchmarks/:id/stop: Task; POST /.../stop: { all: true } -> { affected }.
  * Standard admin auth/response envelope, server-owned queue/cancellation and candy prompt.
- * New requests may select test_types and override the HTML prompt; legacy defaults remain unchanged.
+ * New requests may select test_types and override the default 3D HTML prompt.
  * No separate candidates/current/result routes: use the existing redacted account list
  * and model endpoint. Current rows are active batches or batches started in this modal.
  * Per-account model choices are grouped into bounded create requests. Partial outcomes
@@ -20,9 +20,29 @@ import type { Account, ClaudeModel, PaginatedResponse } from '@/types'
  * Plan labels come from the redacted account list; Task has no historical plan snapshot.
  * Existing server account/model eligibility and active-task uniqueness remain authoritative.
  */
-// Preserve the OpenAI preference only when the account's catalog includes it.
-export const DEFAULT_PELICAN_MODEL = 'gpt-6-astra'
-export const DEFAULT_PELICAN_PROMPT = '创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成'
+// Rank versions within a family. For mixed catalogs the provider's first
+// family stays preferred, since versions from different vendors are unrelated.
+export function preferredPelicanModel(ids: string[], platform: Account['platform']): string {
+  const candidates = ids.flatMap(id => {
+    const name = id.toLowerCase().split('/').pop() ?? ''
+    const match = name.match(/^(gpt|claude|gemini|grok|deepseek|kimi|glm|minimax)-(?:[a-z]+-)?[vkm]?(\d{1,2})(?:[.-](\d{1,2})(?!\d))?(?:[-.]|$)/)
+    if (!match) return []
+    const [, family, major, minor] = match
+    const priority = /(?:^|-)(?:astra|opus|pro)(?:-|$)/.test(name) ? 1 : 0
+    return [{ id, family, major: Number(major), minor: Number(minor ?? 0), priority }]
+  })
+  const family = platform === 'openai' && candidates.some(model => model.family === 'gpt')
+    ? 'gpt' : candidates[0]?.family
+  return candidates.filter(model => model.family === family)
+    .sort((a, b) => b.major - a.major || b.minor - a.minor || b.priority - a.priority)[0]?.id ?? ids[0] ?? ''
+}
+export const DEFAULT_PELICAN_PROMPT = `创建一个完整的单文件 HTML，呈现电影级卡通质感的 3D 鹈鹕骑自行车动画。
+主体是一只朝右骑行的大白鹈鹕，拥有层叠羽毛、黑色尾羽、修长脖子、巨大的橙黄色长嘴与喉囊、亮黑眼睛和橙色蹼足。它骑着复古青绿色自行车，车架、前叉、弯曲车把、银色辐条、黑色轮胎、链条、曲柄、踏板与棕色皮革坐垫结构清晰，两只蹼足分别踩在踏板上，翅膀自然扶住车把。
+场景是明亮的海滩，背景有蔚蓝天空、柔软白云、青碧海面与白色浪花，前景是浅色细沙。使用精细的程序化几何、柔和日光、环境光、接触阴影和有层次的材质，表现羽毛、金属、橡胶与皮革。画面干净，主体突出，整体具有精致的 3D 动画电影效果。
+镜头采用略带透视的侧面全景，鹈鹕、长嘴、自行车与两个轮子完整入画，主体约占画面宽度的 75%。动画打开后立即连续播放，车轮与辐条旋转，曲柄和踏板同步转动，双脚始终贴着对应踏板，腿部自然屈伸，身体轻微起伏，海浪和云缓慢移动。支持鼠标或触摸轻微调整观察角度，适配桌面和手机，缩略图中也能清楚看见完整主体。
+使用渲染环境已提供的 window.THREE 全局 API 与普通内联 script，所有几何、材质、动画、样式和交互均写在 HTML 内。使用程序化素材，保持离线可运行，直接渲染真实三维场景。控制几何数量和像素比，保证动画流畅。页面全屏展示场景。
+JavaScript 源码中的数字只使用 ASCII 0-9，小数写全前导零。提交前逐行检查语法、变量定义、几何坐标和动画关系，确保第一帧就有完整画面。
+直接输出从 <!doctype html> 到 </html> 的完整 HTML 源码。`
 
 export interface PelicanBenchmarkAccount extends Pick<Account, 'id' | 'name' | 'status' | 'platform' | 'type'> {
   plan_type: string | null
@@ -140,7 +160,14 @@ export function isPelicanTextModelCandidate(model: string): boolean {
 }
 
 export async function getPelicanModels(id: number, signal?: AbortSignal): Promise<string[]> {
-  const { data } = await apiClient.get<ClaudeModel[] | null>(`/admin/accounts/${id}/models`, { signal })
+  const load = () => apiClient.get<ClaudeModel[] | null>(`/admin/accounts/${id}/models`, { signal })
+  const { data } = await load().catch(async (error: unknown) => {
+    const status = (error as { status?: number } | null)?.status
+    if (signal?.aborted || status == null || ![0, 408, 429, 500, 502, 503, 504].includes(status)) throw error
+    await new Promise(resolve => setTimeout(resolve, status === 429 ? 1500 : 500))
+    if (signal?.aborted) throw error
+    return load()
+  })
   return [...new Set((data ?? []).map(model => model.id?.trim()).filter((id): id is string => !!id && isPelicanTextModelCandidate(id)))]
 }
 

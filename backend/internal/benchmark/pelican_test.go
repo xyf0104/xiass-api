@@ -15,5 +15,7 @@ func TestPelicanModelIDsAcrossProviders(t *testing.T) {
 		require.False(t, ValidModel(model), model)
 	}
 	require.True(t, ValidModel(strings.Repeat("x", 200)))
-	require.Equal(t, "创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成", Prompt)
+	require.Contains(t, Prompt, "3D 鹈鹕骑自行车动画")
+	require.Contains(t, Prompt, "window.THREE")
+	require.True(t, ValidPrompt(Prompt))
 }

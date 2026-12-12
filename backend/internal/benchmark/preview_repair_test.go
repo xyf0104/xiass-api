@@ -7,6 +7,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRepairPreviewHTMLGeneratedFraction(t *testing.T) {
+	source := `<script>const label=".২৬"; const coords=[.94,4.318,0,.108,.২৬];</script>`
+	fixed := RepairPreviewHTML(source)
+	require.Equal(t, strings.Replace(source, ".২৬]", ".26    ]", 1), fixed)
+	require.Empty(t, RepairPreviewHTML(fixed))
+	for _, script := range []string{`const n=".২৬";`, `obj.২৬`, `[.২৬abc]`, `[.২৬];const x=;`} {
+		require.Empty(t, RepairPreviewHTML("<script>"+script+"</script>"))
+	}
+}
+
 func TestRepairPreviewHTMLObjectProperties(t *testing.T) {
 	for _, script := range []string{
 		`mk('circle',{r:110,fill:'none',stroke='#6e655b','stroke-width':3},g);`,
