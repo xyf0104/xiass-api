@@ -100,7 +100,7 @@
               <span class="model-select min-w-0 break-all text-xs text-gray-700 dark:text-gray-300">{{ row.main.model }}</span>
               <time class="run-date min-w-0 break-words text-xs text-gray-500 dark:text-gray-400" :datetime="row.main.created_at">{{ formatDate(row.main.created_at) }}</time>
               <span class="run-duration text-xs tabular-nums text-gray-500 dark:text-gray-400" :title="row.members.map(run => `${t(`${prefix}.testNames.${testType(run)}`)}: ${formatDuration(run)}`).join('\n')">{{ formatDuration(row.duration) }}</span>
-              <div class="row-action paired-results" :class="{ 'has-candy': row.members.some(run => testType(run) === 'candy') }">
+              <div class="row-action paired-results">
                 <div v-for="run in row.members" :key="run.id" class="test-result flex min-w-0 flex-col items-center gap-1" :class="`test-result-${testType(run)}`" :data-testid="`run-${run.id}`">
                 <button v-if="active(run)" type="button" class="btn btn-secondary h-11 w-11 !p-0" :disabled="busy" :title="t(`${prefix}.stop`)" :aria-label="`${run.account_name}: ${t(`${prefix}.stop`)}`" :data-testid="`stop-${run.id}`" @click="stop([run])"><Icon name="xCircle" size="sm" /></button>
                 <CandyResult v-else-if="run.status === 'succeeded' && testType(run) === 'candy'" :run="run" compact />
@@ -656,12 +656,9 @@ onUnmounted(() => {
 .run-date { grid-area: date; }
 .run-duration { grid-area: duration; }
 .row-action { grid-area: action; }
-.paired-results { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
-.test-result-candy { flex: 0 1 auto; max-width: 156px; overflow-wrap: anywhere; }
-.test-result-pelican { min-width: 0; max-width: 220px; }
-.paired-results.has-candy .test-result-pelican { flex: 1 0 132px; container-type: inline-size; }
-.paired-results.has-candy :deep(.preview-shell) { width: 100%; height: auto; aspect-ratio: 1100 / 690; }
-.paired-results.has-candy :deep(.thumbnail-frame) { transform: scale(min(.2, calc(100cqw / 1100px))); }
+.paired-results { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 11fr); align-items: center; gap: 8px; width: min(100%, 368px); justify-self: end; }
+.test-result-candy { grid-column: 1; grid-row: 1; overflow-wrap: anywhere; }
+.test-result-pelican { grid-column: 2; grid-row: 1; }
 .pelican-benchmark :deep(.select-trigger) { min-height: 44px; border-radius: 8px; }
 .pelican-benchmark button:focus-visible { outline: 2px solid var(--color-primary-500, #0ea5e9); outline-offset: 2px; }
 @media (min-width: 1024px) {

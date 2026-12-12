@@ -159,6 +159,7 @@ describe('PelicanBenchmarkModal', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.useFakeTimers()
+    vi.stubGlobal('IntersectionObserver', undefined)
     Object.defineProperty(document, 'hidden', { configurable: true, value: false })
     for (const mock of Object.values(api)) mock.mockReset()
     api.getPelicanAccounts.mockResolvedValue({ items: [account(), account(2, { plan_type: 'team' }), account(3, { plan_type: 'plus' })] })
@@ -497,6 +498,7 @@ describe('PelicanBenchmarkModal', () => {
   })
   afterEach(() => {
     for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
