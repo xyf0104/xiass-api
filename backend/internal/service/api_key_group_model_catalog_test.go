@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/stretchr/testify/require"
 )
 
@@ -145,6 +147,105 @@ func TestModelsForAPIKeyGroupOpenAIOAuthMatchesFirstFrameCatalog(t *testing.T) {
 				require.Contains(t, models, "gpt-5.6-luna")
 			} else {
 				require.Empty(t, models, "an undeclared upstream key must not inherit OAuth models")
+			}
+		})
+	}
+}
+
+func TestModelsForAPIKeyGroupPassthroughUsesSyncedModelIDs(t *testing.T) {
+	modelIDs := []string{"codex-auto-review", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
+	for _, tc := range []struct {
+		name     string
+		mapping  map[string]any
+		metadata map[string]UpstreamModelMetadata
+		mixed    bool
+	}{
+		{name: "no mapping or capability metadata"},
+		{name: "stale mapping", mapping: map[string]any{"old-alias": "retired-model"}},
+		{name: "metadata contains extra model", metadata: map[string]UpstreamModelMetadata{"metadata-only-model": {ID: "metadata-only-model"}}},
+		{name: "mixed mapped account", mapping: map[string]any{"old-alias": "retired-model"}, mixed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			passthrough := Account{
+				ID: 649, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"api_key": "test-key", "base_url": "https://provider.example/v1", "model_mapping": tc.mapping},
+				Extra:       map[string]any{"openai_passthrough": true},
+			}
+			passthrough.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+				Source: "upstream", Models: tc.metadata, ModelIDs: modelIDs,
+			})
+			accounts := []Account{passthrough}
+			want := append([]string(nil), modelIDs...)
+			if tc.mixed {
+				accounts = append(accounts, Account{
+					ID: 650, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+					Credentials: map[string]any{"model_mapping": map[string]any{"custom-chat": "upstream-custom-chat", "gpt-6-sol": "gpt-6-sol"}},
+				})
+				want = append(want, "custom-chat")
+			}
+			sort.Strings(want)
+			group := &Group{ID: 47, Platform: PlatformOpenAI}
+			for _, order := range []string{"original", "reversed"} {
+				t.Run(order, func(t *testing.T) {
+					repo := &gatewayModelsCatalogRepoStub{accounts: accounts}
+					for _, svc := range []APIKeyGroupModelCatalog{&GatewayService{accountRepo: repo}, &OpenAIGatewayService{accountRepo: repo}} {
+						models, err := svc.ModelsForAPIKeyGroup(context.Background(), group)
+						require.NoError(t, err)
+						require.Equal(t, want, models, "%T must use only synced IDs and ordinary account mappings", svc)
+					}
+				})
+				for left, right := 0, len(accounts)-1; left < right; left, right = left+1, right-1 {
+					accounts[left], accounts[right] = accounts[right], accounts[left]
+				}
+			}
+		})
+	}
+}
+
+func TestModelsForAPIKeyGroupUnsyncedPassthroughRetainsExistingCatalog(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		name := "passthrough only"
+		accounts := []Account{{
+			ID: 649, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{"old-alias": "retired-model"}},
+			Extra:       map[string]any{"openai_passthrough": true},
+		}}
+		var want []string
+		if mixed {
+			name = "mixed mapped account"
+			accounts = append(accounts, Account{
+				ID: 650, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"model_mapping": map[string]any{"custom-chat": "upstream-custom-chat"}},
+			})
+			want = append(openai.DefaultModelIDs(), "custom-chat")
+			sort.Strings(want)
+		}
+		t.Run(name, func(t *testing.T) {
+			repo := &gatewayModelsCatalogRepoStub{accounts: accounts}
+			for _, svc := range []APIKeyGroupModelCatalog{&GatewayService{accountRepo: repo}, &OpenAIGatewayService{accountRepo: repo}} {
+				models, err := svc.ModelsForAPIKeyGroup(context.Background(), &Group{ID: 47, Platform: PlatformOpenAI})
+				require.NoError(t, err)
+				require.Equal(t, want, models, "%T", svc)
+			}
+		})
+	}
+}
+
+func TestModelsForAPIKeyGroupPassthroughRejectsStaleSnapshotIdentity(t *testing.T) {
+	for _, credential := range []string{"api_key", "base_url"} {
+		t.Run(credential, func(t *testing.T) {
+			account := Account{
+				ID: 649, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"api_key": "test-key", "base_url": "https://provider.example/v1"},
+				Extra:       map[string]any{"openai_passthrough": true},
+			}
+			account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Source: "upstream", ModelIDs: []string{"gpt-6.2-sol"}})
+			account.Credentials[credential] = "changed"
+			repo := &gatewayModelsCatalogRepoStub{accounts: []Account{account}}
+			for _, svc := range []APIKeyGroupModelCatalog{&GatewayService{accountRepo: repo}, &OpenAIGatewayService{accountRepo: repo}} {
+				models, err := svc.ModelsForAPIKeyGroup(context.Background(), &Group{ID: 47, Platform: PlatformOpenAI})
+				require.NoError(t, err)
+				require.Empty(t, models, "%T must reject the previous upstream identity", svc)
 			}
 		})
 	}
