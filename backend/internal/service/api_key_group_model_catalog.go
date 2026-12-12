@@ -280,6 +280,15 @@ func modelIDsFromAvailableAccounts(accounts []Account, platform string) []string
 			continue
 		}
 		if platform == PlatformOpenAI && account.IsOpenAIPassthroughEnabled() {
+			// A passthrough account uses upstream IDs, independently of its
+			// old mappings and capability-enrichment defaults.
+			if snapshot := account.GetUpstreamModelMetadataSnapshot(); snapshot != nil && len(snapshot.ModelIDs) > 0 {
+				for _, modelID := range snapshot.ModelIDs {
+					modelSet[modelID] = struct{}{}
+				}
+				hasAnyMapping = true
+				continue
+			}
 			hasOpenAIPassthrough = true
 			continue
 		}
