@@ -57,6 +57,7 @@ type UpstreamModelMetadataSnapshot struct {
 	Source         string                           `json:"source"`
 	SyncedAt       string                           `json:"synced_at"`
 	Models         map[string]UpstreamModelMetadata `json:"models"`
+	ModelIDs       []string                         `json:"model_ids,omitempty"`
 	DisabledModels []string                         `json:"disabled_models,omitempty"`
 }
 
@@ -133,7 +134,7 @@ func (a *Account) GetUpstreamModelMetadataSnapshot() *UpstreamModelMetadataSnaps
 		return nil
 	}
 	var snapshot UpstreamModelMetadataSnapshot
-	if err := json.Unmarshal(body, &snapshot); err != nil || (len(snapshot.Models) == 0 && len(snapshot.DisabledModels) == 0) {
+	if err := json.Unmarshal(body, &snapshot); err != nil || (len(snapshot.Models) == 0 && len(snapshot.ModelIDs) == 0 && len(snapshot.DisabledModels) == 0) {
 		return nil
 	}
 	expectedIdentity := upstreamModelCapabilityIdentity(a)
@@ -325,12 +326,17 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 		}
 	}
 	persistedCapabilities := false
-	if (len(completeMetadata) > 0 || len(disabledModels) > 0) && account.ID > 0 && s != nil && s.accountRepo != nil {
+	var catalogModelIDs []string
+	if account.IsOpenAIPassthroughEnabled() && !mappingFallback {
+		catalogModelIDs = dedupeAndSortModelIDs(models)
+	}
+	if (len(completeMetadata) > 0 || len(disabledModels) > 0 || len(catalogModelIDs) > 0) && account.ID > 0 && s != nil && s.accountRepo != nil {
 		snapshot := UpstreamModelMetadataSnapshot{
 			Identity:       capabilityIdentity,
 			Source:         upstreamModelCapabilitySource(sourceParts),
 			SyncedAt:       time.Now().UTC().Format(time.RFC3339),
 			Models:         completeMetadata,
+			ModelIDs:       catalogModelIDs,
 			DisabledModels: disabledModels,
 		}
 		if err := validateUpstreamModelMetadataSnapshot(snapshot); err != nil {
@@ -415,6 +421,14 @@ func validateUpstreamModelMetadataSnapshot(snapshot UpstreamModelMetadataSnapsho
 	}
 	if len(snapshot.Models)+len(snapshot.DisabledModels) > upstreamModelMetadataMaxModels {
 		return fmt.Errorf("model metadata contains %d models", len(snapshot.Models))
+	}
+	if len(snapshot.ModelIDs) > upstreamModelMetadataMaxModels {
+		return fmt.Errorf("model catalog contains %d models", len(snapshot.ModelIDs))
+	}
+	for _, modelID := range snapshot.ModelIDs {
+		if len(modelID) == 0 || len(modelID) > upstreamModelMetadataMaxIDBytes {
+			return errors.New("model catalog ID exceeds the storage limit")
+		}
 	}
 	for _, modelID := range snapshot.DisabledModels {
 		if len(modelID) == 0 || len(modelID) > upstreamModelMetadataMaxIDBytes {

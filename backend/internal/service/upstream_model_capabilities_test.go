@@ -137,6 +137,86 @@ func TestSyncUpstreamModelCatalogPersistsOnlyCapabilitySnapshot(t *testing.T) {
 	require.JSONEq(t, `true`, string(snapshot.Models["provider-coder"].CodexToolCapabilities["supports_search_tool"]))
 }
 
+func TestUpstreamModelMetadataSnapshotAcceptsModelIDsWithoutMetadata(t *testing.T) {
+	account := upstreamModelCapabilityAccount("https://provider.example/v1", nil)
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+		Source: "upstream", SyncedAt: "2026-09-01T00:00:00Z", ModelIDs: []string{"gpt-6.2-sol"},
+	})
+
+	snapshot := account.GetUpstreamModelMetadataSnapshot()
+	require.NotNil(t, snapshot)
+	require.Empty(t, snapshot.Models)
+	require.Equal(t, []string{"gpt-6.2-sol"}, snapshot.ModelIDs)
+	_, hasCapability := account.GetUpstreamModelMetadata("gpt-6.2-sol")
+	require.False(t, hasCapability)
+
+	account.Credentials["api_key"] = "rotated-key"
+	require.Nil(t, account.GetUpstreamModelMetadataSnapshot())
+}
+
+func TestSyncUpstreamModelCatalogPassthroughPersistsRealIDsWithIncompleteMetadata(t *testing.T) {
+	want := []string{"codex-auto-review", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
+	for _, tc := range []struct {
+		name    string
+		mapping map[string]any
+	}{
+		{name: "no mapping"},
+		{name: "mapping adds retired model", mapping: map[string]any{"old-alias": "retired-model"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &upstreamModelCapabilityRepo{}
+			service := &AccountTestService{
+				accountRepo: repo,
+				httpUpstream: &httpUpstreamRecorder{resp: capabilitySyncResponse(http.StatusOK, `{"data":[
+					{"id":"gpt-6.2-sol"},{"id":"codex-auto-review"},{"id":"gpt-6.1-sol"},
+					{"id":"gpt-6-astra"},{"id":"gpt-6.2-astra"},{"id":"gpt-6-sol"}
+				]}`)},
+				cfg: upstreamModelSyncTestConfig(),
+				modelMetadataRegistry: map[string]modelsDevProvider{
+					"provider": {
+						ID: "provider", API: "https://provider.example/v1",
+						Models: map[string]modelsDevModel{
+							"retired-model": {
+								ID: "retired-model", Reasoning: upstreamModelCapabilityBool(false),
+								Modalities: modelsDevModalities{Input: []string{"text"}},
+								Limit:      modelsDevLimit{Context: 65536, Output: 8192},
+							},
+						},
+					},
+				},
+				modelMetadataRegistryAt: time.Now(),
+			}
+			account := upstreamModelCapabilityAccount("https://provider.example/v1", tc.mapping)
+			account.Extra["openai_passthrough"] = true
+
+			catalog, err := service.SyncUpstreamModelCatalog(context.Background(), account)
+			require.NoError(t, err)
+			require.Equal(t, want, catalog.Models)
+			require.NotEmpty(t, catalog.Warnings)
+			require.Len(t, repo.updates, 1)
+			require.Equal(t, []int64{account.ID}, repo.accountIDs)
+			require.Len(t, repo.updates[0], 1)
+			persisted, ok := repo.updates[0][UpstreamModelMetadataExtraKey].(UpstreamModelMetadataSnapshot)
+			require.True(t, ok)
+			require.Equal(t, want, persisted.ModelIDs)
+			snapshot := account.GetUpstreamModelMetadataSnapshot()
+			require.NotNil(t, snapshot)
+			require.Equal(t, persisted.ModelIDs, snapshot.ModelIDs)
+			require.Equal(t, upstreamModelCapabilityIdentity(account), snapshot.Identity)
+			require.Contains(t, snapshot.Source, "upstream")
+			require.NotEmpty(t, snapshot.SyncedAt)
+			require.NotContains(t, snapshot.ModelIDs, "retired-model")
+			require.NotContains(t, snapshot.ModelIDs, "old-alias")
+			if tc.mapping == nil {
+				require.Empty(t, snapshot.Models)
+			} else {
+				require.Contains(t, snapshot.Models, "retired-model")
+			}
+			require.Equal(t, "keep-fingerprint-seed", account.Extra["codex_fingerprint_seed"])
+		})
+	}
+}
+
 func TestSyncUpstreamModelCatalogAllowsOnlyUnsupportedEndpointMappingFallback(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
