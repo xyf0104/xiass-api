@@ -74,7 +74,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'pnpm'
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -134,7 +134,7 @@ jobs:
 
       - name: Verify Go version
         run: |
-          test "$(go env GOVERSION)" = go1.27.4
+          test "$(go env GOVERSION)" = go1.27.5
 
       - name: Run govulncheck
         working-directory: backend
@@ -344,7 +344,7 @@ jobs:
 
       - name: Verify Go version
         run: |
-          test "$(go env GOVERSION)" = go1.27.4
+          test "$(go env GOVERSION)" = go1.27.5
 
       # Docker setup for GoReleaser
       - name: Set up QEMU
