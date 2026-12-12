@@ -32,18 +32,11 @@ type openAIRateLimitResetCreditDetails struct {
 	AvailableCreditCount int
 	CreditListPresent    bool
 	Credits              []OpenAIRateLimitResetCreditDetail
-	AutoResetCandidates  []openAIAutoResetCreditCandidate
 	Candidates           []openAIResetCreditCandidate
 }
 
-// openAIAutoResetCreditCandidate 仅在服务内部流转。上游卡 ID 不进入 API DTO、
-// 账号 extra 或日志，避免管理端响应扩大敏感标识暴露面。
-type openAIAutoResetCreditCandidate struct {
-	ID        string
-	ExpiresAt string
-}
-
-type openAIResetCreditCandidate = openAIAutoResetCreditCandidate
+// Official credit identifiers never enter public DTOs, account Extra or logs.
+type openAIResetCreditCandidate struct{ ID, ExpiresAt string }
 
 func parseOpenAIRateLimitResetCreditDetails(body []byte) (openAIRateLimitResetCreditDetails, error) {
 	trimmed := bytes.TrimSpace(body)
@@ -78,7 +71,7 @@ func parseOpenAIRateLimitResetCreditDetails(body []byte) (openAIRateLimitResetCr
 	}
 
 	credits := make([]OpenAIRateLimitResetCreditDetail, 0, len(rawCredits))
-	autoResetCandidates := make([]openAIAutoResetCreditCandidate, 0, len(rawCredits))
+	candidates := make([]openAIResetCreditCandidate, 0, len(rawCredits))
 	availableCreditCount := 0
 	for _, raw := range rawCredits {
 		if raw == nil {
@@ -103,25 +96,21 @@ func parseOpenAIRateLimitResetCreditDetails(body []byte) (openAIRateLimitResetCr
 			continue
 		}
 		credits = append(credits, OpenAIRateLimitResetCreditDetail{ExpiresAt: expiresAt})
-		creditID := strings.TrimSpace(raw.ID)
-		if creditID == "" {
-			creditID = strings.TrimSpace(raw.CreditID)
+		id := strings.TrimSpace(raw.ID)
+		if id == "" {
+			id = strings.TrimSpace(raw.CreditID)
 		}
-		if creditID == "" {
-			creditID = strings.TrimSpace(raw.CreditIDCamel)
+		if id == "" {
+			id = strings.TrimSpace(raw.CreditIDCamel)
 		}
-		autoResetCandidates = append(autoResetCandidates, openAIAutoResetCreditCandidate{
-			ID:        creditID,
-			ExpiresAt: expiresAt,
-		})
+		candidates = append(candidates, openAIResetCreditCandidate{ID: id, ExpiresAt: expiresAt})
 	}
 	return openAIRateLimitResetCreditDetails{
 		AvailableCount:       availableCount,
 		AvailableCreditCount: availableCreditCount,
 		CreditListPresent:    creditListPresent,
 		Credits:              credits,
-		AutoResetCandidates:  autoResetCandidates,
-		Candidates:           autoResetCandidates,
+		Candidates:           candidates,
 	}, nil
 }
 

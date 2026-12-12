@@ -27,31 +27,6 @@ describe('ccswitchImport utils', () => {
     usageScript: 'return true'
   }
 
-  it.each([
-    { clientType: 'codex-http' as const, websockets: false },
-    { clientType: 'codex-websocket' as const, websockets: true }
-  ])('embeds the selected $clientType transport in the Codex provider table', ({ clientType, websockets }) => {
-    const providerName = 'XIASS 中文 "API"'
-    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({
-      ...baseInput,
-      platform: 'openai',
-      clientType,
-      providerName
-    }))
-    const bytes = Uint8Array.from(atob(params.get('config')!), char => char.charCodeAt(0))
-    const config = JSON.parse(new TextDecoder().decode(bytes)).config
-
-    expect(params.get('configFormat')).toBe('json')
-    expect(params.get('apiKey')).toBe(baseInput.apiKey)
-    expect(config).toContain('model_provider = "xiass"')
-    expect(config).toContain('[model_providers.xiass]')
-    expect(config).toContain(`name = ${JSON.stringify(providerName)}`)
-    expect(config).toContain(`base_url = "${baseInput.baseUrl}"`)
-    expect(config).toContain('wire_api = "responses"')
-    expect(config).toContain('requires_openai_auth = true')
-    expect(config).toContain(`supports_websockets = ${websockets}`)
-  })
-
   it('adds the Codex model parameter for OpenAI imports', () => {
     const params = paramsFromDeeplink(
       buildCcSwitchImportDeeplink({

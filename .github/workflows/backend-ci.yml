@@ -15,9 +15,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Verify XIASS release contract
-        run: |
-          python3 tools/test_release_version.py
-          python3 tools/check_release_contract.py
+        run: python3 tools/check_release_contract.py
 
   update-script:
     runs-on: ubuntu-latest

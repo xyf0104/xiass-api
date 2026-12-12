@@ -77,7 +77,7 @@ func newOpenAIStreamLifecycleContext(t *testing.T) (*OpenAIGatewayService, *gin.
 }
 
 func TestOpenAIStreamingPassthroughStopsReadingAtSemanticTerminal(t *testing.T) {
-	terminal := []byte(`data: {"type":"response.completed","response":{"id":"resp_finite","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":7,"output_tokens":3}}}` + "\n\n")
+	terminal := []byte(`data: {"type":"response.completed","response":{"id":"resp_finite","output":[{"type":"message"}],"usage":{"input_tokens":7,"output_tokens":3}}}` + "\n\n")
 	reader := &finiteOpenAIStreamReader{payload: terminal}
 	svc, c := newOpenAIStreamLifecycleContext(t)
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: reader}

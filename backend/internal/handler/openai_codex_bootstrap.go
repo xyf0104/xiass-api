@@ -11,18 +11,12 @@ import (
 )
 
 func normalizeCodexDelegationBootstrap(body []byte) ([]byte, bool) {
-	if !mayContainCodexCallOutputCandidate(body, "create_thread", "send_message_to_thread") {
-		return body, false
-	}
 	// Existing tasks resumed through send_message_to_thread can carry historical
 	// call context. Delegation itself is still client-injected user input.
 	return normalizeCodexCallOutputBootstrap(body, isCodexDelegationCandidate, true)
 }
 
 func normalizeCodexAutomationBootstrap(body []byte) ([]byte, bool) {
-	if !mayContainCodexCallOutputCandidate(body, "automation_update") {
-		return body, false
-	}
 	return normalizeCodexCallOutputBootstrap(body, isCodexAutomationCandidate, false)
 }
 

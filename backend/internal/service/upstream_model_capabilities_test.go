@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -40,8 +39,6 @@ func (r *upstreamModelCapabilityRepo) UpdateUpstreamModelMetadataIfIdentityMatch
 	_ string,
 	_ map[string]any,
 	_ *int64,
-	_ *time.Time,
-	_ json.RawMessage,
 	snapshot any,
 ) (bool, error) {
 	if r.err != nil {

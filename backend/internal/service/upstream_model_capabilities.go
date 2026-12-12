@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,8 +12,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -57,8 +54,6 @@ type UpstreamModelMetadata struct {
 
 type UpstreamModelMetadataSnapshot struct {
 	Identity       string                           `json:"identity,omitempty"`
-	ProxyUpdatedAt string                           `json:"proxy_updated_at,omitempty"`
-	SyncID         string                           `json:"sync_id,omitempty"`
 	Source         string                           `json:"source"`
 	SyncedAt       string                           `json:"synced_at"`
 	Models         map[string]UpstreamModelMetadata `json:"models"`
@@ -67,7 +62,7 @@ type UpstreamModelMetadataSnapshot struct {
 }
 
 type upstreamModelMetadataCASRepository interface {
-	UpdateUpstreamModelMetadataIfIdentityMatches(context.Context, int64, string, string, map[string]any, *int64, *time.Time, json.RawMessage, any) (bool, error)
+	UpdateUpstreamModelMetadataIfIdentityMatches(context.Context, int64, string, string, map[string]any, *int64, any) (bool, error)
 }
 
 type UpstreamModelCatalog struct {
@@ -146,24 +141,6 @@ func (a *Account) GetUpstreamModelMetadataSnapshot() *UpstreamModelMetadataSnaps
 	if expectedIdentity == "" || snapshot.Identity != expectedIdentity {
 		return nil
 	}
-	if a.Platform == PlatformAntigravity && a.Type == AccountTypeOAuth && a.ProxyID != nil {
-		if a.Proxy == nil || a.Proxy.ID != *a.ProxyID || a.Proxy.UpdatedAt.IsZero() {
-			return nil
-		}
-		if snapshot.ProxyUpdatedAt != "" {
-			updatedAt, err := time.Parse(time.RFC3339Nano, snapshot.ProxyUpdatedAt)
-			if err != nil || !updatedAt.Equal(a.Proxy.UpdatedAt) {
-				return nil
-			}
-		} else {
-			// Legacy snapshots have only a second-resolution sync time. Accept
-			// them when the proxy update unambiguously predates the fetch.
-			syncedAt, err := time.Parse(time.RFC3339, snapshot.SyncedAt)
-			if err != nil || !a.Proxy.UpdatedAt.Before(syncedAt) {
-				return nil
-			}
-		}
-	}
 	return &snapshot
 }
 
@@ -231,38 +208,6 @@ func upstreamModelCapabilityIdentity(account *Account) string {
 	return fmt.Sprintf("sha256:%x", digest[:])
 }
 
-// AntigravityOAuthCapabilityRefreshIdentities identifies a validated token
-// rotation that can carry forward an existing, matching capability snapshot.
-// The caller must apply the result only as part of the refresh credential CAS.
-func AntigravityOAuthCapabilityRefreshIdentities(oldCredentials, newCredentials map[string]any, proxyID *int64) (string, string) {
-	oldAccess, _ := oldCredentials["access_token"].(string)
-	newAccess, _ := newCredentials["access_token"].(string)
-	oldRefresh, _ := oldCredentials["refresh_token"].(string)
-	newRefresh, _ := newCredentials["refresh_token"].(string)
-	if strings.TrimSpace(oldAccess) == "" || strings.TrimSpace(newAccess) == "" || oldAccess == newAccess || strings.TrimSpace(oldRefresh) == "" || strings.TrimSpace(newRefresh) == "" {
-		return "", ""
-	}
-	stableCredentials := func(credentials map[string]any) ([]byte, error) {
-		stable := make(map[string]any, len(credentials))
-		for key, value := range credentials {
-			switch key {
-			case "access_token", "refresh_token", "expires_at", "_token_version":
-				continue
-			}
-			stable[key] = value
-		}
-		return json.Marshal(stable)
-	}
-	oldStable, oldErr := stableCredentials(oldCredentials)
-	newStable, newErr := stableCredentials(newCredentials)
-	if oldErr != nil || newErr != nil || !bytes.Equal(oldStable, newStable) {
-		return "", ""
-	}
-	oldAccount := &Account{Platform: PlatformAntigravity, Type: AccountTypeOAuth, Credentials: oldCredentials, ProxyID: proxyID}
-	newAccount := &Account{Platform: PlatformAntigravity, Type: AccountTypeOAuth, Credentials: newCredentials, ProxyID: proxyID}
-	return upstreamModelCapabilityIdentity(oldAccount), upstreamModelCapabilityIdentity(newAccount)
-}
-
 func canonicalUpstreamCapabilityBaseURL(raw string) string {
 	if normalized, ok := normalizedModelRegistryURL(raw); ok {
 		return normalized.String()
@@ -274,34 +219,9 @@ func canonicalUpstreamCapabilityBaseURL(raw string) string {
 // performs an atomic JSONB merge, so node ownership, proxy, fingerprint and scheduler fields
 // cannot be replaced by a stale account object from this request.
 func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, account *Account) (*UpstreamModelCatalog, error) {
-	antigravityOAuth := account != nil && account.Platform == PlatformAntigravity && account.Type == AccountTypeOAuth
-	var originalAccount *Account
-	var expectedSnapshot json.RawMessage
-	var proxyUpdatedAt *time.Time
-	var accessToken, projectID string
-	var err error
-	if antigravityOAuth {
-		originalAccount = account
-		account, accessToken, projectID, err = s.prepareAntigravityCapabilitySync(ctx, account)
-		if err != nil {
-			return nil, err
-		}
-		proxyUpdatedAt = antigravityOAuthProxyUpdatedAt(account)
-		if previous, exists := account.Extra[UpstreamModelMetadataExtraKey]; exists {
-			expectedSnapshot, err = json.Marshal(previous)
-			if err != nil {
-				return nil, newUpstreamModelSyncConfigError("Cannot read existing Antigravity capability snapshot", err)
-			}
-		}
-	}
 	capabilityIdentity := upstreamModelCapabilityIdentity(account)
-	var models []string
-	var body []byte
-	if antigravityOAuth {
-		models, body, err = s.fetchAntigravityOAuthUpstreamModels(ctx, account, accessToken, projectID)
-	} else {
-		models, body, err = s.fetchUpstreamModelList(ctx, account)
-	}
+	models, body, err := s.fetchUpstreamModelList(ctx, account)
+	antigravityOAuth := account != nil && account.Platform == PlatformAntigravity && account.Type == AccountTypeOAuth
 	if !isOpenAICompatibleCapabilitySyncAccount(account) && !antigravityOAuth {
 		if err != nil {
 			return nil, err
@@ -419,12 +339,6 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 			ModelIDs:       catalogModelIDs,
 			DisabledModels: disabledModels,
 		}
-		if proxyUpdatedAt != nil {
-			snapshot.ProxyUpdatedAt = proxyUpdatedAt.UTC().Format(time.RFC3339Nano)
-		}
-		if antigravityOAuth {
-			snapshot.SyncID = uuid.NewString()
-		}
 		if err := validateUpstreamModelMetadataSnapshot(snapshot); err != nil {
 			catalog.Warnings = append(catalog.Warnings, UpstreamModelSyncWarning{
 				Code:    UpstreamModelMetadataTooLargeCode,
@@ -432,7 +346,7 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 			})
 		} else if casRepo, ok := s.accountRepo.(upstreamModelMetadataCASRepository); ok {
 			updated, updateErr := casRepo.UpdateUpstreamModelMetadataIfIdentityMatches(
-				ctx, account.ID, account.Platform, account.Type, account.Credentials, account.ProxyID, proxyUpdatedAt, expectedSnapshot, snapshot,
+				ctx, account.ID, account.Platform, account.Type, account.Credentials, account.ProxyID, snapshot,
 			)
 			if updateErr != nil {
 				return nil, newUpstreamModelSyncInternalError("Failed to save upstream model metadata", updateErr)
@@ -440,15 +354,9 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 			if !updated {
 				return nil, newUpstreamModelSyncConfigError("Account changed during model capability sync; retry the operation", nil)
 			}
-			if antigravityOAuth {
-				account.Extra = shallowCopyMap(account.Extra)
-			}
 			account.SetUpstreamModelMetadataSnapshot(snapshot)
 			persistedCapabilities = true
 		} else {
-			if antigravityOAuth {
-				return nil, newUpstreamModelSyncConfigError("Antigravity capability sync requires identity-aware persistence", nil)
-			}
 			// Keep this update map intentionally single-keyed. UpdateExtra atomically
 			// merges it into accounts.extra and preserves every XIASS-owned sibling key.
 			if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{UpstreamModelMetadataExtraKey: snapshot}); err != nil {
@@ -472,48 +380,7 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 			})
 		}
 	}
-	if originalAccount != nil {
-		*originalAccount = *account
-	}
 	return catalog, nil
-}
-
-func (s *AccountTestService) prepareAntigravityCapabilitySync(ctx context.Context, account *Account) (*Account, string, string, error) {
-	if account.RequestProxy != nil {
-		return nil, "", "", newUpstreamModelSyncConfigError("Antigravity capability sync requires the account proxy; retry the operation", nil)
-	}
-	account = snapshotOAuthRefreshAccount(account)
-	accessToken, err := s.antigravityModelCatalogAccessToken(ctx, account)
-	if err != nil {
-		return nil, "", "", err
-	}
-	if accessToken != strings.TrimSpace(account.GetCredential("access_token")) {
-		// The provider can rotate credentials before returning. Start the catalog
-		// attempt from the persisted state, never from an unverified cached token.
-		if s.accountRepo == nil || account.ID <= 0 {
-			return nil, "", "", newUpstreamModelSyncConfigError("Antigravity credentials changed during model capability sync; retry the operation", nil)
-		}
-		fresh, readErr := s.accountRepo.GetByID(ctx, account.ID)
-		if readErr != nil || fresh == nil || fresh.ID != account.ID || fresh.Platform != PlatformAntigravity ||
-			fresh.Type != AccountTypeOAuth || fresh.RequestProxy != nil || accessToken != strings.TrimSpace(fresh.GetCredential("access_token")) {
-			return nil, "", "", newUpstreamModelSyncConfigError("Antigravity credentials changed during model capability sync; retry the operation", readErr)
-		}
-		account = snapshotOAuthRefreshAccount(fresh)
-	}
-	if account.ProxyID != nil {
-		revision := antigravityOAuthProxyUpdatedAt(account)
-		if revision == nil || revision.IsZero() {
-			return nil, "", "", newUpstreamModelSyncConfigError("Antigravity proxy identity is unavailable; retry the operation", nil)
-		}
-	}
-	projectID, err := s.antigravityModelCatalogProjectID(ctx, account, accessToken)
-	if err != nil {
-		return nil, "", "", err
-	}
-	if projectID != strings.TrimSpace(account.GetCredential("project_id")) {
-		return nil, "", "", newUpstreamModelSyncConfigError("Account changed during model capability sync; retry the operation", nil)
-	}
-	return account, accessToken, projectID, nil
 }
 
 func publicAntigravityModelMetadata(metadata map[string]UpstreamModelMetadata) map[string]UpstreamModelMetadata {
@@ -868,21 +735,13 @@ func matchModelsDevProvider(registry map[string]modelsDevProvider, accountBaseUR
 		return best, true
 	}
 
-	// Some registry entries omit api. Restrict ID fallback to first-party hosts.
-	providerID := ""
-	if strings.TrimRight(accountURL.Path, "/") == "" {
-		switch accountURL.Hostname() {
-		case "api.openai.com":
-			providerID = "openai"
-		case "ollama.com", "www.ollama.com":
-			providerID = "ollama-cloud"
-		}
-	}
-	if providerID != "" {
-		provider, found := registry[providerID]
+	// Some registry entries omit api. Only the exact first-party OpenAI host may
+	// use the provider ID fallback; custom compatible hosts never inherit it.
+	if accountURL.Hostname() == "api.openai.com" && strings.TrimRight(accountURL.Path, "/") == "" {
+		provider, found := registry["openai"]
 		if found && len(provider.Models) > 0 {
 			if strings.TrimSpace(provider.ID) == "" {
-				provider.ID = providerID
+				provider.ID = "openai"
 			}
 			return provider, true
 		}

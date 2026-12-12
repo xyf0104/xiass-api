@@ -147,7 +147,7 @@ func (m *ConfigManager) apply(input ApplyConfig, persistBackup bool) (ApplyResul
 			return err
 		}
 		nativeModels := readNativeModelDescriptors(filepath.Join(filepath.Dir(m.ConfigPath), "models_cache.json"))
-		catalogData, err := buildModelCatalogJSON(normalized.Model, normalized.ModelCatalogModels, normalized.ModelCatalogDescriptors, nativeModels)
+		catalogData, err := buildModelCatalogJSON(normalized.BaseURL, normalized.Model, normalized.ModelCatalogModels, normalized.ModelCatalogDescriptors, nativeModels)
 		if err != nil {
 			return fmt.Errorf("prepare local model catalog: %w", err)
 		}

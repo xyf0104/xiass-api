@@ -984,22 +984,6 @@ func TestOpenAIWSRawPayloadHasToolCallOutput(t *testing.T) {
 		payload := []byte(`{"input":[{"type":"input_text","text":"hello"}]}`)
 		require.False(t, openAIWSRawPayloadHasToolCallOutput(payload))
 	})
-
-	t.Run("standalone_named_delegation_output_ignored", func(t *testing.T) {
-		t.Parallel()
-		payload := []byte(`{"input":[{"type":"function_call_output","name":"create_thread","output":"delegated"}]}`)
-		require.False(t, openAIWSRawPayloadHasToolCallOutput(payload))
-		items := []json.RawMessage{
-			json.RawMessage(`{"type":"function_call_output","name":"create_thread","output":"delegated"}`),
-		}
-		require.False(t, openAIWSRawItemsHasFunctionCallOutput(items))
-		pairedItems := []json.RawMessage{
-			json.RawMessage(`{"type":"function_call_output","name":"create_thread","output":"delegated"}`),
-			json.RawMessage(`{"type":"function_call","call_id":"call_1","name":"exec","arguments":"{}"}`),
-			json.RawMessage(`{"type":"function_call_output","call_id":"call_1","output":"ok"}`),
-		}
-		require.True(t, openAIWSRawItemsHaveToolCallContextForOutputs(pairedItems))
-	})
 }
 
 func TestSetOpenAIWSPayloadInputSequence(t *testing.T) {
@@ -1160,58 +1144,4 @@ func TestOpenAIWSReplayStateBuildAllocationBounded(t *testing.T) {
 	const maxAllocatedBytes = 32 * 1024 * 1024
 	allocated := after.TotalAlloc - before.TotalAlloc
 	require.Lessf(t, allocated, uint64(maxAllocatedBytes), "replay state allocated %d bytes; immutable body sharing likely regressed", allocated)
-}
-
-func TestOpenAIWSReplaySequenceSharesBodies(t *testing.T) {
-	t.Parallel()
-
-	t.Run("extract_shares_payload_backing_array", func(t *testing.T) {
-		payload := []byte(`{"input":[{"type":"input_text","text":"hello"},{"type":"input_text","text":"world"}]}`)
-		items, exists, err := openAIWSExtractNormalizedInputSequence(payload)
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.Len(t, items, 2)
-		for _, item := range items {
-			start := bytes.Index(payload, []byte(item))
-			require.GreaterOrEqual(t, start, 0)
-			require.Same(t, &payload[start], &item[0], "extract 应零拷贝共享 payload 底层数组")
-		}
-	})
-
-	t.Run("build_transfers_current_items_ownership", func(t *testing.T) {
-		payload := []byte(`{"input":[{"type":"input_text","text":"hello"}]}`)
-		items, exists, err := buildOpenAIWSReplayInputSequence(nil, false, payload, false)
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.Len(t, items, 1)
-		start := bytes.Index(payload, []byte(items[0]))
-		require.GreaterOrEqual(t, start, 0)
-		require.Same(t, &payload[start], &items[0][0])
-	})
-
-	t.Run("build_merge_shares_history_bodies", func(t *testing.T) {
-		history := []json.RawMessage{json.RawMessage(`{"type":"input_text","text":"hello"}`)}
-		items, exists, err := buildOpenAIWSReplayInputSequence(
-			history,
-			true,
-			[]byte(`{"previous_response_id":"resp_1","input":[{"type":"input_text","text":"world"}]}`),
-			true,
-		)
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.Len(t, items, 2)
-		require.Same(t, &history[0][0], &items[0][0], "历史正文应共享而非深拷贝")
-	})
-
-	t.Run("build_prefix_hit_transfers_current_items", func(t *testing.T) {
-		history := []json.RawMessage{json.RawMessage(`{"type":"input_text","text":"hello"}`)}
-		payload := []byte(`{"previous_response_id":"resp_1","input":[{"type":"input_text","text":"hello"},{"type":"input_text","text":"world"}]}`)
-		items, exists, err := buildOpenAIWSReplayInputSequence(history, true, payload, true)
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.Len(t, items, 2)
-		start := bytes.Index(payload, []byte(items[1]))
-		require.GreaterOrEqual(t, start, 0)
-		require.Same(t, &payload[start], &items[1][0], "prefix 命中应转移当前 items 所有权并共享 payload 底层数组")
-	})
 }

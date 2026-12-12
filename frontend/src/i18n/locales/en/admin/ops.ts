@@ -343,21 +343,6 @@ export default {
         phase: 'Phase',
         status: 'Status',
         message: 'Message',
-        upstreamStatus: 'Upstream Status',
-        rootCause: 'Root Cause',
-        diagnosticPayloads: 'Diagnostic Details',
-        reportedHeaders: {
-          title: 'Reported Request Headers',
-          hint: 'Headers reported by the upstream for diagnosis',
-          copy: 'Copy',
-          copied: 'Header copied'
-        },
-        payloads: {
-          client: 'Client Response',
-          upstream_message: 'Upstream Message',
-          upstream_detail: 'Upstream Detail',
-          upstream_events: 'Upstream Events'
-        },
         basicInfo: 'Basic Info',
         platform: 'Platform',
         model: 'Model',

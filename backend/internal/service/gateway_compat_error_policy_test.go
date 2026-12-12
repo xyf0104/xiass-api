@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -30,16 +29,13 @@ func (r *compatErrorPolicyAccountRepo) SetModelRateLimit(_ context.Context, _ in
 
 func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		status           int
-		credentials      map[string]any
-		wantError        int
-		wantTemp         int
-		wantModelTemp    int
-		wantFailover     bool
-		wantClientStatus int
-		wantClientBody   string
-		rejectClientBody string
+		name          string
+		status        int
+		credentials   map[string]any
+		wantError     int
+		wantTemp      int
+		wantModelTemp int
+		wantFailover  bool
 	}{
 		{
 			name: "custom gone", status: http.StatusGone,
@@ -73,26 +69,15 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 			},
 			wantModelTemp: 1, wantFailover: true,
 		},
-		{
-			name: "unconfigured gone", status: http.StatusGone,
-			wantClientStatus: http.StatusBadGateway,
-			wantClientBody:   "Upstream request failed",
-			rejectClientBody: "Service moved",
-		},
+		{name: "unconfigured gone", status: http.StatusGone},
 		{
 			name: "excluded custom code", status: http.StatusGone,
 			credentials: map[string]any{
 				"custom_error_codes_enabled": true,
 				"custom_error_codes":         []any{float64(http.StatusNotFound)},
 			},
-			wantClientStatus: http.StatusBadGateway,
-			wantClientBody:   "Upstream request failed",
-			rejectClientBody: "Service moved",
 		},
 		{name: "request error", status: http.StatusBadRequest},
-		{name: "not found keeps request-level status", status: http.StatusNotFound},
-		{name: "payload too large keeps request-level status", status: http.StatusRequestEntityTooLarge},
-		{name: "unprocessable keeps request-level status", status: http.StatusUnprocessableEntity},
 		{name: "default server failover", status: http.StatusInternalServerError, wantFailover: true},
 	} {
 		for _, chat := range []bool{false, true} {
@@ -144,76 +129,11 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 						require.Empty(t, rec.Body.String())
 					} else {
 						require.NotErrorAs(t, err, &failoverErr)
-						wantStatus := tc.wantClientStatus
-						if wantStatus == 0 {
-							wantStatus = tc.status
-						}
-						wantBody := tc.wantClientBody
-						if wantBody == "" {
-							wantBody = "Service moved"
-						}
-						require.Equal(t, wantStatus, rec.Code)
-						require.Contains(t, rec.Body.String(), wantBody)
-						if tc.rejectClientBody != "" {
-							require.NotContains(t, rec.Body.String(), tc.rejectClientBody)
-						}
-						require.Equal(t, tc.status, c.GetInt(OpsUpstreamStatusCodeKey),
-							"ops must keep the original upstream status")
-						events, ok := c.Get(OpsUpstreamErrorsKey)
-						require.True(t, ok)
-						opsEvents, ok := events.([]*OpsUpstreamErrorEvent)
-						require.True(t, ok)
-						require.NotEmpty(t, opsEvents)
-						require.Equal(t, "http_error", opsEvents[len(opsEvents)-1].Kind)
-						require.Equal(t, tc.status, opsEvents[len(opsEvents)-1].UpstreamStatusCode)
+						require.Equal(t, tc.status, rec.Code)
+						require.Contains(t, rec.Body.String(), "Service moved")
 					}
 				})
 			}
 		}
-	}
-}
-
-func TestAnthropicCompatNonFailoverErrorAppliesPassthroughRule(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for _, chat := range []bool{false, true} {
-		name := "responses"
-		path := "/v1/responses"
-		body := `{"model":"claude-sonnet-4-5","input":"hello"}`
-		if chat {
-			name = "chat_completions"
-			path = "/v1/chat/completions"
-			body = `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}]}`
-		}
-		t.Run(name, func(t *testing.T) {
-			account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey,
-				Credentials: map[string]any{"api_key": "fixture-key"}}
-			upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
-				StatusCode: http.StatusGone, Header: http.Header{},
-				Body: io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"invalid_request_error","message":"Service moved to https://migrated.example"}}`)),
-			}}
-			svc := &GatewayService{
-				cfg: &config.Config{}, httpUpstream: upstream,
-				rateLimitService: NewRateLimitService(&rateLimitAccountRepoStub{}, nil, &config.Config{}, nil, nil),
-			}
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-			rules := &ErrorPassthroughService{}
-			rules.setLocalCache([]*model.ErrorPassthroughRule{
-				newNonFailoverPassthroughRule(http.StatusGone, "Service moved", http.StatusServiceUnavailable, "Upstream account retired"),
-			})
-			BindErrorPassthroughService(c, rules)
-
-			var err error
-			if chat {
-				_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, []byte(body), nil)
-			} else {
-				_, err = svc.ForwardAsResponses(context.Background(), c, account, []byte(body), nil)
-			}
-			require.Error(t, err)
-			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
-			require.Contains(t, rec.Body.String(), "Upstream account retired")
-			require.NotContains(t, rec.Body.String(), "migrated.example")
-		})
 	}
 }

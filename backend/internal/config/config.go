@@ -63,64 +63,47 @@ const (
 // 可通过 gateway.upstream_response_read_max_bytes 配置项覆盖。
 const DefaultUpstreamResponseReadMaxBytes int64 = 128 * 1024 * 1024
 
-const DefaultModelsListReadMaxBytes int64 = 8 * 1024 * 1024
-
 type Config struct {
-	Server                        ServerConfig                  `mapstructure:"server"`
-	Log                           LogConfig                     `mapstructure:"log"`
-	CORS                          CORSConfig                    `mapstructure:"cors"`
-	Security                      SecurityConfig                `mapstructure:"security"`
-	Billing                       BillingConfig                 `mapstructure:"billing"`
-	Turnstile                     TurnstileConfig               `mapstructure:"turnstile"`
-	Database                      DatabaseConfig                `mapstructure:"database"`
-	Redis                         RedisConfig                   `mapstructure:"redis"`
-	Ops                           OpsConfig                     `mapstructure:"ops"`
-	JWT                           JWTConfig                     `mapstructure:"jwt"`
-	Totp                          TotpConfig                    `mapstructure:"totp"`
-	WebAuthn                      WebAuthnConfig                `mapstructure:"webauthn"`
-	LinuxDo                       LinuxDoConnectConfig          `mapstructure:"linuxdo_connect"`
-	WeChat                        WeChatConnectConfig           `mapstructure:"wechat_connect"`
-	OIDC                          OIDCConnectConfig             `mapstructure:"oidc_connect"`
-	DingTalk                      DingTalkConnectConfig         `mapstructure:"dingtalk_connect"`
-	GitHubOAuth                   EmailOAuthProviderConfig      `mapstructure:"github_oauth"`
-	GoogleOAuth                   EmailOAuthProviderConfig      `mapstructure:"google_oauth"`
-	Default                       DefaultConfig                 `mapstructure:"default"`
-	RateLimit                     RateLimitConfig               `mapstructure:"rate_limit"`
-	Pricing                       PricingConfig                 `mapstructure:"pricing"`
-	Gateway                       GatewayConfig                 `mapstructure:"gateway"`
-	APIKeyAuth                    APIKeyAuthCacheConfig         `mapstructure:"api_key_auth_cache"`
-	APIKeyCreate                  APIKeyCreateConfig            `mapstructure:"api_key_create"`
-	SubscriptionCache             SubscriptionCacheConfig       `mapstructure:"subscription_cache"`
-	SubscriptionMaintenance       SubscriptionMaintenanceConfig `mapstructure:"subscription_maintenance"`
-	Dashboard                     DashboardCacheConfig          `mapstructure:"dashboard_cache"`
-	DashboardAgg                  DashboardAggregationConfig    `mapstructure:"dashboard_aggregation"`
-	UsageCleanup                  UsageCleanupConfig            `mapstructure:"usage_cleanup"`
-	InactiveUserCleanup           InactiveUserCleanupConfig     `mapstructure:"inactive_user_cleanup"`
-	Concurrency                   ConcurrencyConfig             `mapstructure:"concurrency"`
-	TokenRefresh                  TokenRefreshConfig            `mapstructure:"token_refresh"`
-	SimpleMode                    SimpleModeConfig              `mapstructure:"simple_mode" yaml:"simple_mode"`
-	SimpleModeKeyRateLimitEnabled bool                          `mapstructure:"simple_mode_key_rate_limit_enabled" yaml:"simple_mode_key_rate_limit_enabled"`
-	RunMode                       string                        `mapstructure:"run_mode" yaml:"run_mode"`
-	Timezone                      string                        `mapstructure:"timezone"` // e.g. "Asia/Shanghai", "UTC"
-	Gemini                        GeminiConfig                  `mapstructure:"gemini"`
-	Update                        UpdateConfig                  `mapstructure:"update"`
-	Idempotency                   IdempotencyConfig             `mapstructure:"idempotency"`
-	BatchImage                    BatchImageConfig              `mapstructure:"batch_image"`
-	ImageStorage                  ImageStorageConfig            `mapstructure:"image_storage"`
-	Plugins                       PluginConfig                  `mapstructure:"plugins"`
-}
-
-type SimpleModeConfig struct {
-	AutoCreateDefaultGroups bool `mapstructure:"auto_create_default_groups" yaml:"auto_create_default_groups"`
-	GroupIsolation          bool `mapstructure:"group_isolation" yaml:"group_isolation"`
-}
-
-func (c *Config) UsesSharedSimpleModePool() bool {
-	return c != nil && c.RunMode == RunModeSimple && !c.SimpleMode.GroupIsolation
-}
-
-func (c *Config) SimpleModeGroupIsolationEnabled() bool {
-	return c != nil && c.RunMode == RunModeSimple && c.SimpleMode.GroupIsolation
+	Server                  ServerConfig                  `mapstructure:"server"`
+	Log                     LogConfig                     `mapstructure:"log"`
+	CORS                    CORSConfig                    `mapstructure:"cors"`
+	Security                SecurityConfig                `mapstructure:"security"`
+	Billing                 BillingConfig                 `mapstructure:"billing"`
+	Turnstile               TurnstileConfig               `mapstructure:"turnstile"`
+	Database                DatabaseConfig                `mapstructure:"database"`
+	Redis                   RedisConfig                   `mapstructure:"redis"`
+	Ops                     OpsConfig                     `mapstructure:"ops"`
+	JWT                     JWTConfig                     `mapstructure:"jwt"`
+	Totp                    TotpConfig                    `mapstructure:"totp"`
+	WebAuthn                WebAuthnConfig                `mapstructure:"webauthn"`
+	LinuxDo                 LinuxDoConnectConfig          `mapstructure:"linuxdo_connect"`
+	WeChat                  WeChatConnectConfig           `mapstructure:"wechat_connect"`
+	OIDC                    OIDCConnectConfig             `mapstructure:"oidc_connect"`
+	DingTalk                DingTalkConnectConfig         `mapstructure:"dingtalk_connect"`
+	GitHubOAuth             EmailOAuthProviderConfig      `mapstructure:"github_oauth"`
+	GoogleOAuth             EmailOAuthProviderConfig      `mapstructure:"google_oauth"`
+	Default                 DefaultConfig                 `mapstructure:"default"`
+	RateLimit               RateLimitConfig               `mapstructure:"rate_limit"`
+	Pricing                 PricingConfig                 `mapstructure:"pricing"`
+	Gateway                 GatewayConfig                 `mapstructure:"gateway"`
+	APIKeyAuth              APIKeyAuthCacheConfig         `mapstructure:"api_key_auth_cache"`
+	APIKeyCreate            APIKeyCreateConfig            `mapstructure:"api_key_create"`
+	SubscriptionCache       SubscriptionCacheConfig       `mapstructure:"subscription_cache"`
+	SubscriptionMaintenance SubscriptionMaintenanceConfig `mapstructure:"subscription_maintenance"`
+	Dashboard               DashboardCacheConfig          `mapstructure:"dashboard_cache"`
+	DashboardAgg            DashboardAggregationConfig    `mapstructure:"dashboard_aggregation"`
+	UsageCleanup            UsageCleanupConfig            `mapstructure:"usage_cleanup"`
+	InactiveUserCleanup     InactiveUserCleanupConfig     `mapstructure:"inactive_user_cleanup"`
+	Concurrency             ConcurrencyConfig             `mapstructure:"concurrency"`
+	TokenRefresh            TokenRefreshConfig            `mapstructure:"token_refresh"`
+	RunMode                 string                        `mapstructure:"run_mode" yaml:"run_mode"`
+	Timezone                string                        `mapstructure:"timezone"` // e.g. "Asia/Shanghai", "UTC"
+	Gemini                  GeminiConfig                  `mapstructure:"gemini"`
+	Update                  UpdateConfig                  `mapstructure:"update"`
+	Idempotency             IdempotencyConfig             `mapstructure:"idempotency"`
+	BatchImage              BatchImageConfig              `mapstructure:"batch_image"`
+	ImageStorage            ImageStorageConfig            `mapstructure:"image_storage"`
+	Plugins                 PluginConfig                  `mapstructure:"plugins"`
 }
 
 // PluginConfig controls administrator-uploaded local process plugins. XIASS
@@ -928,19 +911,7 @@ type BillingConfig struct {
 	UserPlatformQuotaCacheTTLSeconds int `mapstructure:"user_platform_quota_cache_ttl_seconds"`
 	// UserPlatformQuotaSentinelTTLSeconds sentinel(无 limit 占位)entry 的 TTL,
 	// 显著短于 quota cache 默认 86400s 以控 Redis 内存;默认 3600=1h。
-	UserPlatformQuotaSentinelTTLSeconds int                       `mapstructure:"user_platform_quota_sentinel_ttl_seconds"`
-	InflightReservation                 InflightReservationConfig `mapstructure:"inflight_reservation"`
-}
-
-// InflightReservationConfig controls the estimated balance held for in-flight requests.
-type InflightReservationConfig struct {
-	Enabled              bool    `mapstructure:"enabled"`
-	TTLSeconds           int     `mapstructure:"ttl_seconds"`
-	DefaultMaxTokens     int     `mapstructure:"default_max_tokens"`
-	MaxOutputTokens      int     `mapstructure:"max_output_tokens"`
-	MaxInputTokens       int     `mapstructure:"max_input_tokens"`
-	MaxReservationUSD    float64 `mapstructure:"max_reservation_usd"`
-	FailClosedOnUnpriced bool    `mapstructure:"fail_closed_on_unpriced"`
+	UserPlatformQuotaSentinelTTLSeconds int `mapstructure:"user_platform_quota_sentinel_ttl_seconds"`
 }
 
 type CircuitBreakerConfig struct {
@@ -988,8 +959,6 @@ type GatewayConfig struct {
 	OpenAIHighEffortFirstOutputTimeoutSeconds int `mapstructure:"openai_high_effort_first_output_timeout_seconds"`
 	// 请求体最大字节数，用于网关请求体大小限制
 	MaxBodySize int64 `mapstructure:"max_body_size"`
-	// RequestBodyMemoryBudgetBytes caps concurrently buffered inbound request bodies.
-	RequestBodyMemoryBudgetBytes int64 `mapstructure:"request_body_memory_budget_bytes"`
 	// TextMaxBodySize limits endpoints that cannot carry inline image/video payloads.
 	TextMaxBodySize int64 `mapstructure:"text_max_body_size"`
 	// 非流式上游响应体读取上限（字节），用于防止无界读取导致内存放大
@@ -998,8 +967,6 @@ type GatewayConfig struct {
 	ProxyProbeResponseReadMaxBytes int64 `mapstructure:"proxy_probe_response_read_max_bytes"`
 	// Gemini 上游响应头调试日志开关（默认关闭，避免高频日志开销）
 	GeminiDebugResponseHeaders bool `mapstructure:"gemini_debug_response_headers"`
-	// GeminiCachedContentMaxTTLSeconds limits the lifetime of a managed Gemini cached content item.
-	GeminiCachedContentMaxTTLSeconds int `mapstructure:"gemini_cached_content_max_ttl_seconds"`
 	// ConnectionPoolIsolation: 上游连接池隔离策略（proxy/account/account_proxy）
 	ConnectionPoolIsolation string `mapstructure:"connection_pool_isolation"`
 	// ForceCodexCLI: 强制将 OpenAI `/v1/responses` 请求按 Codex CLI 处理。
@@ -1085,18 +1052,12 @@ type GatewayConfig struct {
 	// ImageNonstreamKeepaliveInterval: 图片非流式 JSON keepalive 间隔（秒），0表示禁用
 	ImageNonstreamKeepaliveInterval int `mapstructure:"image_nonstream_keepalive_interval"`
 	// MaxLineSize: 上游 SSE 单行最大字节数（0使用默认值）
-	MaxLineSize      int   `mapstructure:"max_line_size"`
-	SSEQueueMaxBytes int64 `mapstructure:"sse_queue_max_bytes"`
-	SSEEventMaxBytes int64 `mapstructure:"sse_event_max_bytes"`
-	SSEEventMaxLines int   `mapstructure:"sse_event_max_lines"`
+	MaxLineSize int `mapstructure:"max_line_size"`
 
 	// 是否记录上游错误响应体摘要（避免输出请求内容）
 	LogUpstreamErrorBody bool `mapstructure:"log_upstream_error_body"`
 	// 上游错误响应体记录最大字节数（超过会截断）
 	LogUpstreamErrorBodyMaxBytes int `mapstructure:"log_upstream_error_body_max_bytes"`
-	// RetryAfterMaxSeconds 限制下发给客户端的 Retry-After 秒数（默认 300）：
-	// 上游或账号池给出的恢复时间可能长达数小时，客户端按原值冷却会长时间挂起。
-	RetryAfterMaxSeconds int `mapstructure:"retry_after_max_seconds"`
 
 	// API-key 账号在客户端未提供 anthropic-beta 时，是否按需自动补齐（默认关闭以保持兼容）
 	InjectBetaForAPIKey bool `mapstructure:"inject_beta_for_apikey"`
@@ -1107,11 +1068,8 @@ type GatewayConfig struct {
 	// 账户切换最大次数（遇到上游错误时切换到其他账户的次数上限）
 	MaxAccountSwitches int `mapstructure:"max_account_switches"`
 	// Gemini 账户切换最大次数（Gemini 平台单独配置，因 API 限制更严格）
-	MaxAccountSwitchesGemini    int `mapstructure:"max_account_switches_gemini"`
-	MaxSameAccountRetriesGemini int `mapstructure:"max_same_account_retries_gemini"`
+	MaxAccountSwitchesGemini int `mapstructure:"max_account_switches_gemini"`
 
-	// Let the upstream decide whether to stream thought summaries on Antigravity Gemini compatibility requests.
-	AntigravityGeminiOmitIncludeThoughts bool `mapstructure:"antigravity_gemini_omit_include_thoughts"`
 	// Antigravity 429 fallback 限流时间（分钟），解析重置时间失败时使用
 	AntigravityFallbackCooldownMinutes int `mapstructure:"antigravity_fallback_cooldown_minutes"`
 
@@ -1127,12 +1085,7 @@ type GatewayConfig struct {
 	// UserGroupRateCacheTTLSeconds: 用户分组倍率热路径缓存 TTL（秒）
 	UserGroupRateCacheTTLSeconds int `mapstructure:"user_group_rate_cache_ttl_seconds"`
 	// ModelsListCacheTTLSeconds: /v1/models 模型列表短缓存 TTL（秒）
-	ModelsListCacheTTLSeconds int   `mapstructure:"models_list_cache_ttl_seconds"`
-	ModelsListReadMaxBytes    int64 `mapstructure:"models_list_read_max_bytes"`
-
-	// UpstreamGzipRequestHosts: 需要 gzip 压缩上游请求体的主机名白名单（默认空=关闭）。
-	// 仅对可重放的 application/json 请求体生效；用于只接受 gzip 编码的上游（如 opencode.ai）。
-	UpstreamGzipRequestHosts []string `mapstructure:"upstream_gzip_request_hosts"`
+	ModelsListCacheTTLSeconds int `mapstructure:"models_list_cache_ttl_seconds"`
 
 	// UserMessageQueue: 用户消息串行队列配置
 	// 对 role:"user" 的真实用户消息实施账号级串行化 + RPM 自适应延迟
@@ -1192,17 +1145,15 @@ type GatewayOpenAIHTTP2Config struct {
 }
 
 // GatewayOpenAIProxyStreamCircuitConfig controls the bounded, in-process
-// account+proxy circuit used for incomplete OpenAI Responses SSE streams.
-// Entries are scoped to the account that owned the stream, so one account
-// cannot quarantine other accounts that share the same egress proxy.
+// proxy-ID circuit used for incomplete OpenAI Responses SSE streams.
 type GatewayOpenAIProxyStreamCircuitConfig struct {
-	// Disabled: 完全关闭账号+代理断流熔断（默认开启）。
+	// Disabled: 完全关闭代理断流熔断（默认开启）。
 	Disabled bool `mapstructure:"disabled"`
-	// FailureThreshold: 统计窗口内多少次断流后隔离该账号在该代理上的熔断项。
+	// FailureThreshold: 统计窗口内多少次断流后隔离代理。
 	FailureThreshold int `mapstructure:"failure_threshold"`
 	// WindowSeconds: 断流统计窗口（秒）。
 	WindowSeconds int `mapstructure:"window_seconds"`
-	// TTLSeconds: 熔断项隔离持续时间（秒）。
+	// TTLSeconds: 代理隔离持续时间（秒）。
 	TTLSeconds int `mapstructure:"ttl_seconds"`
 }
 
@@ -1310,9 +1261,7 @@ type GatewayOpenAIWSConfig struct {
 	ClientReadLimitBytes int64 `mapstructure:"client_read_limit_bytes"`
 	// HTTPBridgeEnabled: 首包过大时，保持客户端 WS，改用 HTTP Responses 上游。
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
-	// HTTPBridgeThresholdBytes caps the first-message size from which a WebSocket session is
-	// bridged to HTTP. Zero (the default) follows the limit announced by the upstream handshake
-	// (x-codex-websocket-max-message-bytes) and falls back to 15 MiB until one is known.
+	// HTTPBridgeThresholdBytes: 触发 HTTP bridge 的入站 WS payload 阈值。
 	HTTPBridgeThresholdBytes int64 `mapstructure:"http_bridge_threshold_bytes"`
 
 	// Feature 开关：v2 优先于 v1
@@ -1877,17 +1826,6 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		return nil, fmt.Errorf("bind ENABLE_SERVER_TIMING: %w", err)
 	}
 
-	// []string 无法被 mapstructure 从环境变量字符串直接反序列化，这里显式解析逗号分隔的主机白名单。
-	if raw, ok := os.LookupEnv("GATEWAY_UPSTREAM_GZIP_REQUEST_HOSTS"); ok {
-		hosts := make([]string, 0, 4)
-		for _, host := range strings.Split(raw, ",") {
-			if host = strings.TrimSpace(host); host != "" {
-				hosts = append(hosts, host)
-			}
-		}
-		viper.Set("gateway.upstream_gzip_request_hosts", hosts)
-	}
-
 	// 默认值
 	setDefaults()
 
@@ -2094,9 +2032,6 @@ func configureConfigSource(setConfigFile, addConfigPath func(string)) {
 
 func setDefaults() {
 	viper.SetDefault("run_mode", RunModeStandard)
-	viper.SetDefault("simple_mode.auto_create_default_groups", true)
-	viper.SetDefault("simple_mode.group_isolation", false)
-	viper.SetDefault("simple_mode_key_rate_limit_enabled", false)
 
 	// Server
 	viper.SetDefault("server.host", "0.0.0.0")
@@ -2152,15 +2087,10 @@ func setDefaults() {
 		"api.openai.com",
 		"api.anthropic.com",
 		"api.kimi.com",
-		"api.kimi.ai",
 		"api.moonshot.ai",
 		"api.moonshot.cn",
 		"open.bigmodel.cn",
 		"api.minimaxi.com",
-		"api.minimax.io",
-		"opencode.ai",
-		"ollama.com",
-		"www.ollama.com",
 		"generativelanguage.googleapis.com",
 		"cloudcode-pa.googleapis.com",
 		"*.openai.azure.com",
@@ -2190,13 +2120,6 @@ func setDefaults() {
 	viper.SetDefault("billing.minimum_balance_reserve", 0.000001)
 	viper.SetDefault("billing.user_platform_quota_cache_ttl_seconds", 86400)
 	viper.SetDefault("billing.user_platform_quota_sentinel_ttl_seconds", 3600)
-	viper.SetDefault("billing.inflight_reservation.enabled", false)
-	viper.SetDefault("billing.inflight_reservation.ttl_seconds", 900)
-	viper.SetDefault("billing.inflight_reservation.default_max_tokens", 8192)
-	viper.SetDefault("billing.inflight_reservation.max_output_tokens", 128000)
-	viper.SetDefault("billing.inflight_reservation.max_input_tokens", 200000)
-	viper.SetDefault("billing.inflight_reservation.max_reservation_usd", 0)
-	viper.SetDefault("billing.inflight_reservation.fail_closed_on_unpriced", false)
 
 	// Turnstile
 	viper.SetDefault("turnstile.required", false)
@@ -2489,16 +2412,12 @@ func setDefaults() {
 	viper.SetDefault("idempotency.cleanup_batch_size", 500)
 
 	// Gateway
-	viper.SetDefault("gateway.upstream_gzip_request_hosts", []string{})
 	viper.SetDefault("gateway.response_header_timeout", 600) // 600秒(10分钟)等待上游响应头，LLM高负载时可能排队较久
-	viper.SetDefault("gateway.gemini_cached_content_max_ttl_seconds", 86400)
-	viper.SetDefault("gateway.max_same_account_retries_gemini", 4)
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
-	viper.SetDefault("gateway.retry_after_max_seconds", 300)
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)
 	viper.SetDefault("gateway.failover_on_400", false)
 	viper.SetDefault("gateway.max_account_switches", 10)
@@ -2545,7 +2464,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.prewarm_generate_enabled", false)
 	viper.SetDefault("gateway.openai_ws.client_read_limit_bytes", 64*1024*1024)
 	viper.SetDefault("gateway.openai_ws.http_bridge_enabled", true)
-	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 0)
+	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 15*1024*1024)
 	viper.SetDefault("gateway.openai_ws.responses_websockets", false)
 	viper.SetDefault("gateway.openai_ws.responses_websockets_v2", true)
 	viper.SetDefault("gateway.openai_ws.max_conns_per_account", 128)
@@ -2600,17 +2519,11 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.overflow_mode", ImageConcurrencyOverflowModeReject)
 	viper.SetDefault("gateway.image_concurrency.wait_timeout_seconds", 30)
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
-	viper.SetDefault("gateway.antigravity_gemini_omit_include_thoughts", false)
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))
-	viper.SetDefault("gateway.request_body_memory_budget_bytes", int64(1024*1024*1024))
 	viper.SetDefault("gateway.text_max_body_size", int64(32*1024*1024))
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
-	viper.SetDefault("gateway.models_list_read_max_bytes", DefaultModelsListReadMaxBytes)
-	viper.SetDefault("gateway.sse_queue_max_bytes", int64(8*1024*1024))
-	viper.SetDefault("gateway.sse_event_max_bytes", int64(0))
-	viper.SetDefault("gateway.sse_event_max_lines", 4096)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))
 	viper.SetDefault("gateway.gemini_debug_response_headers", false)
 	viper.SetDefault("gateway.connection_pool_isolation", ConnectionPoolIsolationAccountProxy)
@@ -3203,11 +3116,6 @@ func (c *Config) Validate() error {
 	if c.Billing.MinimumBalanceReserve < 0 {
 		return fmt.Errorf("billing.minimum_balance_reserve must be non-negative")
 	}
-	if c.Billing.InflightReservation.TTLSeconds < 0 || c.Billing.InflightReservation.DefaultMaxTokens < 0 ||
-		c.Billing.InflightReservation.MaxOutputTokens < 0 || c.Billing.InflightReservation.MaxInputTokens < 0 ||
-		c.Billing.InflightReservation.MaxReservationUSD < 0 {
-		return fmt.Errorf("billing.inflight_reservation values must be non-negative")
-	}
 	if c.Database.MaxOpenConns <= 0 {
 		return fmt.Errorf("database.max_open_conns must be positive")
 	}
@@ -3454,9 +3362,6 @@ func (c *Config) Validate() error {
 	if c.Gateway.MaxBodySize <= 0 {
 		return fmt.Errorf("gateway.max_body_size must be positive")
 	}
-	if c.Gateway.RequestBodyMemoryBudgetBytes <= 0 {
-		return fmt.Errorf("gateway.request_body_memory_budget_bytes must be positive")
-	}
 	if c.Gateway.TextMaxBodySize <= 0 || c.Gateway.TextMaxBodySize > c.Gateway.MaxBodySize {
 		return fmt.Errorf("gateway.text_max_body_size must be positive and no greater than gateway.max_body_size")
 	}
@@ -3629,6 +3534,9 @@ func (c *Config) Validate() error {
 	if c.Gateway.OpenAIWS.HTTPBridgeThresholdBytes < 0 {
 		return fmt.Errorf("gateway.openai_ws.http_bridge_threshold_bytes must be non-negative")
 	}
+	if c.Gateway.OpenAIWS.HTTPBridgeEnabled && c.Gateway.OpenAIWS.HTTPBridgeThresholdBytes == 0 {
+		return fmt.Errorf("gateway.openai_ws.http_bridge_threshold_bytes must be positive when http_bridge_enabled is true")
+	}
 	if c.Gateway.OpenAIWS.FallbackCooldownSeconds < 0 {
 		return fmt.Errorf("gateway.openai_ws.fallback_cooldown_seconds must be non-negative")
 	}
@@ -3792,15 +3700,6 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.ModelsListCacheTTLSeconds < 10 || c.Gateway.ModelsListCacheTTLSeconds > 30 {
 		return fmt.Errorf("gateway.models_list_cache_ttl_seconds must be between 10-30")
-	}
-	if c.Gateway.ModelsListReadMaxBytes <= 0 {
-		return fmt.Errorf("gateway.models_list_read_max_bytes must be positive")
-	}
-	if c.Gateway.MaxSameAccountRetriesGemini < 0 || c.Gateway.MaxSameAccountRetriesGemini > 10 {
-		return fmt.Errorf("gateway.max_same_account_retries_gemini must be between 0-10")
-	}
-	if c.Gateway.SSEQueueMaxBytes < 0 || c.Gateway.SSEEventMaxBytes < 0 || c.Gateway.SSEEventMaxLines < 0 {
-		return fmt.Errorf("gateway.sse_queue_max_bytes, sse_event_max_bytes and sse_event_max_lines must be non-negative")
 	}
 	if c.Gateway.Scheduling.StickySessionMaxWaiting <= 0 {
 		return fmt.Errorf("gateway.scheduling.sticky_session_max_waiting must be positive")

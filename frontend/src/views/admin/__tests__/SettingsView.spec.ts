@@ -1,11 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { routeLocationKey } from "vue-router";
 
 import SettingsView from "../SettingsView.vue";
-
-enableAutoUnmount(afterEach);
 
 const {
   getSettings,
@@ -577,7 +575,6 @@ function mountView(route?: { query: { tab: string }; hash: string }) {
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
         OpenAIModelPrioritySettings: true,
-        AdminAccessKeysSettings: true,
         PixlabSMSCardKeyManager: true,
       },
     },
@@ -755,10 +752,9 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(wrapper.find('[data-testid="visitor-records"]').exists()).toBe(false);
 
     await wrapper.get("#settings-tab-visitors").trigger("click");
-    await vi.dynamicImportSettled();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="visitor-records"]').exists()).toBe(true));
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="visitor-records"]').exists()).toBe(true);
     expect(wrapper.get("#settings-tab-visitors").attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[data-testid="settings-save-button"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="visitor-records"]').element.closest("form")).toBeNull();
@@ -776,11 +772,8 @@ describe("admin SettingsView payment visible method controls", () => {
   it("opens visitor records from the settings tab query", async () => {
     const wrapper = mountView({ query: { tab: "visitors" }, hash: "" });
     await flushPromises();
-    await vi.dynamicImportSettled();
-    await flushPromises();
+    await vi.waitFor(() => expect(listVisits).toHaveBeenCalledTimes(1));
 
-    expect(listVisits).toHaveBeenCalledTimes(1);
-    expect(wrapper.find('[data-testid="visitor-records"]').exists()).toBe(true);
     expect(wrapper.get("#settings-tab-visitors").attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[data-testid="settings-save-button"]').exists()).toBe(false);
   });

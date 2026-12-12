@@ -5,22 +5,12 @@ import (
 	"sync/atomic"
 )
 
-var runtimeMappingOpts atomic.Value // ModelMappingOptions
+// runtimeMappingVersion lets account-level model mapping caches invalidate
+// when process-wide mapping defaults are extended in future releases.
 var runtimeMappingVersion atomic.Uint64
 
 func init() {
-	runtimeMappingOpts.Store(ModelMappingOptions{})
 	runtimeMappingVersion.Store(1)
-}
-
-func SetRuntimeModelMappingOptions(opts ModelMappingOptions) {
-	runtimeMappingOpts.Store(opts)
-	runtimeMappingVersion.Add(1)
-}
-
-func RuntimeModelMappingOptions() ModelMappingOptions {
-	opts, _ := runtimeMappingOpts.Load().(ModelMappingOptions)
-	return opts
 }
 
 // RuntimeModelMappingVersion returns the current process-wide mapping version.
@@ -32,7 +22,6 @@ func RuntimeModelMappingVersion() uint64 {
 type Model struct {
 	ID          string `json:"id"`
 	Object      string `json:"object"`
-	Type        string `json:"type,omitempty"`
 	Created     int64  `json:"created,omitempty"`
 	OwnedBy     string `json:"owned_by"`
 	DisplayName string `json:"display_name,omitempty"`
@@ -43,25 +32,10 @@ type Model struct {
 const DefaultTextModel = "grok-4.5"
 
 const (
-	DefaultImagineImageQualityModel  = "grok-imagine-image-quality"
-	DefaultImagineImageFastModel     = "grok-imagine-image"
-	DefaultImagineImage20Model       = "grok-imagine-image-2.0"
 	DefaultImagineVideoModel         = "grok-imagine-video"
 	DefaultImagineVideo15Model       = "grok-imagine-video-1.5"
 	DefaultImagineVideo15LegacyModel = "grok-imagine-video-1.5-preview"
 )
-
-type ModelMappingOptions struct {
-	DefaultText          string
-	EnableCrossClientMap bool
-}
-
-func (o ModelMappingOptions) defaultText() string {
-	if model := strings.TrimSpace(o.DefaultText); model != "" {
-		return model
-	}
-	return DefaultTextModel
-}
 
 var defaultModels = []Model{
 	{ID: "grok-4.7", Object: "model", OwnedBy: "xai", DisplayName: "Grok 4.7"},
@@ -74,7 +48,6 @@ var defaultModels = []Model{
 	{ID: "grok-4.20-multi-agent-0309", Object: "model", OwnedBy: "xai", DisplayName: "Grok 4.20 Multi Agent"},
 	{ID: "grok-imagine", Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine"},
 	{ID: "grok-imagine-image", Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Image"},
-	{ID: DefaultImagineImage20Model, Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Image 2.0"},
 	{ID: "grok-imagine-image-quality", Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Image Quality"},
 	{ID: "grok-imagine-edit", Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Edit"},
 	{ID: "grok-imagine-video", Object: "model", OwnedBy: "xai", DisplayName: "Grok Imagine Video"},
@@ -128,10 +101,6 @@ func DefaultModelIDs() []string {
 }
 
 func DefaultModelMapping() map[string]string {
-	return ModelMappingWithOptions(RuntimeModelMappingOptions())
-}
-
-func ModelMappingWithOptions(opts ModelMappingOptions) map[string]string {
 	mapping := make(map[string]string, len(defaultModels)+5)
 	for _, model := range defaultModels {
 		mapping[model.ID] = model.ID
@@ -146,29 +115,6 @@ func ModelMappingWithOptions(opts ModelMappingOptions) map[string]string {
 	mapping["composer-2.5"] = "grok-composer-2.5-fast"
 	mapping["grok-4.20-reasoning"] = "grok-4.20-0309-reasoning"
 	mapping["grok-4.20-non-reasoning"] = "grok-4.20-0309-non-reasoning"
-	for alias, canonical := range grokTextResponsesModelAliases {
-		mapping[alias] = canonical
-	}
-	defaultText := opts.defaultText()
-	mapping["grok"] = defaultText
-	mapping["grok-latest"] = defaultText
-	if opts.EnableCrossClientMap {
-		for _, pattern := range []string{"gpt-*", "codex-*", "o1*", "o3*", "o4*", "claude-*"} {
-			mapping[pattern] = defaultText
-		}
-	}
-	keys := make([]string, 0, len(mapping))
-	for key := range mapping {
-		keys = append(keys, key)
-	}
-	for _, key := range keys {
-		if strings.Contains(key, "*") {
-			continue
-		}
-		for _, prefix := range []string{"xai/", "x-ai/", "grok/"} {
-			mapping[prefix+key] = mapping[key]
-		}
-	}
 	return mapping
 }
 
@@ -207,21 +153,6 @@ func IsGrokImagineModel(model string) bool {
 	default:
 		return false
 	}
-}
-
-func IsGrokTextResponsesModelID(model string) bool {
-	_, ok := grokTextResponsesModelAliases[strings.ToLower(StripGrokProviderPrefix(model))]
-	return ok
-}
-
-func ResolveDefaultTextModel(model string, defaultText ...string) string {
-	if trimmed := strings.TrimSpace(model); trimmed != "" {
-		return trimmed
-	}
-	if len(defaultText) > 0 && strings.TrimSpace(defaultText[0]) != "" {
-		return strings.TrimSpace(defaultText[0])
-	}
-	return DefaultTextModel
 }
 
 // ResolveGrokTextResponsesModelID canonicalizes a Grok text alias before it is

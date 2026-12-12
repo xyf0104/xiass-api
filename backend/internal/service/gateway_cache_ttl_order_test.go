@@ -18,9 +18,6 @@ func requireCacheTTLOrderAccepted(t *testing.T, body []byte) {
 	paths = append(paths, toolPaths...)
 	paths = append(paths, systemPaths...)
 	paths = append(paths, messagePaths...)
-	if gjson.GetBytes(body, "cache_control").IsObject() {
-		paths = append(paths, "cache_control")
-	}
 	shortTTLPath := ""
 	for _, path := range paths {
 		if gjson.GetBytes(body, path+".ttl").String() == cacheTTLTarget1h {

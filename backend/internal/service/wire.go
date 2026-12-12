@@ -203,7 +203,6 @@ func ProvideAccountUsageService(
 	identityCache IdentityCache,
 	tlsFPProfileService *TLSFingerprintProfileService,
 	openAIGatewayService *OpenAIGatewayService,
-	opsService *OpsService,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -219,9 +218,6 @@ func ProvideAccountUsageService(
 		tlsFPProfileService,
 	)
 	service.agentIdentityWS = openAIGatewayService
-	if opsService != nil {
-		service.opsMonitoring = opsService
-	}
 	return service
 }
 
@@ -788,15 +784,6 @@ func ProvideDockerUpdateService(updateService *UpdateService) *DockerUpdateServi
 	return NewDockerUpdateService(updateService)
 }
 
-func ProvideSettingServiceWithScopedKeys(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config) (*SettingService, error) {
-	svc, err := ProvideSettingService(settingRepo, groupRepo, proxyRepo, cfg)
-	if err != nil {
-		return nil, err
-	}
-	svc.SetScopedAdminKeyRepository(scopedKeys)
-	return svc, nil
-}
-
 func ProvideSettingService(settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config) (*SettingService, error) {
 	svc := NewSettingService(settingRepo, cfg)
 	// Load hard model routing preferences before accepting the first request.
@@ -857,8 +844,8 @@ func ProvideAPIKeyService(
 	return svc
 }
 
-func ProvideAccountService(accountRepo AccountRepository, groupRepo GroupRepository, billingService *BillingService) *AccountService {
-	return NewAccountService(accountRepo, groupRepo, billingService)
+func ProvideAccountService(accountRepo AccountRepository, groupRepo GroupRepository) *AccountService {
+	return NewAccountService(accountRepo, groupRepo)
 }
 
 func ProvideProxySubscriptionService(store ProxySubscriptionPersistence, encryptor SecretEncryptor, cfg *config.Config) *ProxySubscriptionService {
@@ -942,8 +929,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAccountTestService,
 	ProvideUpstreamBillingProbeService,
 	ProvideOllamaCloudUsageService,
-	ProvideOpenCodeGoUsageService,
-	ProvideSettingServiceWithScopedKeys,
+	ProvideSettingService,
 	NewDataManagementService,
 	ProvideBackupService,
 	NewRuntimeExportService,

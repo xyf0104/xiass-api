@@ -14,13 +14,13 @@ const (
 
 // GetAnthropicAPIKeyAuthScheme returns the upstream authentication scheme for
 // Anthropic API-key accounts. Missing or invalid values keep the historical
-// x-api-key behavior. Multi-protocol API-key providers with Anthropic endpoints
+// x-api-key behavior. CN providers using their native Anthropic endpoints
 // share the same override knob.
 func (a *Account) GetAnthropicAPIKeyAuthScheme() string {
 	if a == nil || a.Type != AccountTypeAPIKey {
 		return AnthropicAPIKeyAuthSchemeXAPIKey
 	}
-	if a.Platform != PlatformAnthropic && !a.IsMultiProtocolAPIKey() {
+	if a.Platform != PlatformAnthropic && !a.IsCNProvider() {
 		return AnthropicAPIKeyAuthSchemeXAPIKey
 	}
 
@@ -38,7 +38,7 @@ func (a *Account) GetAnthropicAPIKeyAuthScheme() string {
 // 与 '.../v1' 均合理），再复用既有严格 host helper isOllamaCloudBaseURL（精确
 // host、https、无 query/fragment、路径仅空或 /v1），不按 substring 匹配。
 func isOllamaCloudAnthropicAuthBaseURL(baseURL string) bool {
-	return isOllamaCloudOutboundBaseURL(baseURL)
+	return isOllamaCloudBaseURL(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
 }
 
 // setAnthropicAPIKeyAuthHeader 写入上游认证头。除 extra 覆写外，Ollama Cloud

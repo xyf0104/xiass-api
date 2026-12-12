@@ -65,7 +65,6 @@ type AccountHandler struct {
 	grokImportProber        grokImportProber
 	upstreamBillingProbe    *service.UpstreamBillingProbeService
 	ollamaCloudUsage        *service.OllamaCloudUsageService
-	opencodeGoUsage         *service.OpenCodeGoUsageService
 	codexTicketSettings     *service.SettingService
 	codexTicketRefresher    codexTicketRefresher
 	openAICreditsRefresher  openAICreditsRefresher
@@ -126,10 +125,6 @@ func (h *AccountHandler) SetUpstreamBillingProbeService(probe *service.UpstreamB
 
 func (h *AccountHandler) SetOllamaCloudUsageService(usage *service.OllamaCloudUsageService) {
 	h.ollamaCloudUsage = usage
-}
-
-func (h *AccountHandler) SetOpenCodeGoUsageService(usage *service.OpenCodeGoUsageService) {
-	h.opencodeGoUsage = usage
 }
 
 // SetCodexTicketSettings supplies the live policy without mutating shared config.
@@ -204,7 +199,6 @@ type CreateAccountRequest struct {
 	ExpiresAt               *int64                             `json:"expires_at"`
 	AutoPauseOnExpired      *bool                              `json:"auto_pause_on_expired"`
 	ProbeEnabled            *bool                              `json:"upstream_billing_probe_enabled"`
-	GroupSyncEnabled        *bool                              `json:"upstream_billing_group_sync_enabled"`
 	ConfirmMixedChannelRisk *bool                              `json:"confirm_mixed_channel_risk"` // 用户确认混合渠道风险
 }
 
@@ -229,7 +223,6 @@ type UpdateAccountRequest struct {
 	AutoPauseOnExpired      *bool                               `json:"auto_pause_on_expired"`
 	ProbeEnabled            *bool                               `json:"upstream_billing_probe_enabled"`
 	RateSyncEnabled         *bool                               `json:"upstream_billing_rate_sync_enabled"`
-	GroupSyncEnabled        *bool                               `json:"upstream_billing_group_sync_enabled"`
 	ConfirmMixedChannelRisk *bool                               `json:"confirm_mixed_channel_risk"` // 用户确认混合渠道风险
 }
 
@@ -971,22 +964,14 @@ func (h *AccountHandler) List(c *gin.Context) {
 		response.Paginated(c, items, total, page, pageSize)
 		return
 	}
-	if len(accounts) > 0 && (h.ollamaCloudUsage != nil || h.opencodeGoUsage != nil) {
+	if h.ollamaCloudUsage != nil && len(accounts) > 0 {
 		accountPointers := make([]*service.Account, len(accounts))
 		for index := range accounts {
 			accountPointers[index] = &accounts[index]
 		}
-		if h.ollamaCloudUsage != nil {
-			if err := h.ollamaCloudUsage.ResolveAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
-		}
-		if h.opencodeGoUsage != nil {
-			if err := h.opencodeGoUsage.ResolveOpenCodeGoUsageAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
+		if err := h.ollamaCloudUsage.ResolveAccounts(c.Request.Context(), accountPointers); err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
 	}
 
@@ -1289,12 +1274,6 @@ func (h *AccountHandler) GetByID(c *gin.Context) {
 			return
 		}
 	}
-	if h.opencodeGoUsage != nil {
-		if err := h.opencodeGoUsage.ResolveOpenCodeGoUsageAccounts(c.Request.Context(), []*service.Account{account}); err != nil {
-			response.ErrorFrom(c, err)
-			return
-		}
-	}
 
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
 }
@@ -1399,7 +1378,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			ExpiresAt:             req.ExpiresAt,
 			AutoPauseOnExpired:    req.AutoPauseOnExpired,
 			ProbeEnabled:          req.ProbeEnabled,
-			GroupSyncEnabled:      req.GroupSyncEnabled,
 			SkipMixedChannelCheck: skipCheck,
 		})
 		if execErr != nil {
@@ -1539,7 +1517,6 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
 		ProbeEnabled:          req.ProbeEnabled,
-		GroupSyncEnabled:      req.GroupSyncEnabled,
 		RateSyncEnabled:       req.RateSyncEnabled,
 		SkipMixedChannelCheck: skipCheck,
 	})
@@ -1570,8 +1547,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 
 // scheduleOpenAIResponsesProbe 异步触发 OpenAI APIKey 账号的 Responses API 能力探测。
 //
-// 仅对 platform=openai / 国产供应商 / ollama_cloud && type=apikey 账号生效；其他账号
-// 无操作（国产与 ollama_cloud 在探针内按协议直接落标，不发网络请求）。
+// 仅对 platform=openai && type=apikey 账号生效；其他账号无操作。
 // 探测本身在 goroutine 中执行（会发一次 HTTP 请求到上游），不会阻塞
 // 当前请求。探测错误仅记录日志，不向上下文传播：探测失败时标记保持缺失，
 // 网关会按"现状即证据"默认走 Responses。
@@ -1765,9 +1741,7 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		tokenInfo, err := h.openaiOAuthService.RefreshAccountToken(ctx, account)
 		if err != nil {
 			// 刷新失败但 access_token 可能仍有效，尝试设置隐私
-			service.AfterAccountCommit(ctx, func(committed context.Context) {
-				h.adminService.EnsureOpenAIPrivacy(committed, account)
-			})
+			h.adminService.EnsureOpenAIPrivacy(ctx, account)
 			return nil, "", err
 		}
 
@@ -1840,10 +1814,8 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		// The project ID participates in the Antigravity cache key. Invalidate
 		// both snapshots after the CAS commit, including ProjectIDMissing where
 		// the old project may have been retained.
-		service.AfterAccountCommit(ctx, func(committed context.Context) {
-			h.invalidateOAuthTokenSnapshots(committed, account, updatedAccount)
-			h.adminService.EnsureAntigravityPrivacy(committed, updatedAccount)
-		})
+		h.invalidateOAuthTokenSnapshots(ctx, account, updatedAccount)
+		h.adminService.EnsureAntigravityPrivacy(ctx, updatedAccount)
 		if tokenInfo.ProjectIDMissing {
 			return updatedAccount, "missing_project_id_temporary", nil
 		}
@@ -3217,10 +3189,6 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 	}
 
 	// Handle OpenAI accounts
-	h.respondAvailableModels(c, account)
-}
-
-func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service.Account) {
 	if account.IsOpenAI() {
 		mapping := account.GetModelMapping()
 		var ids []string
@@ -3311,7 +3279,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 	if account.Platform == service.PlatformAntigravity {
 		models, err := h.accountTestService.AvailableAntigravityModels(c.Request.Context(), account)
 		if err != nil {
-			slog.Warn("antigravity_available_models_failed", "account_id", account.ID)
+			slog.Warn("antigravity_available_models_failed", "account_id", accountID)
 			response.Error(c, http.StatusBadGateway, "Failed to load this account's available models. Check its authorization and proxy, then retry.")
 			return
 		}

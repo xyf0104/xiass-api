@@ -7,7 +7,7 @@
   >
     <div class="space-y-4">
       <!-- No Group Assigned Warning -->
-      <div v-if="!activePlatform" class="flex items-start gap-3 p-4 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800">
+      <div v-if="!platform" class="flex items-start gap-3 p-4 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800">
         <svg class="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
         </svg>
@@ -23,15 +23,6 @@
 
       <!-- Platform-specific content -->
       <template v-else>
-        <label v-if="clientPlatforms.length > 1" class="block max-w-xs">
-          <span class="input-label">{{ t('keys.useKeyModal.platform') }}</span>
-          <select v-model="activePlatform" class="input">
-            <option v-for="option in clientPlatforms" :key="option" :value="option">
-              {{ platformLabel(option) }}
-            </option>
-          </select>
-        </label>
-
         <!-- Description -->
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ platformDescription }}
@@ -84,7 +75,7 @@
         </div>
 
         <div
-          v-if="activePlatform === 'openai' && activeClientTab === 'codex'"
+          v-if="platform === 'openai' && activeClientTab === 'codex'"
           class="rounded-lg border border-primary-200 bg-primary-50/70 p-4 dark:border-primary-800 dark:bg-primary-900/15"
         >
           <div class="flex items-start gap-3">
@@ -181,8 +172,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
-import type { Group, GroupPlatform } from '@/types'
-import { platformLabel } from '@/utils/platformColors'
+import type { GroupPlatform } from '@/types'
 
 interface Props {
   show: boolean
@@ -190,7 +180,6 @@ interface Props {
   baseUrl: string
   platform: GroupPlatform | null
   allowMessagesDispatch?: boolean
-  groups?: Pick<Group, 'platform' | 'allow_messages_dispatch'>[]
 }
 
 interface Emits {
@@ -219,23 +208,6 @@ const { copyToClipboard: clipboardCopy } = useClipboard()
 const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
-const selectedPlatform = ref<GroupPlatform | null>(null)
-const clientPlatforms = computed(() => [
-  ...new Set([
-    ...(props.platform ? [props.platform] : []),
-    ...(props.groups ?? []).map(group => group.platform)
-  ])
-])
-const activePlatform = computed({
-  get: () => selectedPlatform.value && clientPlatforms.value.includes(selectedPlatform.value)
-    ? selectedPlatform.value
-    : clientPlatforms.value[0] ?? null,
-  set: (value: GroupPlatform | null) => { selectedPlatform.value = value }
-})
-const allowMessagesDispatch = computed(() =>
-  (props.platform === 'openai' && props.allowMessagesDispatch) ||
-  props.groups?.some(group => group.platform === 'openai' && group.allow_messages_dispatch)
-)
 const helperReleaseBase = 'https://github.com/xyf0104/xiass-api/releases/download/codex-helper-latest'
 const macHelperDownloadURL = `${helperReleaseBase}/xiass-codex-helper-macos-universal.zip`
 const windowsHelperDownloadURL = `${helperReleaseBase}/xiass-codex-helper-windows-x64.exe`
@@ -247,7 +219,7 @@ function copyHelperSiteURL() {
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
-  switch (activePlatform.value) {
+  switch (props.platform) {
     case 'openai':
       return 'codex'
     case 'grok':
@@ -261,11 +233,7 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => props.show, () => {
-  selectedPlatform.value = null
-})
-
-watch([activePlatform, () => props.show], () => {
+watch(() => props.platform, () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
 }, { immediate: true })
@@ -339,14 +307,14 @@ const SparkleIcon = {
 }
 
 const clientTabs = computed((): TabConfig[] => {
-  if (!activePlatform.value) return []
-  switch (activePlatform.value) {
+  if (!props.platform) return []
+  switch (props.platform) {
     case 'openai': {
       const tabs: TabConfig[] = [
         { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'codex-ws', label: t('keys.useKeyModal.cliTabs.codexCliWs'), icon: TerminalIcon },
       ]
-      if (allowMessagesDispatch.value) {
+      if (props.allowMessagesDispatch) {
         tabs.push({ id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon })
       }
       tabs.push({ id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon })
@@ -408,7 +376,7 @@ const currentTabs = computed(() => {
 })
 
 const platformDescription = computed(() => {
-  switch (activePlatform.value) {
+  switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return t('keys.useKeyModal.description')
@@ -436,7 +404,7 @@ const platformDescription = computed(() => {
 })
 
 const platformNote = computed(() => {
-  switch (activePlatform.value) {
+  switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return t('keys.useKeyModal.note')
@@ -511,7 +479,7 @@ const currentFiles = computed((): FileConfig[] => {
   })()
 
   if (activeClientTab.value === 'opencode') {
-    switch (activePlatform.value) {
+    switch (props.platform) {
       case 'anthropic':
         return [generateOpenCodeConfig('anthropic', apiBase, apiKey)]
       case 'openai':
@@ -532,7 +500,7 @@ const currentFiles = computed((): FileConfig[] => {
     }
   }
 
-  switch (activePlatform.value) {
+  switch (props.platform) {
     case 'openai':
       if (activeClientTab.value === 'claude') {
         return generateAnthropicFiles(baseUrl, apiKey)

@@ -166,7 +166,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletions(
 			return nil, fmt.Errorf("normalize Grok chat reasoning effort: %w", err)
 		}
 	}
-	upstreamBody = applyRawChatCompletionsReasoningCompatRequest(account, upstreamModel, upstreamBody)
+	upstreamBody = applyOllamaCloudRawChatCompletionsRequest(account, upstreamBody)
 	upstreamBody = clampOllamaCloudUpstreamMaxTokens(account, upstreamBody)
 	serviceTier := extractOpenAIServiceTierFromBody(upstreamBody)
 
@@ -381,7 +381,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				}
 			}
 		}
-		line = applyRawChatCompletionsReasoningCompatSSELine(account, upstreamModel, line)
+		line = applyOllamaCloudRawChatCompletionsSSELine(account, line)
 		line = stripEmptyChatToolCallIdentityFromSSELine(line)
 
 		if !modelMismatchSuppressed {
@@ -583,7 +583,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		writeOpenAIModelResponseMismatchHTTP(c, message)
 		return result, nil
 	}
-	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
+	respBody = applyOllamaCloudRawChatCompletionsResponse(account, respBody)
 
 	if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)

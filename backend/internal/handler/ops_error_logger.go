@@ -467,9 +467,6 @@ func setOpsSelectedAccount(c *gin.Context, accountID int64, platform ...string) 
 	if c == nil || accountID <= 0 {
 		return
 	}
-	service.ClearOpsUpstreamModel(c)
-	service.ClearOpsUpstreamEndpoint(c)
-	service.ClearActualOpenAIUpstreamEndpoint(c)
 	c.Set(opsAccountIDKey, accountID)
 	if c.Request != nil {
 		ctx := context.WithValue(c.Request.Context(), ctxkey.AccountID, accountID)
@@ -986,13 +983,6 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 
 		body := w.buf.Bytes()
 		parsed := parseOpsErrorResponse(body)
-		if errType, code := service.OpsLocalErrorType(c); errType != "" &&
-			(parsed.ErrorType == "" || parsed.ErrorType == "api_error") {
-			parsed.ErrorType = errType
-			if code != "" {
-				parsed.Code = code
-			}
-		}
 
 		// Skip logging if a passthrough rule with skip_monitoring=true matched.
 		if v, ok := c.Get(service.OpsSkipPassthroughKey); ok {
@@ -1674,10 +1664,6 @@ func classifyOpsSeverity(errType string, status int) string {
 
 func classifyOpsErrorLog(c *gin.Context, errType, message, code string, status int) (phase string, isBusinessLimited bool, errorOwner string, errorSource string) {
 	phase = classifyOpsPhase(errType, message, code)
-	if service.IsOpsRequestScopedError(c) {
-		isBusinessLimited = classifyOpsIsBusinessLimited(errType, phase, code, status, message)
-		return phase, isBusinessLimited, classifyOpsErrorOwner(phase, message), classifyOpsErrorSource(phase, message)
-	}
 	routingCapacityLimited := isOpsRoutingCapacityLimited(c)
 	clientBusinessLimited := service.HasOpsClientBusinessLimited(c)
 	localModelConfiguration := clientBusinessLimited && service.OpsClientBusinessLimitedReason(c) == service.OpsClientBusinessLimitedReasonLocalModelConfiguration

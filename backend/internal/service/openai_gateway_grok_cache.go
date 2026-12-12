@@ -311,9 +311,6 @@ func isKnownGrokFreeAccount(account *Account) bool {
 	if account == nil || !account.IsGrokOAuth() {
 		return false
 	}
-	if jwtTier := xai.SubscriptionTierFromJWT(account.GetCredential("access_token")); jwtTier != "" {
-		return isGrokFreeSubscriptionTier(jwtTier)
-	}
 	freeSignal := false
 	paidSignal := false
 	inferredFreeSignal := false
@@ -366,8 +363,8 @@ func isKnownGrokFreeAccount(account *Account) bool {
 }
 
 func isGrokFreeSubscriptionTier(tier string) bool {
-	switch xai.NormalizeSubscriptionTier(tier) {
-	case "free", "x_basic":
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "free", "grok-free", "grok_free", "free-tier", "free_tier", "basic", "grok-basic", "grok_basic":
 		return true
 	default:
 		return false

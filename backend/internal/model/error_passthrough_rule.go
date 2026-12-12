@@ -46,13 +46,22 @@ const (
 	PlatformDeepseek    = domain.PlatformDeepseek
 	PlatformMiniMax     = domain.PlatformMiniMax
 	PlatformOpenCodeGo  = domain.PlatformOpenCodeGo
-	PlatformTypeSafe    = domain.PlatformTypeSafe
-	PlatformOllamaCloud = domain.PlatformOllamaCloud
 )
 
 // AllPlatforms 返回所有支持的平台列表
 func AllPlatforms() []string {
-	return domain.ConcretePlatformIDs()
+	return []string{
+		PlatformAnthropic,
+		PlatformOpenAI,
+		PlatformGemini,
+		PlatformAntigravity,
+		PlatformGrok,
+		PlatformKimi,
+		PlatformZhipu,
+		PlatformDeepseek,
+		PlatformMiniMax,
+		PlatformOpenCodeGo,
+	}
 }
 
 // Validate 验证规则配置的有效性

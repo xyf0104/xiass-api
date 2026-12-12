@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -19,88 +18,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// claudeMimicDebugLine defers building the diagnostics line until an error
-// path actually needs it. The line is read only on Claude Code credential-scope
-// errors, so building it eagerly cost every OAuth request a header walk, a
-// system-prompt scan and several fmt.Sprintf calls for nothing.
-type claudeMimicDebugLine struct {
-	once            sync.Once
-	req             *http.Request
-	body            []byte
-	account         *Account
-	tokenType       string
-	mimicClaudeCode bool
-	line            string
-}
-
-func newClaudeMimicDebugLine(req *http.Request, body []byte, account *Account, tokenType string, mimicClaudeCode bool) *claudeMimicDebugLine {
-	return &claudeMimicDebugLine{
-		req:             req,
-		body:            body,
-		account:         account,
-		tokenType:       tokenType,
-		mimicClaudeCode: mimicClaudeCode,
-	}
-}
-
-func (l *claudeMimicDebugLine) String() string {
-	if l == nil {
-		return ""
-	}
-	l.once.Do(func() {
-		l.line = buildClaudeMimicDebugLine(l.req, l.body, l.account, l.tokenType, l.mimicClaudeCode)
-		// Drop references so the request/body are not retained after use.
-		l.req, l.body, l.account = nil, nil, nil
-	})
-	return l.line
-}
-
-// claudeMimicDebugLineFromContext returns the stored diagnostics line, building
-// it on first use. It also accepts a plain string for compatibility.
-func claudeMimicDebugLineFromContext(c interface {
-	Get(string) (any, bool)
-}) string {
-	if c == nil {
-		return ""
-	}
-	v, ok := c.Get(claudeMimicDebugInfoKey)
-	if !ok {
-		return ""
-	}
-	switch line := v.(type) {
-	case *claudeMimicDebugLine:
-		return line.String()
-	case string:
-		return line
-	default:
-		return ""
-	}
-}
-
 func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token, tokenType, modelID string, reqStream bool, mimicClaudeCode bool) (*http.Request, []byte, error) {
-	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body, modelID); err != nil {
-		return nil, nil, err
-	}
 	body = stripDeferredToolCacheControl(body)
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
 		return req, body, err
 	}
 
-	// 确定目标URL。Anthropic 上游 base 协议化（仅 APIKey 账号有自定义 base 语义）：
-	// CN/多协议账号（api_protocol=anthropic/adaptive）用 GetAnthropicProtocolBaseURL
-	// 拼 {base}/v1/messages，不带 ?beta=true（第三方端点不接受该参数，与 OpenAI 族
-	// nativeAnthropicTargetURL 对齐）；classic anthropic 账号保持
-	// GetBaseURL()+"/v1/messages?beta=true" 现状。认证 / max_tokens clamp 与本次
-	// 实际选用的 base 同源（getAnthropicGatewayBaseURL）。
+	// 确定目标URL
 	targetURL := claudeAPIURL
 	if account.Type == AccountTypeAPIKey {
-		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
-		if err != nil {
-			return nil, nil, err
-		}
-		if protocolTargetURL != "" {
-			targetURL = protocolTargetURL
+		baseURL := account.GetBaseURL()
+		if baseURL != "" {
+			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+			if err != nil {
+				return nil, nil, err
+			}
+			targetURL = validatedURL + "/v1/messages?beta=true"
 		}
 	} else if account.IsCustomBaseURLEnabled() {
 		customURL := account.GetCustomBaseURL()
@@ -177,15 +111,16 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if beta, ok := account.HeaderOverrideValue("anthropic-beta"); ok {
 		finalBetaHeader, finalBetaShouldSet = beta, true
 	}
-	finalBetaHeader = filterSonnet55ToolsetBeta(finalBetaHeader, body, modelID)
 
 	// 能力维度 body sanitize：与最终 anthropic-beta header 对称
 	if sanitized, changed := sanitizeAnthropicBodyForBetaTokens(body, finalBetaHeader); changed {
 		body = sanitized
 	}
 
-	baseURL := getAnthropicGatewayBaseURL(account)
-	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, baseURL, body)
+	// Ollama Cloud DeepSeek 出站 max_tokens clamp：判定与上方 targetURL 的
+	// base 取值同源（GetBaseURL），仅实际上游为 ollama.com 且映射后出站模型
+	// 为 DeepSeek 系时压到 cap，详见 helper 注释。
+	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, account.GetBaseURL(), body)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -198,7 +133,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	} else {
 		// Ollama Cloud Anthropic 兼容端点按实际 base_url 强制 Bearer（同上方
 		// targetURL 的 base 取值），其余保持 extra/default 行为。
-		setAnthropicAPIKeyAuthHeader(req.Header, account, token, baseURL)
+		setAnthropicAPIKeyAuthHeader(req.Header, account, token, account.GetBaseURL())
 	}
 
 	// 白名单透传 headers
@@ -259,8 +194,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 
 	// 账号级请求头覆写（仅 anthropic/openai api_key 账号启用时生效；OAuth 路径 no-op）。
 	// 放在所有 header 逻辑之后，确保配置值对同名头拥有最终决定权。
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
-	filterSonnet55ToolsetBetaHeader(req.Header, body, modelID)
+	account.ApplyHeaderOverrides(req.Header)
 
 	// === DEBUG: 打印上游转发请求（headers + body 摘要），与 CLIENT_ORIGINAL 对比 ===
 	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
@@ -275,17 +209,11 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// Always capture a compact fingerprint line for later error diagnostics.
 	// We only print it when needed (or when the explicit debug flag is enabled).
 	if c != nil && tokenType == "oauth" {
-		c.Set(claudeMimicDebugInfoKey, newClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
+		c.Set(claudeMimicDebugInfoKey, buildClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
 	}
 	if s.debugClaudeMimicEnabled() {
 		logClaudeMimicDebug(req, body, account, tokenType, mimicClaudeCode)
 	}
-
-	// 发送前记录本次实际出站端点与最终映射模型：Do 之后即使 404/500 等失败
-	// 没有 ForwardResult，错误日志也能报告真实上游路径（含错误拼接，如
-	// /v1/v1/messages），而不是按入站路径推导的值。仅记录 URL path，不含
-	// query（?beta=true）/userinfo/凭证。
-	SetOpsUpstreamRequestTarget(c, req, modelID)
 
 	return req, body, nil
 }
@@ -361,7 +289,7 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 	if policy.blockErr != nil {
 		return nil, policy.blockErr
 	}
-	finalBeta := filterSonnet55ToolsetBeta(filterVertexBetaTokens(clientBeta, mergeDropSets(policy.filterSet)), vertexBody, modelID)
+	finalBeta := filterVertexBetaTokens(clientBeta, mergeDropSets(policy.filterSet))
 
 	// 能力维度 sanitize：基于最终 beta（而非原始 client 值）决定是否保留 body 中的
 	// context_management，与 Anthropic 直连 / Bedrock 路径对称。
@@ -411,9 +339,6 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 		"model":      modelID,
 		"stream":     strconv.FormatBool(reqStream),
 	})
-
-	// 与直连路径一致：发送前记录实际出站端点与最终模型，失败也保留。
-	SetOpsUpstreamRequestTarget(c, req, modelID)
 
 	return req, nil
 }
@@ -483,50 +408,6 @@ func defaultAPIKeyBetaHeader(body []byte) string {
 		return claude.APIKeyHaikuBetaHeader
 	}
 	return claude.APIKeyBetaHeader
-}
-
-// The legacy streaming beta is incompatible with the stable computer and
-// browser toolsets. The per-tool eager_input_streaming field remains available.
-// Applies to Sonnet 5.5 and Haiku 5.5, which share the computer_toolset_20260801
-// / browser_toolset_20260801 toolsets (Haiku 5.5 migration guide).
-func filterSonnet55ToolsetBeta(header string, body []byte, modelID string) string {
-	if at := strings.IndexByte(modelID, '@'); at >= 0 {
-		modelID = modelID[:at] // Vertex's dated model ID
-	}
-	if !claude.IsSonnet55(modelID) && !claude.IsHaiku55(modelID) {
-		return header
-	}
-	tools := gjson.GetBytes(body, "tools")
-	if tools.IsArray() {
-		matched := false
-		tools.ForEach(func(_, tool gjson.Result) bool {
-			switch tool.Get("type").String() {
-			case "computer_toolset_20260801", "browser_toolset_20260801":
-				matched = true
-				return false
-			}
-			return true
-		})
-		if matched {
-			if !containsBetaToken(header, claude.BetaFineGrainedToolStreaming) {
-				return header
-			}
-			return stripBetaTokensWithSet(header, map[string]struct{}{claude.BetaFineGrainedToolStreaming: {}})
-		}
-	}
-	return header
-}
-
-func filterSonnet55ToolsetBetaHeader(headers http.Header, body []byte, modelID string) {
-	header := getHeaderRaw(headers, "anthropic-beta")
-	filtered := filterSonnet55ToolsetBeta(header, body, modelID)
-	if filtered == header {
-		return
-	}
-	deleteHeaderAllForms(headers, "anthropic-beta")
-	if filtered != "" {
-		setHeaderRaw(headers, "anthropic-beta", filtered)
-	}
 }
 
 func applyClaudeOAuthHeaderDefaults(req *http.Request) {
@@ -615,8 +496,7 @@ func (s *GatewayService) computeFinalAnthropicBeta(
 	clientHeaders http.Header,
 	body []byte,
 	effectiveDropSet map[string]struct{},
-) (beta string, shouldSet bool) {
-	defer func() { beta = filterSonnet55ToolsetBeta(beta, body, modelID) }()
+) (string, bool) {
 	clientBeta := ""
 	if clientHeaders != nil {
 		clientBeta = getHeaderRaw(clientHeaders, "anthropic-beta")
@@ -663,8 +543,7 @@ func (s *GatewayService) computeFinalCountTokensAnthropicBeta(
 	clientHeaders http.Header,
 	body []byte,
 	effectiveDropSet map[string]struct{},
-) (beta string, shouldSet bool) {
-	defer func() { beta = filterSonnet55ToolsetBeta(beta, body, modelID) }()
+) (string, bool) {
 	clientBeta := ""
 	if clientHeaders != nil {
 		clientBeta = getHeaderRaw(clientHeaders, "anthropic-beta")
@@ -1045,52 +924,4 @@ func (s *GatewayService) validateUpstreamBaseURL(raw string) (string, error) {
 		return "", fmt.Errorf("invalid base_url: %w", err)
 	}
 	return normalized, nil
-}
-
-// anthropicUpstreamTargetURL 组装 Anthropic 上游端点（path 以 "/" 开头，如
-// "/v1/messages"、"/v1/messages/count_tokens"）。CN/多协议账号（
-// GetAnthropicProtocolBaseURL 非空）经 anthropicProtocolEndpointURL 拼接（与 OpenAI 族
-// nativeAnthropicTargetURL 同一规则，ollama / 按模型分流平台版本感知）、不附加
-// ?beta=true（第三方端点不接受该参数）；
-// classic anthropic 账号的 messages 端点经 buildAnthropicMessagesURL 拼接：Cloudflare
-// 账号 REST 端点（api.cloudflare.com/client/v4/accounts/<id>/ai）拒绝 ?beta=true 时
-// 自动省略，其余 classic 端点保持 {base}{path}?beta=true 现状。返回空串表示无自定义
-// base（走官方默认 claudeAPIURL / claudeAPICountTokensURL），由调用方保持默认。
-func (s *GatewayService) anthropicUpstreamTargetURL(account *Account, path string) (string, error) {
-	protocolBase := strings.TrimSpace(account.GetAnthropicProtocolBaseURL())
-	if protocolBase != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(protocolBase)
-		if err != nil {
-			return "", err
-		}
-		return anthropicProtocolEndpointURL(account, validatedURL, path), nil
-	}
-	if account != nil && account.Platform != PlatformAnthropic && strings.TrimSpace(account.GetCredential("base_url")) == "" {
-		if account.Platform == PlatformGemini {
-			return "", fmt.Errorf("gemini account %d has no anthropic base url and cannot default to api.anthropic.com", account.ID)
-		}
-		return "", fmt.Errorf("account %d (%s) has no anthropic base url and cannot default to api.anthropic.com", account.ID, account.Platform)
-	}
-	baseURL := account.GetBaseURL()
-	if baseURL == "" {
-		return "", nil
-	}
-	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
-	if err != nil {
-		return "", err
-	}
-	if path == "/v1/messages" {
-		return buildAnthropicMessagesURL(validatedURL), nil
-	}
-	return validatedURL + path + "?beta=true", nil
-}
-
-func getAnthropicGatewayBaseURL(account *Account) string {
-	if account == nil {
-		return ""
-	}
-	if baseURL := account.GetAnthropicProtocolBaseURL(); baseURL != "" {
-		return baseURL
-	}
-	return account.GetBaseURL()
 }

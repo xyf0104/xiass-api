@@ -378,30 +378,3 @@ func reverseToolNamesIfPresent(c interface {
 	}
 	return restoreToolNamesInBytes(chunk, rw)
 }
-
-// reverseToolNamesIfPresentString is the string-typed variant for streaming
-// writers. The common case (no tool names in the chunk) returns the original
-// string without any []byte/string copy.
-func reverseToolNamesIfPresentString(c interface {
-	Get(string) (any, bool)
-}, chunk string) string {
-	rw := toolNameRewriteFromContext(c)
-	if rw == nil && len(staticToolNameRewrites) == 0 {
-		return chunk
-	}
-	if rw != nil {
-		for _, pair := range rw.ReverseOrdered {
-			fake, real := pair[0], pair[1]
-			if fake == "" || fake == real || !strings.Contains(chunk, fake) {
-				continue
-			}
-			chunk = strings.ReplaceAll(chunk, fake, real)
-		}
-	}
-	for prefix, replacement := range staticToolNameRewrites {
-		if strings.Contains(chunk, replacement) {
-			chunk = strings.ReplaceAll(chunk, replacement, prefix)
-		}
-	}
-	return chunk
-}

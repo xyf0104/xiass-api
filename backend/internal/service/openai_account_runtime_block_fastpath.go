@@ -104,15 +104,6 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// Capacity shedding describes this request, not account health. Keep the
 	// account schedulable while the request-local retry budget handles recovery.
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAIRequestScopedCapacityShed("", responseBody) {
-		if model := firstRequestedModel(canonicalModel); s != nil && s.rateLimitService != nil && model != "" && account.IsTempUnschedulableEnabled() {
-			ruleBody := openAICapacityShedRuleBody(responseBody)
-			matches := matchTempUnschedulableRules(account, statusCode, ruleBody)
-			if len(matches) > 0 && matches[0].rule.Scope == TempUnschedScopeModel {
-				stateCtx, cancel := openAIAccountStateContext(ctx)
-				defer cancel()
-				return s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, ruleBody, model)
-			}
-		}
 		return false
 	}
 	stateCtx, cancel := openAIAccountStateContext(ctx)
@@ -164,8 +155,7 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// Isolate a custom temporary-unschedulable match to the known upstream
 	// model before entering the generic account error path. This keeps the
 	// account available to other models and avoids the account runtime blocker.
-	if s.rateLimitService != nil && len(canonicalModel) > 0 && strings.TrimSpace(canonicalModel[0]) != "" &&
-		tempUnschedRulesApply(account, statusCode, responseBody, canonicalModel[0]) &&
+	if s.rateLimitService != nil && statusCode != http.StatusUnauthorized && len(canonicalModel) > 0 && strings.TrimSpace(canonicalModel[0]) != "" &&
 		s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, responseBody, canonicalModel[0]) {
 		return true
 	}
@@ -180,8 +170,8 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		return false
 	}
 	shouldDisable := s.rateLimitService.HandleUpstreamError(stateCtx, account, statusCode, headers, responseBody)
-	matches := matchTempUnschedulableRules(account, statusCode, responseBody)
-	modelTempMatched := len(matches) > 0 && tempUnschedHitUsesModelScope(account, matches[0].rule, tempUnschedulableModel(stateCtx, nil), statusCode, responseBody)
+	modelTempMatched := statusCode != http.StatusUnauthorized && tempUnschedulableModel(stateCtx, nil) != "" &&
+		len(matchTempUnschedulableRules(account, statusCode, responseBody)) > 0
 	if shouldDisable && !modelTempMatched {
 		s.BlockAccountScheduling(account, time.Time{}, "upstream_disable")
 	}
@@ -438,12 +428,6 @@ func canonicalOpenAIAccountSchedulingModel(account *Account, requestedModel stri
 	model := strings.TrimSpace(requestedModel)
 	if account == nil || model == "" {
 		return model
-	}
-	if account.Platform == PlatformOpenAI {
-		if !account.IsOpenAIPassthroughEnabled() {
-			model = resolveOpenAIForwardModel(account, model, "")
-		}
-		return strings.TrimSpace(normalizeOpenAIModelForUpstream(account, model))
 	}
 	if mapped := strings.TrimSpace(account.GetMappedModel(model)); mapped != "" {
 		return mapped

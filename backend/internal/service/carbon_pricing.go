@@ -19,21 +19,6 @@ func carbonIntroductoryPricingAt(at time.Time) bool {
 	return at.Before(carbonStandardPricingAt)
 }
 
-func applyCarbonCatalogPricingAt(pricing *LiteLLMModelPricing, at time.Time) *LiteLLMModelPricing {
-	if pricing == nil || !pricing.carbonIntroductoryRate || !carbonIntroductoryPricingAt(at) {
-		return pricing
-	}
-	intro := carbonFallbackPricingAt("gemini-4-carbon", at)
-	historical := *pricing
-	historical.InputCostPerToken = intro.InputCostPerToken
-	historical.OutputCostPerToken = intro.OutputCostPerToken
-	historical.CacheReadInputTokenCost = intro.CacheReadInputTokenCost
-	historical.InputCostPerTokenPriority = intro.InputCostPerTokenPriority
-	historical.OutputCostPerTokenPriority = intro.OutputCostPerTokenPriority
-	historical.CacheReadInputTokenCostPriority = intro.CacheReadInputTokenCostPriority
-	return &historical
-}
-
 // Resolve on every lookup: never freeze introductory rates in the loaded catalog.
 func carbonFallbackPricingAt(model string, at time.Time) *LiteLLMModelPricing {
 	if !isCarbonPricingModel(model) {

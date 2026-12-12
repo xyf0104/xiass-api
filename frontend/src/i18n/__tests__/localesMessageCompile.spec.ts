@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { baseCompile } from '@intlify/message-compiler'
-import { createI18n } from 'vue-i18n'
 
 import en from '../locales/en/index'
 import zh from '../locales/zh/index'
@@ -38,26 +37,5 @@ describe('locale messages compile', () => {
     const errors: string[] = []
     collectCompileErrors(messages, locale, errors)
     expect(errors).toEqual([])
-  })
-
-  it.each([
-    ['en', '(3 selected)'],
-    ['zh', '\uFF08\u5DF2\u9009 3 \u4E2A\uFF09']
-  ] as const)('%s runtime messages preserve interpolation and fallback', (locale, selected) => {
-    const { global: composer } = createI18n({
-      legacy: false,
-      locale: 'en',
-      fallbackLocale: 'en',
-      missingWarn: false,
-      fallbackWarn: false,
-      messages: { en, zh }
-    })
-    composer.locale.value = locale
-    expect(composer.t('common.selectedCount', { count: 3 })).toBe(selected)
-    expect(composer.t('common.save')).toBe(locale === 'en' ? 'Save' : '\u4FDD\u5B58')
-    expect(composer.t('missing.runtime.key', 'Default message')).toBe('Default message')
-    composer.setLocaleMessage('zh', {})
-    composer.locale.value = 'zh'
-    expect(composer.t('common.save')).toBe('Save')
   })
 })

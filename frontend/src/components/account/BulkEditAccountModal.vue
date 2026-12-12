@@ -82,37 +82,6 @@
         </div>
       </div>
 
-      <div
-        v-if="allOpenAIPassthroughCapable"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <div class="mb-3 flex items-center justify-between gap-4">
-          <label class="input-label mb-0" for="bulk-edit-openai-passthrough-model-filter-enabled">
-            {{ t('admin.accounts.openai.passthroughModelFilter') }}
-          </label>
-          <input
-            id="bulk-edit-openai-passthrough-model-filter-enabled"
-            v-model="enableOpenAIPassthroughModelFilter"
-            type="checkbox"
-            aria-controls="bulk-edit-openai-passthrough-model-filter-toggle"
-            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-        </div>
-        <label
-          class="flex items-center gap-2 text-sm"
-          :class="!enableOpenAIPassthroughModelFilter && 'opacity-50'"
-        >
-          <input
-            id="bulk-edit-openai-passthrough-model-filter-toggle"
-            v-model="openaiPassthroughModelFilterEnabled"
-            :disabled="!enableOpenAIPassthroughModelFilter"
-            type="checkbox"
-            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-          {{ t('common.enabled') }}
-        </label>
-      </div>
-
       <!-- OpenAI Codex namespace 工具摊平（兼容开关，仅 OAuth） -->
       <div
         v-if="allOpenAIOAuthOnly"
@@ -627,7 +596,6 @@
 
             <HeaderOverrideEditor
               :rows="headerOverrideRows"
-              :allow-variables="headerOverrideAllowVariables"
               @update:rows="headerOverrideRows = $event"
             />
           </div>
@@ -1520,12 +1488,6 @@ const enableBaseUrl = ref(false)
 const enableModelRestriction = ref(false)
 const enableCustomErrorCodes = ref(false)
 const enableInterceptWarmup = ref(false)
-// 身份上报变量仅 api_key 账号可用：所选账号里只要混有其它类型就不开放
-const headerOverrideAllowVariables = computed(
-  () =>
-    targetSelectedTypes.value.length > 0 &&
-    targetSelectedTypes.value.every((type) => type === 'apikey')
-)
 const enableHeaderOverride = ref(false)
 const enableProxy = ref(false)
 const enableConcurrency = ref(false)
@@ -1535,7 +1497,6 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
-const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
@@ -1568,7 +1529,6 @@ const rateMultiplier = ref(1)
 const status = ref<'active' | 'inactive'>('active')
 const groupIds = ref<number[]>([])
 const openaiPassthroughEnabled = ref(false)
-const openaiPassthroughModelFilterEnabled = ref(false)
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -1621,8 +1581,7 @@ const isOpenAIModelRestrictionDisabled = computed(
   () =>
     allOpenAIPassthroughCapable.value &&
     enableOpenAIPassthrough.value &&
-    openaiPassthroughEnabled.value &&
-    !(enableOpenAIPassthroughModelFilter.value && openaiPassthroughModelFilterEnabled.value)
+    openaiPassthroughEnabled.value
 )
 
 const openAIWSModeOptions = computed(() => [
@@ -1800,11 +1759,6 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
-  // extra 按键合并；未勾选修改时省略该键，保留各账号原有的筛选设置。
-  if (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) {
-    ensureExtra().openai_passthrough_model_filter = openaiPassthroughModelFilterEnabled.value
-  }
-
   // 同时校验可见性：勾选后又改了目标筛选条件时，不应把该键写到非 OAuth 账号上
   if (enableOpenAIFlattenNamespaces.value && allOpenAIOAuthOnly.value) {
     const extra = ensureExtra()
@@ -1827,9 +1781,6 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       const modelMapping = buildModelMappingObject()
       credentials.model_mapping = modelMapping ?? {}
       credentialsChanged = true
-    }
-    if (props.selectedPlatforms.includes('ollama_cloud')) {
-      ensureExtra().allowed_models = null
     }
   }
 
@@ -1988,7 +1939,6 @@ const handleSubmit = async () => {
   const hasAnyFieldEnabled =
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
-    (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
@@ -2034,9 +1984,7 @@ const handleSubmit = async () => {
       appStore.showError(t('admin.accounts.headerOverride.bulkEmptyRows'))
       return
     }
-    const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
-      allowVariables: headerOverrideAllowVariables.value
-    })
+    const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
     if (headerError) {
       appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
       return
@@ -2137,7 +2085,6 @@ watch(
       enableStatus.value = false
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
-      enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
@@ -2153,7 +2100,6 @@ watch(
       // Reset all values
       baseUrl.value = ''
       openaiPassthroughEnabled.value = false
-      openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
       modelRestrictionMode.value = 'whitelist'
       allowedModels.value = []

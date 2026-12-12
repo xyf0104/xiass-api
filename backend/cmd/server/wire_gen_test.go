@@ -91,7 +91,6 @@ func newTestApplicationCleanup(inactiveUserCleanup *service.InactiveUserCleanupS
 		openAIOAuthSvc,
 		nil, // openaiQuota
 		geminiOAuthSvc,
-		nil, // geminiCachedContent
 		antigravityOAuthSvc,
 		nil, // grokOAuth
 		nil, // openAIGateway

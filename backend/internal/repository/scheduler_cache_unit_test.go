@@ -4,7 +4,6 @@ package repository
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -103,74 +102,6 @@ func TestSchedulerCacheSnapshotRoundTripOmitsRetiredOwnership(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, full)
 	require.Equal(t, "api2", full.Extra["xiass_execution_node_id"], "legacy data remains inert in full account storage")
-}
-
-func TestSchedulerCacheLegacyAntigravityPayloadWithoutProxyRevisionMissesAndReloads(t *testing.T) {
-	ctx := context.Background()
-	cache, _ := newSchedulerCacheUnitWithRedis(t)
-	bucket := service.SchedulerBucket{GroupID: 46, Platform: service.PlatformAntigravity, Mode: service.SchedulerModeSingle}
-	proxyID := int64(182)
-	proxyUpdatedAt := time.Date(2026, 12, 10, 10, 0, 0, 123000000, time.UTC)
-	account := service.Account{
-		ID:          746,
-		Platform:    service.PlatformAntigravity,
-		Type:        service.AccountTypeOAuth,
-		Status:      service.StatusActive,
-		Schedulable: true,
-		GroupIDs:    []int64{bucket.GroupID},
-		ProxyID:     &proxyID,
-		Proxy:       &service.Proxy{ID: proxyID, UpdatedAt: proxyUpdatedAt},
-		Credentials: map[string]any{
-			"access_token":  "scheduler-test-token",
-			"model_mapping": map[string]any{"gemini-4-carbon-medium": "gemini-4-carbon-medium"},
-		},
-	}
-	account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
-		ProxyUpdatedAt: proxyUpdatedAt.Format(time.RFC3339Nano),
-		Models: map[string]service.UpstreamModelMetadata{
-			"gemini-4-carbon-medium": {ID: "gemini-4-carbon-medium"},
-		},
-	})
-	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
-	require.NoError(t, err)
-	require.NoError(t, cache.SetSnapshot(ctx, bucket, token, []service.Account{account}))
-
-	for _, key := range []string{schedulerAccountMetaKey("746"), schedulerAccountKey("746")} {
-		payload, err := cache.rdb.Get(ctx, key).Bytes()
-		require.NoError(t, err)
-		var cached map[string]any
-		require.NoError(t, json.Unmarshal(payload, &cached))
-		proxy, ok := cached["Proxy"].(map[string]any)
-		require.True(t, ok)
-		delete(proxy, "UpdatedAt")
-		payload, err = json.Marshal(cached)
-		require.NoError(t, err)
-		require.NoError(t, cache.rdb.Set(ctx, key, payload, 0).Err())
-	}
-
-	reloadedCache, ok := newSchedulerCacheWithChunkSizes(
-		cache.rdb,
-		defaultSchedulerSnapshotMGetChunkSize,
-		defaultSchedulerSnapshotWriteChunkSize,
-	).(*schedulerCache)
-	require.True(t, ok)
-	legacySnapshot, hit, err := reloadedCache.GetSnapshot(ctx, bucket)
-	require.NoError(t, err)
-	require.False(t, hit)
-	require.Empty(t, legacySnapshot)
-	legacyAccount, err := reloadedCache.GetAccount(ctx, account.ID)
-	require.NoError(t, err)
-	require.Nil(t, legacyAccount)
-
-	reloadToken, err := reloadedCache.CaptureBucketWriteToken(ctx, bucket)
-	require.NoError(t, err)
-	require.NoError(t, reloadedCache.SetSnapshot(ctx, bucket, reloadToken, []service.Account{account}))
-	reloaded, hit, err := reloadedCache.GetSnapshot(ctx, bucket)
-	require.NoError(t, err)
-	require.True(t, hit)
-	require.Len(t, reloaded, 1)
-	require.NotNil(t, reloaded[0].GetUpstreamModelMetadataSnapshot())
-	require.True(t, reloaded[0].IsModelSupported("gemini-4-carbon-medium"))
 }
 
 func TestSchedulerCacheUpdateLastUsedClearsUnencodablePayload(t *testing.T) {
@@ -379,6 +310,7 @@ func TestMarshalSchedulerCacheAccountKeepsEncodingJSONWireFormat(t *testing.T) {
 			Credentials: map[string]any{},
 			Extra:       map[string]any{},
 			GroupIDs:    []int64{},
+			Groups:      []*service.Group{},
 		}},
 		{name: "nested maps and escaping", account: service.Account{
 			ID:          803,
@@ -473,59 +405,6 @@ func TestBuildSchedulerMetadataAccount_KeepsGrokMediaEligibility(t *testing.T) {
 		require.Equal(t, "billing_forbidden", reason)
 		require.NotNil(t, got.Extra["grok_billing_snapshot"])
 	})
-}
-
-func TestBuildSchedulerMetadataAccount_ProjectsGrokSubscriptionTier(t *testing.T) {
-	jwt := func(tier int) string {
-		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"tier":%d}`, tier))) + ".signature"
-	}
-
-	cases := []struct {
-		name         string
-		platform     string
-		token        string
-		saved        string
-		wantTier     string
-		wantEligible bool
-	}{
-		{"paid_live_jwt", service.PlatformGrok, jwt(7), "free", "supergrok_plus", true},
-		{"paid_saved_tier", service.PlatformGrok, "", "supergrok_plus", "supergrok_plus", true},
-		{"live_free_downgrade", service.PlatformGrok, jwt(0), "supergrok_plus", "free", false},
-		{"live_basic_downgrade", service.PlatformGrok, jwt(2), "supergrok_plus", "x_basic", false},
-		{"unclassified_billing", service.PlatformGrok, "", "", "", false},
-		{"malformed_token_fallback", service.PlatformGrok, "invalid", "supergrok_plus", "supergrok_plus", true},
-		{"other_platform_unchanged", service.PlatformOpenAI, jwt(7), "supergrok_plus", "", false},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			account := service.Account{
-				Platform: tc.platform,
-				Type:     service.AccountTypeOAuth,
-				Credentials: map[string]any{
-					"access_token":      tc.token,
-					"refresh_token":     "never-copy",
-					"subscription_tier": tc.saved,
-				},
-				Extra: map[string]any{
-					"grok_billing_snapshot": map[string]any{
-						"status_code":         200,
-						"monthly_limit_cents": 0,
-					},
-				},
-			}
-
-			meta := buildSchedulerMetadataAccount(account)
-
-			require.Equal(t, tc.wantTier, meta.GetCredential("subscription_tier"))
-			require.NotContains(t, meta.Credentials, "access_token")
-			require.NotContains(t, meta.Credentials, "refresh_token")
-
-			eligible, _ := meta.GrokMediaGenerationEligibility()
-			require.Equal(t, tc.wantEligible, eligible)
-			require.Equal(t, tc.saved, account.GetCredential("subscription_tier"), "projection must not mutate original credentials")
-		})
-	}
 }
 
 func TestBuildSchedulerMetadataAccount_KeepsSlimGroupMembership(t *testing.T) {

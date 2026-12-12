@@ -28,17 +28,7 @@ type rateLimitAccountRepoStub struct {
 	lastTempReason         string
 	lastErrorID            int64
 	lastTempID             int64
-	rateLimitedCalls       int
-	lastRateLimitedID      int64
-	lastRateLimitedAt      time.Time
 	tempErr                error
-}
-
-func (r *rateLimitAccountRepoStub) SetRateLimited(_ context.Context, id int64, resetAt time.Time) error {
-	r.rateLimitedCalls++
-	r.lastRateLimitedID = id
-	r.lastRateLimitedAt = resetAt
-	return nil
 }
 
 func (r *rateLimitAccountRepoStub) UpdateOpenAIUsageAuthIfIdentityMatches(_ context.Context, expected *Account, unauthorized bool) (bool, error) {

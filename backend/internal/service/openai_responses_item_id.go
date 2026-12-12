@@ -1,10 +1,8 @@
 package service
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
-	"unsafe"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -58,28 +56,9 @@ func shouldStripOpenAIResponsesNonPairCallID(itemType string) bool {
 	}
 }
 
-var (
-	openAIResponsesIDFieldBytes     = []byte(`"id"`)
-	openAIResponsesCallIDFieldBytes = []byte(`"call_id"`)
-)
-
 func sanitizeOpenAIResponsesInputItemIDs(body []byte) ([]byte, bool, error) {
-	if !bytes.Contains(body, openAIResponsesIDFieldBytes) && !bytes.Contains(body, openAIResponsesCallIDFieldBytes) && !JSONMayEscapePlainASCII(body) {
-		return body, false, nil
-	}
 	input := parseRawJSONView(body).Get("input")
 	if !input.IsArray() {
-		return body, false, nil
-	}
-	return sanitizeOpenAIResponsesInputItemIDsWithInput(body, input)
-}
-
-func sanitizeOpenAIResponsesInputItemIDsWithInput(body []byte, input gjson.Result) ([]byte, bool, error) {
-	if !input.IsArray() {
-		return body, false, nil
-	}
-	inputBytes := unsafe.Slice(unsafe.StringData(input.Raw), len(input.Raw))
-	if !bytes.Contains(inputBytes, openAIResponsesIDFieldBytes) && !bytes.Contains(inputBytes, openAIResponsesCallIDFieldBytes) && !JSONMayEscapePlainASCII(inputBytes) {
 		return body, false, nil
 	}
 

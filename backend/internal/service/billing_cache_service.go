@@ -573,11 +573,6 @@ func (s *BillingCacheService) InvalidateAPIKeyRateLimit(ctx context.Context, key
 // resets expired windows in-memory and triggers async DB reset,
 // and returns an error if any window limit is exceeded.
 func (s *BillingCacheService) checkAPIKeyRateLimits(ctx context.Context, apiKey *APIKey) error {
-	return s.checkAPIKeyRateLimitsWithPending(ctx, apiKey, 0)
-}
-
-// checkAPIKeyRateLimitsWithPending includes the charge awaiting settlement.
-func (s *BillingCacheService) checkAPIKeyRateLimitsWithPending(ctx context.Context, apiKey *APIKey, pending float64) error {
 	if s.cache == nil {
 		// No cache: fall back to reading from DB directly
 		if s.apiKeyRateLimitLoader == nil {
@@ -588,7 +583,7 @@ func (s *BillingCacheService) checkAPIKeyRateLimitsWithPending(ctx context.Conte
 			return nil // Don't block requests on DB errors
 		}
 		return s.evaluateRateLimits(ctx, apiKey, data.Usage5h, data.Usage1d, data.Usage7d,
-			data.Window5hStart, data.Window1dStart, data.Window7dStart, pending)
+			data.Window5hStart, data.Window1dStart, data.Window7dStart)
 	}
 
 	cacheData, err := s.cache.GetAPIKeyRateLimit(ctx, apiKey.ID)
@@ -633,11 +628,11 @@ func (s *BillingCacheService) checkAPIKeyRateLimitsWithPending(ctx context.Conte
 		t := time.Unix(cacheData.Window7d, 0)
 		w7d = &t
 	}
-	return s.evaluateRateLimits(ctx, apiKey, cacheData.Usage5h, cacheData.Usage1d, cacheData.Usage7d, w5h, w1d, w7d, pending)
+	return s.evaluateRateLimits(ctx, apiKey, cacheData.Usage5h, cacheData.Usage1d, cacheData.Usage7d, w5h, w1d, w7d)
 }
 
 // evaluateRateLimits checks usage against limits, triggering async resets for expired windows.
-func (s *BillingCacheService) evaluateRateLimits(ctx context.Context, apiKey *APIKey, usage5h, usage1d, usage7d float64, w5h, w1d, w7d *time.Time, pending float64) error {
+func (s *BillingCacheService) evaluateRateLimits(ctx context.Context, apiKey *APIKey, usage5h, usage1d, usage7d float64, w5h, w1d, w7d *time.Time) error {
 	needsReset := false
 
 	// Reset expired windows in-memory for check purposes
@@ -680,16 +675,13 @@ func (s *BillingCacheService) evaluateRateLimits(ctx context.Context, apiKey *AP
 	}
 
 	// Check limits
-	exceeds := func(usage, limit float64) bool {
-		return limit > 0 && (usage >= limit || usage+pending > limit)
-	}
-	if exceeds(usage5h, apiKey.RateLimit5h) {
+	if apiKey.RateLimit5h > 0 && usage5h >= apiKey.RateLimit5h {
 		return ErrAPIKeyRateLimit5hExceeded
 	}
-	if exceeds(usage1d, apiKey.RateLimit1d) {
+	if apiKey.RateLimit1d > 0 && usage1d >= apiKey.RateLimit1d {
 		return ErrAPIKeyRateLimit1dExceeded
 	}
-	if exceeds(usage7d, apiKey.RateLimit7d) {
+	if apiKey.RateLimit7d > 0 && usage7d >= apiKey.RateLimit7d {
 		return ErrAPIKeyRateLimit7dExceeded
 	}
 	return nil
@@ -1376,31 +1368,4 @@ func (s *BillingCacheService) HasUserPlatformQuotaLimit(ctx context.Context, use
 		return true
 	}
 	return entry.DailyLimitUSD != nil || entry.WeeklyLimitUSD != nil || entry.MonthlyLimitUSD != nil
-}
-
-// CheckUserPlatformQuotaEligibilityForRequest 是 checkUserPlatformQuotaEligibility
-// 的导出薄包装，供 composite 账号池在账号选定后按实际 platform 补做 user×platform
-// 配额预检（准入 CheckBillingEligibility 时池请求还没有 resolved 平台，传空跳过了
-// 该维度），不得只后扣不预检。
-//
-// 语义约束：
-//   - 纯检查 + cache 回填：不写 RPM 计数、不触碰熔断器、不扣费、不写任何请求持久
-//     状态。调用方绝不能用 CheckBillingEligibility 代替本检查——那会二次计数 RPM。
-//   - 豁免条件与 CheckBillingEligibility 完全一致：simple 模式跳过；订阅分组且
-//     subscription 非 nil 跳过（user×platform quota 仅在 standard 余额模式生效）。
-//   - platform 为空或 repo 未装配时放行（与内部实现同一守卫）。
-func (s *BillingCacheService) CheckUserPlatformQuotaEligibilityForRequest(ctx context.Context, user *User, group *Group, subscription *UserSubscription, platform string) error {
-	if s == nil {
-		return nil
-	}
-	if s.cfg.RunMode == config.RunModeSimple {
-		return nil
-	}
-	if group != nil && group.IsSubscriptionType() && subscription != nil {
-		return nil
-	}
-	if user == nil {
-		return nil
-	}
-	return s.checkUserPlatformQuotaEligibility(ctx, user.ID, platform)
 }

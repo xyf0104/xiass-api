@@ -257,7 +257,7 @@ func (h *AnnouncementHandler) ListReadStatus(c *gin.Context) {
 		return
 	}
 
-	response.Paginated(c, adminAnnouncementReadResponse(c, items), paginationResult.Total, page, pageSize)
+	response.Paginated(c, items, paginationResult.Total, page, pageSize)
 }
 
 // DispatchEmailNotifications sends a saved email announcement once to the

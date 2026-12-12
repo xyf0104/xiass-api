@@ -68,7 +68,12 @@ import { cnBalanceCellVisible } from './credentialsBuilder'
 const props = defineProps<{ account: Account }>()
 const { t } = useI18n()
 
-const visible = computed(() => cnBalanceCellVisible(props.account))
+const readMode = (): string => {
+  const mode = props.account.credentials?.account_mode
+  return typeof mode === 'string' ? mode : ''
+}
+
+const visible = computed(() => cnBalanceCellVisible(props.account.platform, readMode()))
 const loading = ref(false)
 const error = ref<string | null>(null)
 const data = ref<CNProviderBalanceResult | null>(null)

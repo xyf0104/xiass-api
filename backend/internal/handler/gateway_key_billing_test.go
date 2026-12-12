@@ -64,25 +64,6 @@ func newKeyBillingContext(apiKey *service.APIKey) (*gin.Context, *httptest.Respo
 	return c, w
 }
 
-func TestKeyBillingIncludes(t *testing.T) {
-	for _, tc := range []struct {
-		query string
-		want  bool
-	}{
-		{query: "", want: false},
-		{query: "include=group", want: true},
-		{query: "include=other,%20group%20", want: true},
-		{query: "include=other&include=group", want: true},
-		{query: "include=groups", want: false},
-	} {
-		t.Run(tc.query, func(t *testing.T) {
-			c, _ := newKeyBillingContext(nil)
-			c.Request.URL.RawQuery = tc.query
-			require.Equal(t, tc.want, keyBillingIncludes(c, "group"))
-		})
-	}
-}
-
 func TestGatewayHandlerKeyBillingInfoUsesGroupRate(t *testing.T) {
 	groupID := int64(7)
 	apiKey := &service.APIKey{

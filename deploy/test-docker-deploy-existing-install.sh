@@ -65,23 +65,4 @@ run_existing_file_case() {
 run_existing_file_case env-only .env 'JWT_SECRET=keep-this-secret\n' 600
 run_existing_file_case compose-only docker-compose.yml 'services: {}\n' 640
 
-cat > "$TEST_DIR/fake-bin/curl" <<'EOF'
-#!/bin/sh
-case "$*" in
-    *docker-compose.local.yml*)
-        while [ "$1" != "-o" ]; do shift; done
-        printf 'services: {}\n' > "$2"
-        ;;
-    *) exit 22 ;;
-esac
-EOF
-chmod +x "$TEST_DIR/fake-bin/curl"
-mkdir -p "$TEST_DIR/download-failure"
-if (cd "$TEST_DIR/download-failure" && PATH="$TEST_DIR/fake-bin:/usr/bin:/bin" \
-    bash "$ROOT_DIR/deploy/docker-deploy.sh" >output.log 2>&1); then
-    fail 'failed template download unexpectedly succeeded'
-fi
-[ ! -e "$TEST_DIR/download-failure/docker-compose.yml" ] || fail 'failed download left a Compose file'
-[ ! -e "$TEST_DIR/download-failure/.env" ] || fail 'failed download left an env file'
-
 printf 'docker deploy existing-install test passed\n'

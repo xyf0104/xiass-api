@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"runtime"
 	"sort"
@@ -105,7 +106,6 @@ var catalogReasoningLevels = []modelCatalogReasoningLevel{
 	{Effort: "high", Description: "Greater reasoning depth for complex problems"},
 	{Effort: "xhigh", Description: "Extra high reasoning depth for complex problems"},
 	{Effort: "max", Description: "Maximum reasoning depth for the hardest problems"},
-	{Effort: "ultra", Description: "Maximum reasoning with automatic task delegation"},
 }
 
 var catalogAvailablePlans = []string{
@@ -113,9 +113,10 @@ var catalogAvailablePlans = []string{
 	"go", "plus", "pro", "prolite", "team",
 }
 
-// Sources are ordered by authority: provider metadata, then an exact-ID native
-// cache. Fill missing metadata so every discovered model reaches Codex.
-func buildModelCatalogJSON(selectedModel string, discovered []string, sources ...map[string]json.RawMessage) ([]byte, error) {
+// Sources are ordered by authority: provider metadata, then a trusted local
+// native cache. A nil catalog leaves native model resolution to Codex instead
+// of replacing a known model's instructions with a generic ID-only entry.
+func buildModelCatalogJSON(baseURL, selectedModel string, discovered []string, sources ...map[string]json.RawMessage) ([]byte, error) {
 	ids, err := normalizeModelIDs(discovered)
 	if err != nil {
 		return nil, err
@@ -128,6 +129,18 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 		ids = appendUniqueModelID(ids, selectedModel)
 	}
 
+	canonical := isCanonicalXIASSBaseURL(baseURL)
+	if canonical {
+		if len(ids) == 0 {
+			ids, err = normalizeModelIDs(catalogModelOrder)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Older XIASS deployments may return a stale catalog. This is a local
+		// compatibility entry; the server is still authoritative at request time.
+		ids = appendUniqueModelID(ids, xiassCodexEnabledModel)
+	}
 	if len(ids) == 0 {
 		return nil, errors.New("no usable models were provided for the local catalog")
 	}
@@ -186,19 +199,11 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 		}
 		raw, _ := json.Marshal(fields)
 		if validateModelDescriptor(raw, true) != nil {
+			if isKnownNativeModel(id) {
+				return nil, nil
+			}
 			fallback := newCatalogModel(id)
 			fallback.Description = "Fallback metadata for an ID-only compatible API model."
-			var partial modelCatalogModel
-			_ = json.Unmarshal(raw, &partial)
-			if partial.ContextWindow > fallback.MaxContextWindow {
-				fallback.MaxContextWindow = partial.ContextWindow
-			}
-			if partial.MaxContextWindow > 0 && partial.MaxContextWindow < fallback.ContextWindow {
-				fallback.ContextWindow = partial.MaxContextWindow
-			}
-			if len(partial.SupportedReasoningLevels) > 0 && partial.DefaultReasoningLevel == "" {
-				fallback.DefaultReasoningLevel = partial.SupportedReasoningLevels[0].Effort
-			}
 			encoded, _ := json.Marshal(fallback)
 			var defaults map[string]json.RawMessage
 			_ = json.Unmarshal(encoded, &defaults)
@@ -207,7 +212,6 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 			}
 			fields = defaults
 		}
-		applyReasoningCompatibility(fields, id)
 		// The selected provider's roster, not first-party API eligibility (for
 		// example OAuth-only Spark), controls availability in custom API mode.
 		fields["supported_in_api"] = json.RawMessage("true")
@@ -229,34 +233,6 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 		return nil, err
 	}
 	return data, nil
-}
-
-// XIASS can return an older descriptor for newly exposed GPT-6.3 models.
-// Restore the reasoning picker for those descriptors while preserving
-// explicit provider reasoning options.
-func applyReasoningCompatibility(fields map[string]json.RawMessage, modelID string) {
-	if modelID != "gpt-6.3-astra" && modelID != "gpt-6.3-sol" {
-		return
-	}
-
-	var levels []modelCatalogReasoningLevel
-	if err := json.Unmarshal(fields["supported_reasoning_levels"], &levels); err != nil {
-		return
-	}
-	for _, level := range levels {
-		if level.Effort != "" && level.Effort != "none" {
-			return
-		}
-	}
-
-	encodedLevels, _ := json.Marshal(catalogReasoningLevels)
-	fields["supported_reasoning_levels"] = encodedLevels
-	defaultLevel := "medium"
-	if modelID == "gpt-6.3-sol" {
-		defaultLevel = "low"
-	}
-	encodedDefault, _ := json.Marshal(defaultLevel)
-	fields["default_reasoning_level"] = encodedDefault
 }
 
 func normalizeModelIDs(models []string) ([]string, error) {
@@ -322,6 +298,15 @@ func validateModelCatalog(data []byte) error {
 		seen[model.Slug] = struct{}{}
 	}
 	return nil
+}
+
+func isKnownNativeModel(id string) bool {
+	for _, known := range catalogModelOrder {
+		if id == known {
+			return true
+		}
+	}
+	return false
 }
 
 func validateModelDescriptor(raw []byte, complete bool) error {
@@ -475,8 +460,6 @@ func readNativeModelDescriptors(path string) map[string]json.RawMessage {
 	return models
 }
 
-var errEmptyModelCatalog = errors.New("compatible API did not return any usable model IDs")
-
 func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 	result := discoveredModelCatalog{Descriptors: make(map[string]json.RawMessage)}
 	if len(body) > modelCatalogMaxBytes {
@@ -530,30 +513,24 @@ func parseDiscoveredModelCatalog(body []byte) (discoveredModelCatalog, error) {
 		}
 	}
 	if len(result.IDs) == 0 {
-		return result, errEmptyModelCatalog
+		return result, errors.New("compatible API did not return any usable model IDs")
 	}
 	sort.Strings(result.IDs)
 	return result, nil
 }
 
-// Older XIASS gateways synthesized a text-only, no-reasoning descriptor for 6.3 Astra.
-func repairLegacyXIASSCatalog(host string, catalog discoveredModelCatalog) {
-	const slug = "gpt-6.3-astra"
-	raw := catalog.Descriptors[slug]
-	site, err := parseSiteURL(defaultXIASSAPIURL)
-	if err != nil || !strings.EqualFold(host, site.Hostname()) || len(raw) == 0 {
-		return
+func isCanonicalXIASSBaseURL(baseURL string) bool {
+	canonical, err := url.Parse(defaultXIASSAPIURL)
+	if err != nil {
+		return false
 	}
-	var model modelCatalogModel
-	if json.Unmarshal(raw, &model) != nil || model.Description != "OpenAI GPT coding model routed through Sub2API." ||
-		model.DefaultReasoningLevel != "none" || len(model.InputModalities) != 1 || model.InputModalities[0] != "text" {
-		return
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Scheme != canonical.Scheme || !strings.EqualFold(parsed.Host, canonical.Host) {
+		return false
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) == nil {
-		fields["input_modalities"] = json.RawMessage(`["text","image"]`)
-		catalog.Descriptors[slug], _ = json.Marshal(fields)
-	}
+	basePath := strings.TrimRight(parsed.Path, "/")
+	canonicalPath := strings.TrimRight(canonical.Path, "/")
+	return basePath == canonicalPath || basePath == canonicalPath+"/v1"
 }
 
 func newCatalogModel(slug string) modelCatalogModel {
@@ -596,8 +573,6 @@ func newCatalogModel(slug string) modelCatalogModel {
 		model.Description = "Fast and affordable agentic coding model."
 		model.Visibility = "hide"
 		model.Priority = 3
-	case "gpt-6.3-astra":
-		model.InputModalities = []string{"text", "image"}
 	case "gpt-6-astra":
 		model.DisplayName = "GPT-6 Astra"
 		model.Description = "GPT-6 agentic coding model provided by XIASS."

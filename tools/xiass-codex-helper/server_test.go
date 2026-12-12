@@ -45,7 +45,7 @@ func TestHelperServerListsCompatibleModelsFromLocalHelperOnly(t *testing.T) {
 	postHelperJSON(t, helper.routes(), "/api/models", "", body, http.StatusForbidden)
 }
 
-func TestHelperServerKeepsOnlyDiscoveredXIASSModels(t *testing.T) {
+func TestHelperServerAddsGPT6ToConfiguredXIASSModelCatalog(t *testing.T) {
 	helper, err := newTestHelperServer(NewConfigManager(t.TempDir()), defaultXIASSAPIURL, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO1")
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestHelperServerKeepsOnlyDiscoveredXIASSModels(t *testing.T) {
 	body := []byte(`{"base_url":"` + xiassBaseURL + `","api_key":"xiass-key"}`)
 	response := postHelperJSON(t, helper.routes(), "/api/models", helper.state, body, http.StatusOK)
 	models, ok := response["models"].([]any)
-	if !ok || len(models) != 2 || models[0] != "gpt-5.6-sol" || models[1] != "gpt-reserve" {
+	if !ok || len(models) != 3 || models[0] != "gpt-5.6-sol" || models[1] != "gpt-6-astra" || models[2] != "gpt-reserve" {
 		t.Fatalf("XIASS model response = %+v", response)
 	}
 }
@@ -133,30 +133,6 @@ func TestDiscoverCompatibleModelsAcceptsCodexManifestModels(t *testing.T) {
 	}
 	if got := strings.Join(models, ","); got != "gpt-5.6-sol,gpt-6-astra" {
 		t.Fatalf("models = %q", got)
-	}
-}
-
-func TestDiscoverCompatibleModelsFallsBackFromEmptyCodexManifest(t *testing.T) {
-	var versions []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		versions = append(versions, r.URL.Query().Get("client_version"))
-		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer local-key" {
-			t.Error("fallback changed endpoint or credentials")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Query().Get("client_version") != "" {
-			_, _ = w.Write([]byte(`{"models":[]}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-image-2"}]}`))
-	}))
-	defer server.Close()
-	models, err := discoverCompatibleModels(server.URL+"/v1", "local-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(versions) != 2 || versions[0] != "0.146.0" || versions[1] != "" || strings.Join(models, ",") != "gpt-image-2" {
-		t.Fatal("empty Codex roster did not fall back to standard model directory")
 	}
 }
 
@@ -338,13 +314,13 @@ func TestHelperServerApplyDiscoversCompleteModelCatalogWhenMissing(t *testing.T)
 	if discoveries.Load() != 1 {
 		t.Fatalf("model discovery calls = %d, want 1", discoveries.Load())
 	}
-	want := "gpt-5.6-luna,gpt-5.6-sol"
+	want := "gpt-5.6-luna,gpt-5.6-sol,gpt-6-astra"
 	if got := strings.Join(applied.ModelCatalogModels, ","); got != want {
 		t.Fatalf("applied model catalog = %q, want %q", got, want)
 	}
 }
 
-func TestHelperServerApplyUsesCompleteDiscoveredRosterOverStalePicker(t *testing.T) {
+func TestHelperServerApplyKeepsSuppliedIDsAndDiscoversMetadata(t *testing.T) {
 	home := t.TempDir()
 	helper, err := newTestHelperServer(NewConfigManager(home), defaultXIASSAPIURL, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO1")
 	if err != nil {
@@ -359,7 +335,7 @@ func TestHelperServerApplyUsesCompleteDiscoveredRosterOverStalePicker(t *testing
 	var discoveries int
 	helper.listModels = func(string, string) (discoveredModelCatalog, error) {
 		discoveries++
-		return discoveredModelCatalog{IDs: []string{"gpt-6-astra", "gpt-6.3-astra", "gpt-6.3-sol"}, Descriptors: syntheticNativeDescriptors(t)}, nil
+		return discoveredModelCatalog{IDs: []string{"gpt-6-astra"}, Descriptors: syntheticNativeDescriptors(t)}, nil
 	}
 	var applied ApplyConfig
 	helper.applyConfig = func(input ApplyConfig) (ApplyResult, error) {
@@ -369,8 +345,8 @@ func TestHelperServerApplyUsesCompleteDiscoveredRosterOverStalePicker(t *testing
 
 	body := []byte(`{"base_url":"` + defaultXIASSAPIURL + `","api_key":"xiass-key","model":"gpt-6-astra","model_catalog_models":["gpt-6-astra","gpt-5.6-sol"]}`)
 	postHelperJSON(t, helper.routes(), "/api/apply", helper.state, body, http.StatusOK)
-	if got := strings.Join(applied.ModelCatalogModels, ","); got != "gpt-6-astra,gpt-6.3-astra,gpt-6.3-sol" {
-		t.Fatalf("stale picker replaced the discovered model catalog: %q", got)
+	if got := strings.Join(applied.ModelCatalogModels, ","); got != "gpt-6-astra,gpt-5.6-sol" {
+		t.Fatalf("supplied model catalog changed unexpectedly: %q", got)
 	}
 	if discoveries != 1 || len(applied.ModelCatalogDescriptors["gpt-6-astra"]) == 0 {
 		t.Fatal("picker IDs bypassed metadata discovery")
@@ -399,7 +375,7 @@ func TestHelperServerApplyContinuesWhenAutomaticModelDiscoveryFails(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), `model = "gpt-6-astra"`) || !strings.Contains(string(config), "model_catalog_json") {
+	if !strings.Contains(string(config), `model = "gpt-6-astra"`) || strings.Contains(string(config), "model_catalog_json") {
 		t.Fatalf("fallback configuration is incomplete:\n%s", config)
 	}
 }

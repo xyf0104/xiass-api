@@ -544,7 +544,7 @@ export default {
       usageScopeHint: '该用户在全部分组中的今日与近 30 天扣费。',
       concurrencyScopeHint: '当前进入系统且尚未结束的请求 / 用户并发上限；包含选号、等待和故障转移阶段。',
       sortBy: '排序方式',
-      sortAllMatchingUsers: '对全部符合筛选条件的用户排序',
+      sortCurrentPageOnly: '仅对本页数据排序',
       noSubscription: '暂无订阅',
       publicGroupCount: '+{count} 公开',
       exclusiveLabel: '专属',
@@ -1181,8 +1181,6 @@ export default {
         }
       },
       codexModelsManifest: {
-        keepHiddenAutoModes: '保留默认隐藏的模式',
-        keepHiddenAutoModesHint: '保留上游默认隐藏模型模式的可见性设置。',
         title: '固定账号获取模型列表',
         hint: '开启后，普通模型列表与 Codex Model Manifest 均优先从选定账号获取并合并，再应用账号映射和分组列表过滤；限流/过载中的选定账号仍会被使用。',
         enable: '使用特定账号获取模型列表',
@@ -1210,7 +1208,6 @@ export default {
         matchType: '匹配方式',
         endpoint: '端点',
         targetPlatform: '目标平台',
-        candidatePlatforms: '候选平台',
         upstreamModel: '上游模型',
         upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 deepseek-v4-flash、deepseek-v4-pro 分别转发）；填写则所有命中请求都固定转发该模型。',
         notes: '备注',
@@ -1243,8 +1240,6 @@ export default {
         },
         sources: {
           route: '路由',
-          accountModel: '账号映射',
-          accountPool: '跨平台账号池',
           detector: '内置识别'
         }
       },

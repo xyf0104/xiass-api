@@ -58,31 +58,6 @@ func (r schedulerTestOpenAIAccountRepo) ListSchedulableUngroupedByPlatform(ctx c
 	return r.ListSchedulableByPlatform(ctx, platform)
 }
 
-// ListModelAvailabilityCandidates 对齐 accountRepository.ListModelAvailabilityCandidates
-// 的 group 分支语义：platforms 为空返回空结果；只返回持久化配置满足
-// active + schedulable 且平台在显式白名单内的账号，忽略限流/过载等瞬态状态。
-// 与本 fake 其余 List* 方法一致，组隔离不在此模拟（fake 内存数据未建组隔离语义）。
-func (r schedulerTestOpenAIAccountRepo) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
-	if groupID == nil || len(platforms) == 0 {
-		return []Account{}, nil
-	}
-	allowed := make(map[string]struct{}, len(platforms))
-	for _, platform := range platforms {
-		allowed[platform] = struct{}{}
-	}
-	result := make([]Account, 0, len(r.accounts))
-	for _, acc := range r.accounts {
-		if acc.Status != StatusActive || !acc.Schedulable {
-			continue
-		}
-		if _, ok := allowed[acc.Platform]; !ok {
-			continue
-		}
-		result = append(result, acc)
-	}
-	return result, nil
-}
-
 type schedulerGroupAwareOpenAIAccountRepo struct {
 	schedulerTestOpenAIAccountRepo
 }
@@ -90,7 +65,7 @@ type schedulerGroupAwareOpenAIAccountRepo struct {
 func (r schedulerGroupAwareOpenAIAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]Account, error) {
 	var result []Account
 	for _, acc := range r.accounts {
-		if acc.Platform == platform && acc.matchesSchedulingGroup(&groupID) {
+		if acc.Platform == platform && openAIStickyAccountMatchesGroup(&acc, &groupID) {
 			result = append(result, acc)
 		}
 	}
@@ -100,7 +75,7 @@ func (r schedulerGroupAwareOpenAIAccountRepo) ListSchedulableByGroupIDAndPlatfor
 func (r schedulerGroupAwareOpenAIAccountRepo) ListSchedulableUngroupedByPlatform(ctx context.Context, platform string) ([]Account, error) {
 	var result []Account
 	for _, acc := range r.accounts {
-		if acc.Platform == platform && acc.matchesSchedulingGroup(nil) {
+		if acc.Platform == platform && openAIStickyAccountMatchesGroup(&acc, nil) {
 			result = append(result, acc)
 		}
 	}
@@ -496,19 +471,9 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_DefaultDisabledUsesLega
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.NotNil(t, selection.Account)
-	require.Equal(t, int64(36001), selection.Account.ID)
-	require.Equal(t, openAIAccountScheduleLayerPreviousResponse, decision.Layer)
-	require.True(t, decision.StickyPreviousHit)
-	if selection.ReleaseFunc != nil {
-		selection.ReleaseFunc()
-	}
-	selection, decision, err = svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-5.1", nil, OpenAIUpstreamTransportAny, false)
-	require.NoError(t, err)
 	require.Equal(t, int64(36002), selection.Account.ID)
 	require.Equal(t, openAIAccountScheduleLayerLoadBalance, decision.Layer)
-	if selection.ReleaseFunc != nil {
-		selection.ReleaseFunc()
-	}
+	require.False(t, decision.StickyPreviousHit)
 }
 
 func TestOpenAIGatewayService_SelectAccountWithScheduler_DefaultDisabled_RequiredWSV2_SkipsHTTPOnlyAccount(t *testing.T) {
@@ -1528,11 +1493,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_SkipsQuarantinedSharedP
 			maxEntries:       16,
 		}),
 	}
-	// Both accounts on proxyA are quarantined: the healthy proxyB account must
-	// win. Quarantining only one account is covered by the dedicated peer test
-	// below (#5010).
-	svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(469801, proxyA), time.Now())
-	svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(469802, proxyA), time.Now())
+	svc.openaiProxyStreamCircuit.recordFailure(proxyA, time.Now())
 
 	selection, _, err := svc.SelectAccountWithScheduler(
 		context.Background(), nil, "", "", "gpt-5.6-sol", nil, OpenAIUpstreamTransportAny, false,
@@ -1541,41 +1502,6 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_SkipsQuarantinedSharedP
 	require.NotNil(t, selection)
 	require.NotNil(t, selection.Account)
 	require.Equal(t, int64(469803), selection.Account.ID)
-}
-
-func TestOpenAIGatewayService_SelectAccountWithScheduler_QuarantinedAccountKeepsPeerOnSharedProxy(t *testing.T) {
-	resetOpenAIAdvancedSchedulerSettingCacheForTest()
-
-	proxyA := int64(5010)
-	proxyB := int64(5011)
-	accounts := []Account{
-		{ID: 501001, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 0, ProxyID: &proxyA},
-		{ID: 501002, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 0, ProxyID: &proxyA},
-		{ID: 501003, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 5, ProxyID: &proxyB},
-	}
-	cfg := &config.Config{}
-	cfg.Gateway.Scheduling.LoadBatchEnabled = false
-	svc := &OpenAIGatewayService{
-		accountRepo:        schedulerTestOpenAIAccountRepo{accounts: accounts},
-		cfg:                cfg,
-		concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
-		openaiProxyStreamCircuit: newOpenAIProxyStreamCircuit(openAIProxyStreamCircuitSettings{
-			failureThreshold: 1,
-			failureWindow:    time.Minute,
-			quarantineTTL:    10 * time.Minute,
-			maxEntries:       16,
-		}),
-	}
-	svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(501001, proxyA), time.Now())
-
-	selection, _, err := svc.SelectAccountWithScheduler(
-		context.Background(), nil, "", "", "gpt-5.6-sol", nil, OpenAIUpstreamTransportAny, false,
-	)
-	require.NoError(t, err)
-	require.NotNil(t, selection)
-	require.NotNil(t, selection.Account)
-	require.Equal(t, int64(501002), selection.Account.ID,
-		"one failing account must not quarantine its peer on the same proxy (#5010)")
 }
 
 func TestOpenAIGatewayService_SelectAccountWithScheduler_FailsOpenWhenAllProxiesQuarantined(t *testing.T) {
@@ -1601,9 +1527,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_FailsOpenWhenAllProxies
 			maxEntries:       16,
 		}),
 	}
-	tripped, _ := svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(505601, proxyA), time.Now())
-	require.True(t, tripped)
-	tripped, _ = svc.openaiProxyStreamCircuit.recordFailure(circuitTestKey(505602, proxyA), time.Now())
+	tripped, _ := svc.openaiProxyStreamCircuit.recordFailure(proxyA, time.Now())
 	require.True(t, tripped)
 
 	selection, _, err := svc.SelectAccountWithScheduler(
@@ -1614,9 +1538,8 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_FailsOpenWhenAllProxies
 	require.NotNil(t, selection.Account)
 	require.NotNil(t, selection.Account.ProxyID)
 	require.Equal(t, proxyA, *selection.Account.ProxyID)
-	require.True(t, svc.openaiProxyStreamCircuit.isBlocked(circuitTestKey(505601, proxyA), time.Now()),
+	require.True(t, svc.openaiProxyStreamCircuit.isBlocked(proxyA, time.Now()),
 		"fail-open must not clear the quarantine; only a completed stream or TTL expiry does")
-	require.True(t, svc.openaiProxyStreamCircuit.isBlocked(circuitTestKey(505602, proxyA), time.Now()))
 }
 
 func TestOpenAIGatewayService_SelectAccountWithScheduler_SessionStickyRateLimitedAccountFallsBackToFreshCandidate(t *testing.T) {
@@ -1883,7 +1806,9 @@ func TestOpenAIGatewayService_SelectAccountForModelWithExclusions_StaleUsageSnap
 		Extra: map[string]any{
 			"codex_5h_used_percent":   99.0,
 			"auto_pause_5h_threshold": 0.95,
-			// The stale snapshot has no authoritative future reset time.
+			// Window has NOT reset yet, so the reset guard stays inactive.
+			"codex_5h_reset_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+			// Snapshot is stale: older than openAICodexAutoPauseStaleAfter (2h).
 			"codex_usage_updated_at": time.Now().Add(-3 * time.Hour).Format(time.RFC3339),
 		},
 	}

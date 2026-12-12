@@ -16,7 +16,7 @@ const (
 	openAISilentRefusalErrorCode           = "openai_silent_refusal"
 	openAISilentRefusalUpstreamMessage     = "OpenAI upstream returned an empty completion stream with finish_reason=stop and no usage"
 	openAISilentRefusalClientMessage       = "Upstream returned an empty completion without usage; no fallback account was available"
-	openAIResponsesEmptyCompletedMessage   = "OpenAI upstream returned an empty response.completed stream with no visible output"
+	openAIResponsesEmptyCompletedMessage   = "OpenAI upstream returned an empty response.completed stream with no output and no usage"
 )
 
 type openAIChatSilentRefusalDetector struct {
@@ -95,7 +95,7 @@ func (d *openAIChatSilentRefusalDetector) ObserveChatChunk(chunk apicompat.ChatC
 			d.observeFinishReason(*choice.FinishReason)
 		}
 		delta := choice.Delta
-		if (delta.Content != nil && *delta.Content != "") || (delta.Refusal != nil && *delta.Refusal != "") {
+		if delta.Content != nil && *delta.Content != "" {
 			d.sawContent = true
 		}
 		if delta.ReasoningContent != nil {
@@ -166,7 +166,7 @@ func (d *openAIChatSilentRefusalDetector) observeChatChoicesPayload(payload []by
 		if !delta.Exists() {
 			continue
 		}
-		if delta.Get("content").String() != "" || delta.Get("refusal").String() != "" {
+		if content := delta.Get("content"); content.Exists() && content.String() != "" {
 			d.sawContent = true
 		}
 		if delta.Get("tool_calls").Exists() {
@@ -185,7 +185,7 @@ func (d *openAIChatSilentRefusalDetector) observeChatChoicesPayload(payload []by
 
 func (d *openAIChatSilentRefusalDetector) observeResponsesPayload(payload []byte, eventType string) {
 	switch eventType {
-	case "response.output_text.delta", "response.refusal.delta":
+	case "response.output_text.delta":
 		if gjson.GetBytes(payload, "delta").String() != "" {
 			d.sawContent = true
 		}
@@ -228,7 +228,7 @@ func (d *openAIChatSilentRefusalDetector) observeResponseMessageItem(item gjson.
 		return
 	}
 	for _, part := range content.Array() {
-		if part.Get("text").String() != "" || part.Get("refusal").String() != "" {
+		if part.Get("text").String() != "" {
 			d.sawContent = true
 			return
 		}
@@ -270,8 +270,8 @@ func newOpenAISilentRefusalFailoverError(c *gin.Context, account *Account, upstr
 // newOpenAIResponsesEmptyCompletedFailoverError marks an empty
 // response.completed terminal event as a retryable upstream anomaly. OpenAI
 // Responses streams that deliver only response.created + response.completed
-// with no visible output and no error are treated as silent upstream refusals
-// rather than successful empty replies (issues #5009, #8966).
+// with no output, no usage and no error are treated as silent upstream
+// refusals rather than successful empty replies (issue #5009).
 func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Account, upstreamRequestID string) *UpstreamFailoverError {
 	accountID := int64(0)
 	accountName := ""

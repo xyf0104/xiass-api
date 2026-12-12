@@ -6,7 +6,7 @@
   <h1>XIASS API</h1>
   <p>面向个人与团队的 AI API 网关、账号池和计费管理平台</p>
   <p>
-    <img src="https://img.shields.io/badge/当前版本-v1.3.8-0ea5e9" alt="当前版本 v1.3.8" />
+    <img src="https://img.shields.io/badge/当前版本-v1.3.11-0ea5e9" alt="当前版本 v1.3.11" />
     <img src="https://img.shields.io/badge/Docker-amd64-2496ed" alt="Docker amd64" />
     <img src="https://img.shields.io/badge/Go-1.27-00add8" alt="Go 1.27" />
     <img src="https://img.shields.io/badge/Vue-3-42b883" alt="Vue 3" />
@@ -14,18 +14,9 @@
   </p>
 </div>
 
-> 当前版本：v1.3.8
+> 当前版本：v1.3.11
 
 XIASS API 是本项目唯一的公开源码仓库与正式发布源。仓库包含完整前后端源码、Docker 镜像构建、数据库迁移、一键安装、在线更新、备份恢复和软路由代理节点功能。
-
-## v1.3.0 更新
-
-- 融合 sub2api v0.2.28 及后续兼容修复，保留 XIASS 分组计费、账号顺序、多出口、授权接码与服务器浏览器。
-- 扩展平台目录与跨平台协议路由，支持 Ollama Cloud，并完善 Bedrock、CommandCode、Cline 等供应商的错误恢复。
-- 改进 Codex 压缩请求、Responses 与 WebSocket 流式转发、容量故障转移及模型级限流。
-- 补齐 Gemini Responses、搜索和显式缓存能力，以及 Anthropic 提示词缓存兼容。
-- 新增受限管理员访问密钥与按推理强度配置的渠道倍率，完善长上下文计费和配置保存。
-- 升级 Go 运行时及相关依赖，数据库通过追加迁移升级。
 
 ## 主要功能
 
@@ -278,10 +269,10 @@ arm64 或手动选择“源码构建”的实例不通过 Watchtower 拉取镜�
 需要最稳妥的更新时执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xyf0104/xiass-api/main/deploy/xiass-update.sh | sudo env XIASS_UPDATE_FULL_BACKUP=true bash
+curl -fsSL https://raw.githubusercontent.com/xyf0104/xiass-api/main/deploy/xiass-update.sh | sudo bash
 ```
 
-设置 `XIASS_UPDATE_FULL_BACKUP=true` 后，脚本会验证更新来源，停止容器并创建一致性完整备份，随后同步部署文件、拉取镜像、重建应用并执行健康检查。默认采用低停机更新，仅重建应用并同步辅助组件，完整备份由该开关启用。旧 NoWind 安装会保留既有 Git `origin`，新增 `xiass-upstream` 作为正式更新来源；失败时会尽量恢复原 Git 状态、旧栈和本次新增的 remote。
+该脚本会先验证更新来源，再停止容器并创建一致性完整备份，随后同步部署文件、拉取镜像、重建应用并执行健康检查。旧 NoWind 安装会保留既有 Git `origin`，新增 `xiass-upstream` 作为正式更新来源；失败时会尽量恢复原 Git 状态、旧栈和本次新增的 remote。数据不会被删除。
 
 自定义 Git fork 默认不会被脚本覆盖，且会在停机前退出。确认要切换到 XIASS API 正式发布源时，才显式执行：
 

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRelay_TTFT_OnTurnComplete_FirstTokenMsRecordedForEveryTurn(t *testing.T) {
+func TestRelay_OnTurnComplete_FirstTokenMsRecordedForEveryTurn(t *testing.T) {
 	t.Parallel()
 
 	clientConn := newPassthroughTestFrameConn(nil, false)
@@ -89,7 +89,7 @@ func TestRelay_TTFT_OnTurnComplete_FirstTokenMsRecordedForEveryTurn(t *testing.T
 	}
 }
 
-func TestRelay_TTFT_IsFirstTokenEventDecidesEveryTurnFirstToken(t *testing.T) {
+func TestRelay_IsFirstTokenEventDecidesEveryTurnFirstToken(t *testing.T) {
 	t.Parallel()
 
 	clientConn := newPassthroughTestFrameConn(nil, false)

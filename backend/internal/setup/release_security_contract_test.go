@@ -18,35 +18,8 @@ type securityWorkflowStep struct {
 	Run              string            `yaml:"run"`
 	WorkingDirectory string            `yaml:"working-directory"`
 	With             map[string]string `yaml:"with"`
-	Env              map[string]string `yaml:"env"`
 	If               any               `yaml:"if"`
 	ContinueOnError  any               `yaml:"continue-on-error"`
-}
-
-func TestReleaseTagAndMessageContracts(t *testing.T) {
-	jobs := readSecurityWorkflow(t, "release.yml")
-	_, version := securityStep(t, jobs["update-version"], "Update VERSION file")
-	require.Contains(t, version.Run, "refs/tags/${RELEASE_TAG}^{commit}")
-	require.Contains(t, version.Run, `backend/cmd/server/VERSION)" = "$VERSION"`)
-	require.NotContains(t, version.Run, "github.event.inputs.tag")
-
-	_, release := securityStep(t, jobs["release"], "Run GoReleaser")
-	require.Equal(t, "${{ github.event.inputs.tag || github.ref_name }}", release.Env["GORELEASER_CURRENT_TAG"])
-	_, message := securityStep(t, jobs["release"], "Get tag message")
-	require.Contains(t, message.Run, "/proc/sys/kernel/random/uuid")
-	for _, step := range jobs["release"].Steps {
-		if step.Name == "Send Telegram Notification" {
-			require.Equal(t, "${{ steps.tag_message.outputs.message }}", step.Env["TAG_MESSAGE"])
-			require.NotContains(t, step.Run, "${{ steps.tag_message.outputs.message }}")
-		}
-	}
-	for _, name := range []string{"Build and push Team automation image", "Build and push host updater image"} {
-		_, step := securityStep(t, jobs["build-runtime-support-images"], name)
-		require.Contains(t, step.With["tags"], "${{ steps.lowercase.outputs.owner }}")
-	}
-	_, sync := securityStep(t, jobs["sync-version-file"], "Sync VERSION file to released tag")
-	require.Contains(t, sync.Run, "当前版本：v${VERSION}")
-	require.Contains(t, sync.Run, "当前版本-v${VERSION}-")
 }
 
 type securityWorkflowJob struct {

@@ -16,7 +16,10 @@ describe('CreateAccountModal Grok account types', () => {
     expect(source).toContain("form.platform === 'grok'")
     expect(source).toContain(':placeholder="apiKeyValuePlaceholder"')
     expect(source).toContain("case 'grok': return 'xai-...'")
-    expect(source).toContain("case 'grok': return 'https://api.x.ai/v1'")
+    const grokDefaults = source.match(
+      /form\.platform === 'grok'\s*\? 'https:\/\/api\.x\.ai\/v1'/g
+    )
+    expect(grokDefaults?.length ?? 0).toBeGreaterThanOrEqual(2)
   })
 
   it('wires endpoint presets to API key and OAuth inputs without adding SSO UI', () => {

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// resolveAccountStatsCostForModelsWithUpstreamPriceFactor 计算账号统计定价费用。
+// resolveAccountStatsCostForModels 计算账号统计定价费用。
 // 返回 nil 表示不覆盖，统计时使用 total_cost 作为基础价。
 //
 // 优先级（先命中为准）：
@@ -19,7 +19,31 @@ import (
 // totalCost 是本次请求的客户计费（倍率前），用于优先级 2。
 // serviceTier 是最终参与用户计费的 OpenAI 服务层级，用于优先级 3。
 // reasoningEffort 是最终转发等级；Fable 5.1 max 默认按 3 倍额度消耗。
-func resolveAccountStatsCostForModelsWithUpstreamPriceFactor(
+func resolveAccountStatsCostForModels(
+	ctx context.Context,
+	channelService *ChannelService,
+	billingService *BillingService,
+	accountID int64,
+	groupID int64,
+	upstreamModel string,
+	requestedModel string,
+	tokens UsageTokens,
+	requestCount int,
+	totalCost float64,
+	serviceTier string,
+	reasoningEfforts ...string,
+) *float64 {
+	return resolveAccountStatsCostForModelsWithLongContextGate(
+		ctx, channelService, billingService, accountID, groupID, upstreamModel, requestedModel,
+		tokens, requestCount, totalCost, serviceTier, true, reasoningEfforts...,
+	)
+}
+
+// resolveAccountStatsCostForModelsWithLongContextGate is the account-cost
+// variant that carries the upstream account's long-context billing decision.
+// The public/customer group toggle must not be reused here: account statistics
+// represent the cost charged by the upstream account.
+func resolveAccountStatsCostForModelsWithLongContextGate(
 	ctx context.Context,
 	channelService *ChannelService,
 	billingService *BillingService,
@@ -32,7 +56,6 @@ func resolveAccountStatsCostForModelsWithUpstreamPriceFactor(
 	totalCost float64,
 	serviceTier string,
 	longContextPricingEnabled bool,
-	upstreamPriceFactor float64,
 	reasoningEfforts ...string,
 ) *float64 {
 	reasoningEffort := ""
@@ -77,16 +100,20 @@ func resolveAccountStatsCostForModelsWithUpstreamPriceFactor(
 
 	// 优先级 3：模型定价文件（LiteLLM）默认价格
 	if billingService != nil {
-		cost := tryModelFilePricingWithLongContextGate(
+		if longContextPricingEnabled {
+			return tryModelFilePricing(billingService, upstreamModel, tokens, serviceTier, reasoningEffort)
+		}
+		return tryModelFilePricingWithLongContextGate(
 			billingService, upstreamModel, tokens, serviceTier, longContextPricingEnabled, reasoningEffort,
 		)
-		if cost != nil && upstreamPriceFactor > 0 {
-			*cost *= upstreamPriceFactor
-		}
-		return cost
 	}
 
 	return nil
+}
+
+// tryModelFilePricing 使用模型定价文件（LiteLLM/fallback）中的价格计算费用。
+func tryModelFilePricing(billingService *BillingService, model string, tokens UsageTokens, serviceTier string, reasoningEfforts ...string) *float64 {
+	return tryModelFilePricingWithLongContextGate(billingService, model, tokens, serviceTier, true, reasoningEfforts...)
 }
 
 // tryModelFilePricingWithLongContextGate keeps account statistics on the same
@@ -171,10 +198,7 @@ func tryCustomRulesForModels(
 			if pricing != nil {
 				cost := calculateStatsCost(pricing, tokens, requestCount)
 				if cost != nil {
-					*cost *= maxReasoningEffortBillingMultiplier(model, reasoningEffort, &ModelPricing{
-						MaxReasoningEffortMultiplier: pricing.MaxReasoningEffortMultiplier,
-						ReasoningEffortMultipliers:   pricing.ReasoningEffortMultipliers,
-					})
+					*cost *= maxReasoningEffortBillingMultiplier(model, reasoningEffort, nil)
 				}
 				return cost
 			}
@@ -312,7 +336,7 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 
 // applyAccountStatsCost resolves the account stats cost for a usage log entry.
 // It resolves the upstream model (falling back to the requested model) and calls
-// the 4-level priority chain via resolveAccountStatsCostForModelsWithUpstreamPriceFactor.
+// the 4-level priority chain via resolveAccountStatsCostForModels.
 func applyAccountStatsCost(
 	ctx context.Context,
 	usageLog *UsageLog,
@@ -321,10 +345,9 @@ func applyAccountStatsCost(
 	upstreamModel, requestedModel string,
 	tokens UsageTokens,
 	totalCost float64,
-	upstreamPriceFactors ...float64,
 ) {
 	applyAccountStatsCostWithLongContextGate(
-		ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel, tokens, totalCost, true, upstreamPriceFactors...,
+		ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel, tokens, totalCost, true,
 	)
 }
 
@@ -339,7 +362,6 @@ func applyAccountStatsCostWithLongContextGate(
 	tokens UsageTokens,
 	totalCost float64,
 	longContextPricingEnabled bool,
-	upstreamPriceFactors ...float64,
 ) {
 	model := upstreamModel
 	if model == "" {
@@ -357,13 +379,16 @@ func applyAccountStatsCostWithLongContextGate(
 	if usageLog != nil && usageLog.ReasoningEffort != nil {
 		reasoningEffort = *usageLog.ReasoningEffort
 	}
-	upstreamPriceFactor := 1.0
-	if len(upstreamPriceFactors) > 0 && upstreamPriceFactors[0] > 0 {
-		upstreamPriceFactor = upstreamPriceFactors[0]
+	if longContextPricingEnabled {
+		usageLog.AccountStatsCost = resolveAccountStatsCostForModels(
+			ctx, cs, bs, accountID, groupID, model, requestedModel, tokens, requestCount, totalCost, serviceTier,
+			reasoningEffort,
+		)
+		return
 	}
-	usageLog.AccountStatsCost = resolveAccountStatsCostForModelsWithUpstreamPriceFactor(
+	usageLog.AccountStatsCost = resolveAccountStatsCostForModelsWithLongContextGate(
 		ctx, cs, bs, accountID, groupID, model, requestedModel, tokens, requestCount, totalCost, serviceTier,
-		longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+		false, reasoningEffort,
 	)
 }
 

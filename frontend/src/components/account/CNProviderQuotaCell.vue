@@ -74,7 +74,12 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const visible = computed(() => cnQuotaCellVisible(props.account))
+const readMode = (): string => {
+  const mode = props.account.credentials?.account_mode
+  return typeof mode === 'string' ? mode : ''
+}
+
+const visible = computed(() => cnQuotaCellVisible(props.account.platform, readMode()))
 
 const loading = ref(false)
 const error = ref<string | null>(null)

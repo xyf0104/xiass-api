@@ -32,32 +32,10 @@ func (r *accountRepository) UpdateAntigravityOAuthCredentialsIfUnchanged(
 	if err != nil {
 		return false, err
 	}
-	oldIdentity, newIdentity := service.AntigravityOAuthCapabilityRefreshIdentities(expectedCredentials, credentials, expectedProxyID)
-	proxyRevision := ""
-	legacyProxyCutoff := ""
-	if expectedProxyID != nil && expectedProxyUpdatedAt != nil && !expectedProxyUpdatedAt.IsZero() {
-		proxyRevision = expectedProxyUpdatedAt.UTC().Format(time.RFC3339Nano)
-		legacyProxyCutoff = expectedProxyUpdatedAt.UTC().Truncate(time.Second).Add(time.Second).Format(time.RFC3339)
-	}
 	result, err := r.sql.ExecContext(ctx, `
 		WITH updated AS (
 		UPDATE accounts AS a
 		SET credentials = $1::jsonb,
-			extra = CASE
-				WHEN $8::text <> '' AND a.extra -> 'upstream_model_metadata' ->> 'identity' = $8
-					AND (a.proxy_id IS NULL OR ($10::text <> '' AND (
-						a.extra -> 'upstream_model_metadata' ->> 'proxy_updated_at' = $10 OR (
-							COALESCE(a.extra -> 'upstream_model_metadata' ->> 'proxy_updated_at', '') = ''
-							AND a.extra -> 'upstream_model_metadata' ->> 'synced_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
-							AND a.extra -> 'upstream_model_metadata' ->> 'synced_at' >= $11
-						)
-					)))
-				THEN CASE WHEN a.proxy_id IS NULL
-					THEN jsonb_set(a.extra, '{upstream_model_metadata,identity}', to_jsonb($9::text))
-					ELSE jsonb_set(jsonb_set(a.extra, '{upstream_model_metadata,identity}', to_jsonb($9::text)), '{upstream_model_metadata,proxy_updated_at}', to_jsonb($10::text))
-				END
-				ELSE a.extra
-			END,
 			updated_at = NOW()
 		WHERE a.id = $2
 			AND a.deleted_at IS NULL
@@ -73,7 +51,7 @@ func (r *accountRepository) UpdateAntigravityOAuthCredentialsIfUnchanged(
 			RETURNING a.id
 		)
 		INSERT INTO scheduler_outbox (event_type, account_id, group_id, payload)
-		SELECT $12, updated.id, NULL, NULL FROM updated
+		SELECT $8, updated.id, NULL, NULL FROM updated
 	`,
 		string(credentialsJSON),
 		id,
@@ -82,10 +60,6 @@ func (r *accountRepository) UpdateAntigravityOAuthCredentialsIfUnchanged(
 		string(expectedJSON),
 		expectedProxyID,
 		expectedProxyUpdatedAt,
-		oldIdentity,
-		newIdentity,
-		proxyRevision,
-		legacyProxyCutoff,
 		service.SchedulerOutboxEventAccountChanged,
 	)
 	if err != nil {

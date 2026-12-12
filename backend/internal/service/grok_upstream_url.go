@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -109,28 +108,6 @@ func buildGrokBillingURL(account *Account, cfg *config.Config, weekly bool) (str
 
 func isGrokCLIProxyBaseURL(raw string) bool {
 	return isGrokCLIProxyTarget(raw)
-}
-
-// buildGrokVoiceURL uses the media base, falling back to the official API
-// when the account uses the CLI proxy, which does not expose Voice endpoints.
-func buildGrokVoiceURL(account *Account, cfg *config.Config, endpoint string) (string, error) {
-	validator, err := grokBaseURLValidator(account, cfg)
-	if err != nil {
-		return "", err
-	}
-	base := account.GetGrokMediaBaseURL()
-	if strings.TrimSpace(base) == "" || isGrokCLIProxyBaseURL(base) {
-		base = xai.DefaultBaseURL
-	}
-	validated, err := validator(base)
-	if err != nil {
-		return "", err
-	}
-	endpoint = strings.Trim(strings.TrimSpace(endpoint), "/")
-	if endpoint == "" {
-		return "", fmt.Errorf("voice endpoint is required")
-	}
-	return strings.TrimRight(validated, "/") + "/" + endpoint, nil
 }
 
 func buildGrokMediaURL(account *Account, cfg *config.Config, endpoint GrokMediaEndpoint, requestID string) (string, error) {

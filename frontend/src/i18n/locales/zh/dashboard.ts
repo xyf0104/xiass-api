@@ -165,7 +165,6 @@ export default {
     useKey: '使用密钥',
     useKeyModal: {
       title: '使用 API 密钥',
-      platform: '平台',
       description: '将以下环境变量添加到您的终端配置文件或直接在终端中运行。',
       copy: '复制',
       copied: '已复制',
@@ -259,15 +258,8 @@ export default {
     ccsClientSelect: {
       title: '选择客户端',
       description: '请选择您要导入到 CC-Switch 的客户端类型：',
-      transportTitle: '选择 Codex 传输方式',
-      codexHttp: 'Codex CLI (HTTP)',
-      codexHttpDesc: '使用 HTTP 流式传输',
-      codexWebSocket: 'Codex CLI (WebSocket)',
-      codexWebSocketDesc: '需要网关及所用反向代理支持 WebSocket',
       claudeCode: 'Claude Code',
       claudeCodeDesc: '导入为 Claude Code 配置',
-      grokBuild: 'Grok Build',
-      grokBuildDesc: '导入为 Grok Build 配置',
       geminiCli: 'Gemini CLI',
       geminiCliDesc: '导入为 Gemini CLI 配置'
     },
@@ -379,7 +371,6 @@ export default {
     model: '模型',
     requestedModel: '请求',
     upstreamModel: '上游',
-    responseModel: '实际响应模型',
 	  sentUpstreamModel: '发往上游',
 	  upstreamResponseModel: '上游响应',
 	  upstreamModelMismatch: '上游响应模型不一致',
@@ -463,7 +454,6 @@ export default {
     original: '原始',
     billed: '计费',
     noRecords: '未找到使用记录，请尝试调整筛选条件。',
-    statsUnavailable: '用量统计暂不可用',
     failedToLoad: '加载使用记录失败',
     noDataToExport: '没有可导出的数据',
     exportSuccess: '使用数据导出成功',
@@ -527,8 +517,7 @@ export default {
       zhipu: '智谱 GLM',
       deepseek: 'DeepSeek',
       minimax: 'MiniMax',
-      opencode_go: 'OpenCode',
-      ollama_cloud: 'Ollama Cloud'
+      opencode_go: 'OpenCode'
     },
     checkMode: {
       probe: '探活',

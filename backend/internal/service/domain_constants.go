@@ -48,10 +48,6 @@ const (
 	PlatformDeepseek    = domain.PlatformDeepseek
 	PlatformMiniMax     = domain.PlatformMiniMax
 	PlatformOpenCodeGo  = domain.PlatformOpenCodeGo
-	PlatformTypeSafe    = domain.PlatformTypeSafe
-	PlatformCommandCode = domain.PlatformCommandCode
-	PlatformCline       = domain.PlatformCline
-	PlatformOllamaCloud = domain.PlatformOllamaCloud
 	PlatformComposite   = domain.PlatformComposite
 )
 
@@ -61,9 +57,6 @@ const (
 	AccountModeCoding = domain.AccountModeCoding
 	AccountModeZen    = domain.AccountModeZen
 	AccountModeGo     = domain.AccountModeGo
-
-	AccountModeOllamaLegacy  = domain.AccountModeOllamaLegacy  // Ollama Cloud legacy：5h / 7d 滚动窗口
-	AccountModeOllamaCredits = domain.AccountModeOllamaCredits // Ollama Cloud 月度美元信用池
 )
 
 // 上游 API 协议（国产供应商）：决定转发端点与格式，与接入模式正交。
@@ -84,9 +77,6 @@ const (
 	DefaultMiniMaxBaseURL     = "https://api.minimaxi.com/v1"
 	DefaultOpenCodeGoBaseURL  = "https://opencode.ai/zen/go/v1"
 	DefaultOpenCodeZenBaseURL = "https://opencode.ai/zen/v1"
-	DefaultOllamaCloudBaseURL = "https://ollama.com/v1"
-	DefaultCommandCodeBaseURL = "https://api.commandcode.ai/provider/v1"
-	DefaultClineBaseURL       = "https://api.cline.bot/api/v1"
 )
 
 // 国产供应商 Anthropic 协议端点的默认 base_url。
@@ -98,8 +88,6 @@ const (
 	DefaultMiniMaxAnthropicBaseURL     = "https://api.minimaxi.com/anthropic"
 	DefaultOpenCodeGoAnthropicBaseURL  = "https://opencode.ai/zen/go"
 	DefaultOpenCodeZenAnthropicBaseURL = "https://opencode.ai/zen"
-	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
-	DefaultCommandCodeAnthropicBaseURL = "https://api.commandcode.ai/provider"
 )
 
 // IsCNProvider 报告 platform 是否为国产 OpenAI 兼容供应商（kimi/zhipu/deepseek）。
@@ -117,10 +105,11 @@ func IsOpenCodeGo(platform string) bool {
 }
 
 func IsMultiProtocolAPIKeyProvider(platform string) bool {
-	return LookupProviderProfile(platform) != nil
+	return IsCNProvider(platform) || IsOpenCodeGo(platform)
 }
 
-// AllowedSchedulingThresholdPlatforms lists providers that report quota windows.
+// AllowedSchedulingThresholdPlatforms mirrors the upstream v0.1.179
+// scheduling contract. DeepSeek is balance-based and is intentionally absent.
 var AllowedSchedulingThresholdPlatforms = []string{
 	PlatformOpenAI,
 	PlatformAnthropic,
@@ -129,15 +118,26 @@ var AllowedSchedulingThresholdPlatforms = []string{
 	PlatformZhipu,
 	PlatformMiniMax,
 	PlatformOpenCodeGo,
-	PlatformCommandCode,
-	PlatformOllamaCloud,
 }
 
 // SettingKeyAccountSchedulingThresholds stores per-platform pause thresholds.
 const SettingKeyAccountSchedulingThresholds = "account_scheduling_thresholds"
 
-// AllowedQuotaPlatforms lists the concrete platforms with user quotas.
-var AllowedQuotaPlatforms = domain.ConcretePlatformIDs()
+// AllowedQuotaPlatforms 是允许设置 user × platform quota 的平台列表（单一权威来源）。
+// ent/schema/user_platform_quota.go 的 Validate 函数独立维护（构建期约束），
+// 若新增平台需同步修改该 schema。
+var AllowedQuotaPlatforms = []string{
+	PlatformAnthropic,
+	PlatformOpenAI,
+	PlatformGemini,
+	PlatformAntigravity,
+	PlatformGrok,
+	PlatformKimi,
+	PlatformZhipu,
+	PlatformDeepseek,
+	PlatformMiniMax,
+	PlatformOpenCodeGo,
+}
 
 // IsAllowedQuotaPlatform 报告 s 是否为合法的 quota platform 标识。
 func IsAllowedQuotaPlatform(s string) bool {
@@ -534,8 +534,6 @@ const (
 
 	// SettingKeyOllamaCloudUsageSettings stores the opt-in global runner switch and interval.
 	SettingKeyOllamaCloudUsageSettings = "ollama_cloud_usage_settings"
-
-	SettingKeyOpenCodeGoUsageSettings = "opencode_go_usage_settings"
 
 	// =========================
 	// Overload Cooldown (529)

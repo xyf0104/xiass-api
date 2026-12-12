@@ -174,20 +174,21 @@ function emptyRow(p: PlatformQuotaPlatform): QuotaRow {
 }
 
 function normalize(items: PlatformQuotaItem[]): QuotaRow[] {
-  const rows = new Map(PLATFORMS.map((platform) => [platform, emptyRow(platform)]))
-  // Keep server-provided platforms because saving replaces the entire quota list.
-  for (const it of items) {
-    rows.set(it.platform, {
-      platform: it.platform,
+  const byPlatform = new Map<PlatformQuotaPlatform, PlatformQuotaItem>()
+  for (const it of items) byPlatform.set(it.platform, it)
+  return PLATFORMS.map((p) => {
+    const it = byPlatform.get(p)
+    if (!it) return emptyRow(p)
+    return {
+      platform: p,
       daily_limit_usd: it.daily_limit_usd ?? null,
       weekly_limit_usd: it.weekly_limit_usd ?? null,
       monthly_limit_usd: it.monthly_limit_usd ?? null,
       daily_usage_usd: it.daily_usage_usd ?? 0,
       weekly_usage_usd: it.weekly_usage_usd ?? 0,
       monthly_usage_usd: it.monthly_usage_usd ?? 0,
-    })
-  }
-  return [...rows.values()]
+    }
+  })
 }
 
 function formatUsage(n: number): string {

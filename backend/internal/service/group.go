@@ -20,7 +20,6 @@ type Group struct {
 	ID             int64
 	Name           string
 	Description    string
-	I18n           GroupI18n
 	Platform       string
 	RateMultiplier float64
 	// 高峰时段倍率：peak_rate_enabled 为 true 且当前时刻处于 [PeakStart, PeakEnd) 时，
@@ -45,7 +44,6 @@ type Group struct {
 	// 图片生成计费配置（antigravity 和 gemini 平台使用）
 	AllowImageGeneration         bool
 	AllowBatchImageGeneration    bool
-	ImageCountBilling            bool
 	ImageRateIndependent         bool
 	ImageRateMultiplier          float64
 	ImagePrice1K                 *float64
@@ -169,14 +167,6 @@ func (g *Group) HasWeeklyLimit() bool {
 
 func (g *Group) HasMonthlyLimit() bool {
 	return g.MonthlyLimitUSD != nil && *g.MonthlyLimitUSD > 0
-}
-
-// GetSearchPricePer1k returns the configured search price, including explicit zero.
-func (g *Group) GetSearchPricePer1k() *float64 {
-	if g == nil {
-		return nil
-	}
-	return g.SearchPricePer1k
 }
 
 // GetImagePrice 根据 image_size 返回对应的图片生成价格

@@ -31,8 +31,7 @@ import (
 
 // forwardAnthropicViaNativeAnthropicEndpoint 将 Anthropic Messages 请求零转换
 // 直通到国产供应商的原生 Anthropic 端点。仅做模型名映射与少量 body 清洗
-// （空文本块 / web-search 历史块），协议本身不转换。对 DeepSeek 官方账号补齐
-// tool_use 历史的单个空格占位 thinking 块（thinking 模式下缺 thinking 会被上游 400）。
+// （空文本块 / web-search 历史块），协议本身不转换。
 func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 	ctx context.Context,
 	c *gin.Context,
@@ -72,12 +71,6 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 	body = StripEmptyTextBlocks(body)
 	body = FilterWebSearchHistoryBlocks(body, upstreamModel)
 
-	// thinking 模式下 DeepSeek 要求工具续接历史回传 thinking 块；缺失时上游
-	// 自动恢复失败会返回 400。仅对 DeepSeek 官方账号、thinking 启用时生效。
-	if shouldRepairDeepSeekAnthropicThinking(account, body) {
-		body = ensureDeepSeekAnthropicThinkingBlocks(body)
-	}
-
 	logger.LegacyPrintf("service.gateway", "[CN Anthropic 直通] account=%d(%s) platform=%s model=%s upstream=%s stream=%v",
 		account.ID, account.Name, account.Platform, originalModel, upstreamModel, clientStream)
 
@@ -101,12 +94,6 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 	if err != nil {
 		return nil, err
 	}
-
-	// adaptive/anthropic 协议账号的真实出站端点是供应商原生 /v1/messages（非
-	// Responses）。发送前记录实际端点与最终映射模型，404/500 等失败没有
-	// OpenAIForwardResult 时错误日志仍能报告真实值。
-	SetOpsUpstreamEndpoint(c, "/v1/messages")
-	SetOpsUpstreamModel(c, upstreamModel)
 
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 	if err != nil {
@@ -141,7 +128,7 @@ func (s *OpenAIGatewayService) nativeAnthropicTargetURL(account *Account) (strin
 	if err != nil {
 		return "", fmt.Errorf("invalid base_url: %w", err)
 	}
-	return buildOpenAIEndpointURL(validatedURL, "/v1/messages"), nil
+	return strings.TrimRight(validatedURL, "/") + "/v1/messages", nil
 }
 
 func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
@@ -166,13 +153,6 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 		body = sanitized
 	}
 	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, account.GetAnthropicProtocolBaseURL(), body)
-
-	// Ollama Cloud 请求期定价预检（api_protocol=anthropic 的独立构造器，覆盖
-	// messages / responses / chat_completions 三条 anthropic 原生直通入站）：未定价
-	// 模型在任何上游 I/O 之前显式 400，且 400 已由 helper 写出。
-	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
-		return nil, nil, err
-	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -208,7 +188,7 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 	}
 
 	// 账号级请求头覆写（最终生效，覆盖上面所有来源的同名头）
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 
 	return req, body, nil
 }
@@ -269,7 +249,6 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
-		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		UpstreamEndpoint:              "/v1/messages",
 		Stream:                        false,
 		ReasoningEffort:               reasoningEffort,
@@ -545,7 +524,6 @@ func (s *OpenAIGatewayService) nativeAnthropicStreamResult(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
-		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		UpstreamEndpoint:              "/v1/messages",
 		Stream:                        true,
 		ReasoningEffort:               reasoningEffort,

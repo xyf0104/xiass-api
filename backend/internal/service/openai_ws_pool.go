@@ -96,7 +96,6 @@ type openAIWSHandshakeCompatibilityKey struct {
 	codexWindowID       string
 	managedTicket       bool
 	ticketDigest        string
-	reportedIdentity    string
 }
 
 type openAIWSConnLease struct {
@@ -2129,7 +2128,6 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 			Err:             errors.New("openai ws dialer returned nil connection"),
 		}
 	}
-	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
 	id := p.nextConnID(req.Account.ID)
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders)
 	accountID := req.Account.ID
@@ -2379,8 +2377,7 @@ func normalizeOpenAIWSBetaFeatures(headers http.Header) string {
 
 func normalizeOpenAIWSHandshakeCompatibility(account *Account, headers http.Header) openAIWSHandshakeCompatibilityKey {
 	key := openAIWSHandshakeCompatibilityKey{
-		betaFeatures:     normalizeOpenAIWSBetaFeatures(headers),
-		reportedIdentity: account.headerOverrideReportedIdentity(headers),
+		betaFeatures: normalizeOpenAIWSBetaFeatures(headers),
 	}
 	if OpenAICodexTicketEnabledForAccount(account) {
 		key.managedTicket = true

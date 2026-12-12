@@ -16,29 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const gatewayStreamHeartbeatBytesKey = "gateway_stream_heartbeat_bytes"
-
-func recordGatewayStreamHeartbeat(c *gin.Context, written int) {
-	if c == nil || written <= 0 {
-		return
-	}
-	total, _ := c.Get(gatewayStreamHeartbeatBytesKey)
-	heartbeatBytes, _ := total.(int)
-	c.Set(gatewayStreamHeartbeatBytesKey, heartbeatBytes+written)
-}
-
-func gatewayStreamHasOnlyHeartbeats(c *gin.Context) bool {
-	if c == nil || c.Writer == nil {
-		return false
-	}
-	value, ok := c.Get(gatewayStreamHeartbeatBytesKey)
-	if !ok {
-		return false
-	}
-	heartbeatBytes, _ := value.(int)
-	return heartbeatBytes > 0 && c.Writer.Size() == heartbeatBytes
-}
-
 // claudeCodeValidator is a singleton validator for Claude Code client detection
 var claudeCodeValidator = service.NewClaudeCodeValidator()
 
@@ -234,77 +211,12 @@ func (h *ConcurrencyHelper) TryAcquireUserSlot(ctx context.Context, userID int64
 	return result.ReleaseFunc, true, nil
 }
 
-// AcquireUserSlotForAPIKeyWithWait acquires a user concurrency slot for a
-// connection that cannot carry SSE pings, such as a WebSocket turn. Like the
-// HTTP path, it waits in the bounded per-user queue for up to timeout instead
-// of failing as soon as the user is at the limit.
-//
-// It returns *WaitQueueFullError when the queue is full, *ConcurrencyError when
-// the wait times out, and the context error when ctx ends first.
-func (h *ConcurrencyHelper) AcquireUserSlotForAPIKeyWithWait(ctx context.Context, userID int64, maxConcurrency int, apiKeyID int64, timeout time.Duration) (func(), error) {
+func (h *ConcurrencyHelper) TryAcquireUserSlotForAPIKey(ctx context.Context, userID int64, maxConcurrency int, apiKeyID int64) (func(), bool, error) {
 	releaseFunc, acquired, err := h.TryAcquireUserSlot(ctx, userID, maxConcurrency)
-	if err != nil {
-		return nil, err
+	if err != nil || !acquired {
+		return releaseFunc, acquired, err
 	}
-	if acquired {
-		return h.withAPIKeySlot(ctx, apiKeyID, releaseFunc), nil
-	}
-
-	queueLimit := service.CalculateMaxWait(maxConcurrency) - maxConcurrency
-	if queueLimit < 1 {
-		queueLimit = 1
-	}
-	canWait, err := h.IncrementWaitCount(ctx, userID, queueLimit)
-	if err != nil {
-		return nil, err
-	}
-	if !canWait {
-		return nil, &WaitQueueFullError{SlotType: "user"}
-	}
-	defer h.DecrementWaitCount(ctx, userID)
-
-	releaseFunc, err = h.waitForUserSlot(ctx, userID, maxConcurrency, timeout)
-	if err != nil {
-		return nil, err
-	}
-	return h.withAPIKeySlot(ctx, apiKeyID, releaseFunc), nil
-}
-
-// waitForUserSlot polls for a user slot with the same backoff as
-// waitForSlotWithPingTimeout, without writing anything to the client.
-func (h *ConcurrencyHelper) waitForUserSlot(ctx context.Context, userID int64, maxConcurrency int, timeout time.Duration) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	backoff := initialBackoff
-	timer := time.NewTimer(backoff)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-waitCtx.Done():
-			if parentErr := ctx.Err(); parentErr != nil {
-				return nil, parentErr
-			}
-			return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
-		case <-timer.C:
-			result, err := h.concurrencyService.AcquireUserSlot(waitCtx, userID, maxConcurrency)
-			if err != nil {
-				if parentErr := ctx.Err(); parentErr != nil {
-					return nil, parentErr
-				}
-				if waitCtx.Err() != nil {
-					return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
-				}
-				return nil, err
-			}
-			if result.Acquired {
-				return result.ReleaseFunc, nil
-			}
-			backoff = nextBackoff(backoff)
-			timer.Reset(backoff)
-		}
-	}
+	return h.withAPIKeySlot(ctx, apiKeyID, releaseFunc), true, nil
 }
 
 // AcquireOpenAIWSIngressLease bounds the whole client WebSocket lifecycle,
@@ -495,11 +407,9 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 				c.Header("X-Accel-Buffering", "no")
 				*streamStarted = true
 			}
-			written, err := fmt.Fprint(c.Writer, string(h.pingFormat))
-			if err != nil {
+			if _, err := fmt.Fprint(c.Writer, string(h.pingFormat)); err != nil {
 				return nil, err
 			}
-			recordGatewayStreamHeartbeat(c, written)
 			flusher.Flush()
 
 		case <-timer.C:

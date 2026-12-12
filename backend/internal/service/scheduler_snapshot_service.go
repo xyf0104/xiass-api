@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 )
 
@@ -68,10 +66,6 @@ type schedulerAccountQueryCache struct {
 type schedulerSnapshotAccountIDWriter interface {
 	SetSnapshotAndReturnAccountIDs(ctx context.Context, bucket SchedulerBucket, token SchedulerBucketWriteToken, accounts []Account) ([]int64, error)
 	SetSnapshotByAccountIDs(ctx context.Context, bucket SchedulerBucket, token SchedulerBucketWriteToken, accountIDs []int64) error
-}
-
-type schedulerSnapshotMemberRepository interface {
-	ListSchedulerSnapshotMembers(ctx context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]Account, error)
 }
 
 func newSchedulerAccountQueryCache(taskSets ...[]schedulerBucketWriteTask) *schedulerAccountQueryCache {
@@ -231,13 +225,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		if err != nil {
 			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] cache read failed: bucket=%s err=%v", bucket.String(), err)
 		} else if hit {
-			accounts := derefAccounts(cached)
-			if s.cfg.SimpleModeGroupIsolationEnabled() {
-				accounts = slices.DeleteFunc(accounts, func(account Account) bool {
-					return !account.matchesSchedulingGroup(groupID)
-				})
-			}
-			return filterSchedulerSnapshotAccounts(accounts), useMixed, nil
+			return derefAccounts(cached), useMixed, nil
 		}
 		token, err := s.cache.CaptureBucketWriteToken(ctx, bucket)
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -280,7 +268,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		}
 	}
 
-	return filterSchedulerSnapshotAccounts(accounts), useMixed, nil
+	return accounts, useMixed, nil
 }
 
 // ListSchedulableAccountsFromDatabase performs the bounded, read-only fallback
@@ -305,37 +293,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccountsFromDatabase(ctx conte
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, useMixed, ctxErr
 	}
-	return filterSchedulerSnapshotAccounts(accounts), useMixed, nil
-}
-
-// Match the scheduling queries while letting timed members stay in the snapshot.
-func filterSchedulerSnapshotAccounts(accounts []Account) []Account {
-	now := time.Now()
-	return slices.DeleteFunc(accounts, func(account Account) bool {
-		return account.Status != StatusActive || !account.Schedulable ||
-			(account.AutoPauseOnExpired && account.ExpiresAt != nil && !now.Before(*account.ExpiresAt)) ||
-			(account.TempUnschedulableUntil != nil && now.Before(*account.TempUnschedulableUntil)) ||
-			(account.OverloadUntil != nil && now.Before(*account.OverloadUntil)) ||
-			(account.RateLimitResetAt != nil && now.Before(*account.RateLimitResetAt))
-	})
-}
-
-// hydrateSelectedAccount checks the full account before handing it to the forwarder.
-func (s *SchedulerSnapshotService) hydrateSelectedAccount(ctx context.Context, groupID *int64, account *Account) (*Account, error) {
-	if s == nil || account == nil {
-		return account, nil
-	}
-	hydrated, err := s.GetAccount(ctx, account.ID)
-	if err != nil {
-		return nil, err
-	}
-	if hydrated == nil {
-		return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
-	}
-	if s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID) {
-		return nil, ErrNoAvailableAccounts
-	}
-	return hydrated, nil
+	return accounts, useMixed, nil
 }
 
 func (s *SchedulerSnapshotService) GetAccount(ctx context.Context, accountID int64) (*Account, error) {
@@ -675,14 +633,14 @@ func (s *SchedulerSnapshotService) handleBulkAccountEvent(ctx context.Context, p
 			continue
 		}
 		accountGroupIDs := s.normalizeGroupIDs(account.GroupIDs)
-		switch {
-		case account.Platform == PlatformAntigravity:
+		switch account.Platform {
+		case PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo:
+			addPlatformGroups(account.Platform, accountGroupIDs)
+		case PlatformAntigravity:
 			// 批量更新可能刚关闭 mixed_scheduling，仍需清理两个兼容平台的旧快照。
 			addPlatformGroups(PlatformAntigravity, accountGroupIDs)
 			addPlatformGroups(PlatformAnthropic, accountGroupIDs)
 			addPlatformGroups(PlatformGemini, accountGroupIDs)
-		case domain.IsConcretePlatform(account.Platform):
-			addPlatformGroups(account.Platform, accountGroupIDs)
 		default:
 			return s.rebuildByGroupIDs(ctx, rebuildGroupIDs, "account_bulk_change", seen)
 		}
@@ -753,7 +711,7 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 }
 
 func (s *SchedulerSnapshotService) handleGroupEvent(ctx context.Context, groupID *int64, seen map[batchSeenKey]struct{}) error {
-	if groupID == nil || *groupID <= 0 || s.cfg.UsesSharedSimpleModePool() {
+	if groupID == nil || *groupID <= 0 || s.isRunModeSimple() {
 		return nil
 	}
 	if seen != nil {
@@ -785,7 +743,7 @@ func (s *SchedulerSnapshotService) reconcileGroupLifecycle(ctx context.Context, 
 // active 仅 Reopen canonical bucket；missing/inactive 同时 Retire canonical 与已登记历史 bucket；
 // group event 路径只有在权威决策和后续重建全部成功后才会标记 seen。
 func (s *SchedulerSnapshotService) prepareGroupLifecycle(ctx context.Context, groupID int64, knownHistorical []SchedulerBucket) (plan schedulerGroupLifecyclePlan, retErr error) {
-	if groupID <= 0 || s.cfg.UsesSharedSimpleModePool() {
+	if groupID <= 0 || s.isRunModeSimple() {
 		return schedulerGroupLifecyclePlan{}, nil
 	}
 	if s.cache == nil || s.groupRepo == nil {
@@ -891,8 +849,8 @@ func (s *SchedulerSnapshotService) rebuildByAccount(ctx context.Context, account
 	return s.rebuildBuckets(ctx, buckets, reason)
 }
 
-func schedulerSnapshotPlatforms() []string {
-	return domain.CompositePrecedencePlatformIDs()
+func schedulerSnapshotPlatforms() [10]string {
+	return [10]string{PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo}
 }
 
 // 生命周期辅助函数有意排除 group0；full rebuild 构造 group0 canonical 集时必须显式调用 canonical helper。
@@ -1113,15 +1071,16 @@ func (s *SchedulerSnapshotService) rebuildFullSnapshot(ctx context.Context, reas
 		return ErrSchedulerCacheNotReady
 	}
 
-	// 所有模式均依赖桶注册表。按分组调度时还要读取活跃分组 ID，
-	// 并在租约内确认分组状态后才可退休历史桶。
+	// 当前模式所需的全局读取必须先成功：桶注册表始终必需，standard 还需活跃分组 ID；
+	// 失败时不执行 Capture/Retire/Reopen 或 DB 查询。
+	// simple 模式不获取分组生命周期权威；standard 的 stale candidate 仍须在租约内 fresh 确认后才能退休。
 	registered, err := s.cache.ListBuckets(ctx)
 	if err != nil {
 		return err
 	}
 	registered = dedupeBuckets(registered)
 
-	if s.cfg.UsesSharedSimpleModePool() {
+	if s.isRunModeSimple() {
 		canonical := schedulerCanonicalBuckets(0)
 		captured, err := s.captureFullRebuildCanonicalTasks(ctx, canonical)
 		if err != nil {
@@ -1537,28 +1496,8 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 		return nil, ErrSchedulerCacheNotReady
 	}
 	groupID := bucket.GroupID
-	if s.cfg.UsesSharedSimpleModePool() {
+	if s.isRunModeSimple() {
 		groupID = 0
-	}
-	if repo, ok := s.accountRepo.(schedulerSnapshotMemberRepository); ok {
-		platforms := []string{bucket.Platform}
-		if useMixed {
-			platforms = append(platforms, PlatformAntigravity)
-		}
-		var scopedGroupID *int64
-		if groupID > 0 {
-			scopedGroupID = &groupID
-		}
-		accounts, err := repo.ListSchedulerSnapshotMembers(ctx, scopedGroupID, platforms, s.cfg.UsesSharedSimpleModePool())
-		if err != nil {
-			return nil, err
-		}
-		if useMixed {
-			accounts = slices.DeleteFunc(accounts, func(account Account) bool {
-				return account.Platform == PlatformAntigravity && !account.IsMixedSchedulingEnabled()
-			})
-		}
-		return accounts, nil
 	}
 
 	if useMixed {
@@ -1567,7 +1506,7 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 		var err error
 		if groupID > 0 {
 			accounts, err = s.accountRepo.ListSchedulableByGroupIDAndPlatforms(ctx, groupID, platforms)
-		} else if s.cfg.UsesSharedSimpleModePool() {
+		} else if s.isRunModeSimple() {
 			accounts, err = s.accountRepo.ListSchedulableByPlatforms(ctx, platforms)
 		} else {
 			accounts, err = s.accountRepo.ListSchedulableUngroupedByPlatforms(ctx, platforms)
@@ -1588,7 +1527,7 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 	if groupID > 0 {
 		return s.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, groupID, bucket.Platform)
 	}
-	if s.cfg.UsesSharedSimpleModePool() {
+	if s.isRunModeSimple() {
 		return s.accountRepo.ListSchedulableByPlatform(ctx, bucket.Platform)
 	}
 	return s.accountRepo.ListSchedulableUngroupedByPlatform(ctx, bucket.Platform)
@@ -1627,7 +1566,7 @@ func (s *SchedulerSnapshotService) bucketFor(groupID *int64, platform string, mo
 }
 
 func (s *SchedulerSnapshotService) normalizeGroupID(groupID *int64) int64 {
-	if s.cfg.UsesSharedSimpleModePool() {
+	if s.isRunModeSimple() {
 		return 0
 	}
 	if groupID == nil || *groupID <= 0 {
@@ -1637,7 +1576,7 @@ func (s *SchedulerSnapshotService) normalizeGroupID(groupID *int64) int64 {
 }
 
 func (s *SchedulerSnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
-	if s.cfg.UsesSharedSimpleModePool() {
+	if s.isRunModeSimple() {
 		return []int64{0}
 	}
 	if len(groupIDs) == 0 {
@@ -1696,6 +1635,10 @@ func (s *SchedulerSnapshotService) withFallbackTimeout(ctx context.Context) (con
 		}
 	}
 	return context.WithTimeout(ctx, timeout)
+}
+
+func (s *SchedulerSnapshotService) isRunModeSimple() bool {
+	return s.cfg != nil && s.cfg.RunMode == config.RunModeSimple
 }
 
 func (s *SchedulerSnapshotService) outboxPollInterval() time.Duration {

@@ -86,15 +86,10 @@ func TestOpenAITokenProvider_OAuth401BypassesRejectedCacheAndRefreshesBeforeExpi
 			"expires_at":    futureExpiry,
 		},
 	}
-	cacheKey := OpenAITokenCacheKey(account)
-	cache.tokens[cacheKey] = "rejected-access-token"
+	cache.tokens[OpenAITokenCacheKey(account)] = "rejected-access-token"
 	repo := &refreshAPIAccountRepo{account: account}
 	executor := &refreshAPIExecutorStub{
 		needsRefresh: true,
-		onRefresh: func() {
-			require.Zero(t, atomic.LoadInt32(&cache.getCalled), "must bypass the rejected cache entry")
-			require.NotContains(t, cache.tokens, cacheKey, "must evict the rejected token before refresh")
-		},
 		credentials: map[string]any{
 			"access_token":  "recovered-access-token",
 			"refresh_token": "rotated-refresh-token",
@@ -108,7 +103,8 @@ func TestOpenAITokenProvider_OAuth401BypassesRejectedCacheAndRefreshesBeforeExpi
 	require.NoError(t, err)
 	require.Equal(t, "recovered-access-token", token)
 	require.Equal(t, 1, executor.refreshCalls)
-	require.Equal(t, "recovered-access-token", cache.tokens[cacheKey])
+	require.Equal(t, int32(1), atomic.LoadInt32(&cache.deleteCalled), "known-bad cached token must be evicted")
+	require.Equal(t, "recovered-access-token", cache.tokens[OpenAITokenCacheKey(account)])
 }
 
 func (s *openAITokenCacheStub) AcquireRefreshLock(ctx context.Context, cacheKey string, ttl time.Duration) (bool, error) {

@@ -59,7 +59,6 @@
 
         <!-- Tab: Security — Admin API Key -->
         <div v-show="activeTab === 'security'" class="space-y-6">
-          <AdminAccessKeysSettings />
           <!-- Admin API Key Settings -->
           <div class="card">
             <div
@@ -5785,7 +5784,6 @@
                         :options="[
                           { value: 'brave', label: 'Brave Search' },
                           { value: 'tavily', label: 'Tavily' },
-                          { value: 'exa', label: 'Exa' },
                         ]"
                         class="w-36"
                         @click.stop
@@ -8620,7 +8618,6 @@
 
 <script setup lang="ts">
 import OpenAIModelPrioritySettings from "@/components/admin/account/OpenAIModelPrioritySettings.vue";
-import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
 import { ref, reactive, computed, defineAsyncComponent, onMounted, watch, nextTick, inject } from "vue";
 import { routeLocationKey } from "vue-router";
 import { useI18n } from "vue-i18n";

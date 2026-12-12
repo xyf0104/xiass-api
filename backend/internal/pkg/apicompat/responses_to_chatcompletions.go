@@ -31,27 +31,15 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 	}
 
 	var contentText string
-	var refusalText string
 	var reasoningText string
 	var toolCalls []ChatToolCall
-	var annotations []ChatAnnotation
-	textRuneOffset := 0
 
 	for _, item := range resp.Output {
 		switch item.Type {
 		case "message":
 			for _, part := range item.Content {
-				if part.Type == "output_text" {
-					for _, ann := range part.Annotations {
-						if chatAnn, ok := responsesAnnotationToChat(ann, textRuneOffset); ok {
-							annotations = append(annotations, chatAnn)
-						}
-					}
+				if part.Type == "output_text" && part.Text != "" {
 					contentText += part.Text
-					textRuneOffset += len([]rune(part.Text))
-				}
-				if part.Type == "refusal" {
-					refusalText += part.Refusal
 				}
 			}
 		case "function_call":
@@ -63,18 +51,6 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 					Arguments: item.Arguments,
 				},
 			})
-		case "custom_tool_call":
-			if !resp.RenderCustomToolCalls || (resp.XAIServerSideSearch && IsServerSideSearchCall(item.Type, item.CallID)) {
-				continue
-			}
-			toolCalls = append(toolCalls, ChatToolCall{
-				ID:   item.CallID,
-				Type: "function",
-				Function: ChatFunctionCall{
-					Name:      item.Name,
-					Arguments: item.Input,
-				},
-			})
 		case "reasoning":
 			reasoningText += responsesReasoningText(item)
 		case "web_search_call":
@@ -82,12 +58,9 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 		}
 	}
 
-	msg := ChatMessage{Role: "assistant", Refusal: refusalText}
+	msg := ChatMessage{Role: "assistant"}
 	if len(toolCalls) > 0 {
 		msg.ToolCalls = toolCalls
-	}
-	if len(annotations) > 0 {
-		msg.Annotations = annotations
 	}
 	if contentText != "" {
 		raw, _ := json.Marshal(contentText)
@@ -108,26 +81,6 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 	out.Usage = chatUsageFromResponsesUsage(resp.Usage)
 
 	return out
-}
-
-func responsesAnnotationToChat(raw json.RawMessage, runeOffset int) (ChatAnnotation, bool) {
-	var ann ResponsesAnnotation
-	if json.Unmarshal(raw, &ann) != nil || ann.Type != "url_citation" || strings.TrimSpace(ann.URL) == "" {
-		return ChatAnnotation{}, false
-	}
-	if runeOffset > 0 && (ann.StartIndex > 0 || ann.EndIndex > 0) {
-		ann.StartIndex += runeOffset
-		ann.EndIndex += runeOffset
-	}
-	return ChatAnnotation{
-		Type: "url_citation",
-		URLCitation: &ChatURLCitation{
-			URL:        ann.URL,
-			Title:      ann.Title,
-			StartIndex: ann.StartIndex,
-			EndIndex:   ann.EndIndex,
-		},
-	}, true
 }
 
 func responsesStatusToChatFinishReason(status string, details *ResponsesIncompleteDetails, toolCalls []ChatToolCall) string {
@@ -165,7 +118,6 @@ type ResponsesEventToChatState struct {
 	SentRole               bool
 	SawToolCall            bool
 	SawText                bool
-	SawRefusal             bool
 	Finalized              bool        // true after finish chunk has been emitted
 	NextToolCallIndex      int         // next sequential tool_call index to assign
 	OutputIndexToToolIndex map[int]int // Responses output_index → Chat tool_calls index
@@ -173,7 +125,6 @@ type ResponsesEventToChatState struct {
 	IncludeUsage           bool
 	Usage                  *ChatUsage
 	ServiceTier            string
-	XAIServerSideSearch    bool
 }
 
 // NewResponsesEventToChatState returns an initialised stream state.
@@ -194,28 +145,6 @@ func ResponsesEventToChatChunks(evt *ResponsesStreamEvent, state *ResponsesEvent
 		return resToChatHandleCreated(evt, state)
 	case "response.output_text.delta":
 		return resToChatHandleTextDelta(evt, state)
-	case "response.refusal.delta":
-		if evt.Delta == "" {
-			return nil
-		}
-		state.SawRefusal = true
-		return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Refusal: &evt.Delta})}
-	case "response.output_text.annotation.added":
-		ann := evt.Annotation
-		if ann == nil || ann.Type != "url_citation" || strings.TrimSpace(ann.URL) == "" {
-			return nil
-		}
-		return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
-			Annotations: []ChatAnnotation{{
-				Type: "url_citation",
-				URLCitation: &ChatURLCitation{
-					URL:        ann.URL,
-					Title:      ann.Title,
-					StartIndex: ann.StartIndex,
-					EndIndex:   ann.EndIndex,
-				},
-			}},
-		})}
 	case "response.output_item.added":
 		return resToChatHandleOutputItemAdded(evt, state)
 	case "response.function_call_arguments.delta",
@@ -321,11 +250,6 @@ func resToChatHandleOutputItemAdded(evt *ResponsesStreamEvent, state *ResponsesE
 	if evt.Item == nil || (evt.Item.Type != "function_call" && evt.Item.Type != "custom_tool_call") {
 		return nil
 	}
-	if state.XAIServerSideSearch && IsServerSideSearchCall(evt.Item.Type, evt.Item.CallID) {
-		delete(state.OutputIndexToToolIndex, evt.OutputIndex)
-		delete(state.OutputIndexToArguments, evt.OutputIndex)
-		return nil
-	}
 
 	state.SawToolCall = true
 	idx := state.NextToolCallIndex
@@ -399,9 +323,6 @@ func resToChatHandleReasoningDelta(evt *ResponsesStreamEvent, state *ResponsesEv
 }
 
 func resToChatHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {
-	if state.Finalized {
-		return nil
-	}
 	state.Finalized = true
 	finishReason := "stop"
 
@@ -436,23 +357,6 @@ func resToChatHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 	}
 
 	var chunks []ChatCompletionsChunk
-	if !state.SawRefusal && evt.Response != nil {
-		var refusal strings.Builder
-		for _, item := range evt.Response.Output {
-			if item.Type != "message" {
-				continue
-			}
-			for _, part := range item.Content {
-				if part.Type == "refusal" {
-					_, _ = refusal.WriteString(part.Refusal)
-				}
-			}
-		}
-		if text := refusal.String(); text != "" {
-			state.SawRefusal = true
-			chunks = append(chunks, makeChatDeltaChunk(state, ChatDelta{Refusal: &text}))
-		}
-	}
 	chunks = append(chunks, makeChatFinishChunk(state, finishReason))
 
 	if state.IncludeUsage && state.Usage != nil {
@@ -597,9 +501,6 @@ type bufferedTextPart struct {
 // so that non-streaming handlers can reconstruct output when the terminal event
 // (response.completed / response.done) carries an empty output array.
 type BufferedResponseAccumulator struct {
-	// tool_search_call items arrive complete on output_item.done.
-	toolSearchCalls []ResponsesOutput
-
 	text                 strings.Builder
 	textByPart           map[bufferedTextPart]*strings.Builder
 	reasoning            strings.Builder
@@ -638,9 +539,6 @@ func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) 
 			})
 		}
 	case "response.output_item.done":
-		if event.Item != nil && event.Item.Type == "tool_search_call" {
-			a.toolSearchCalls = append(a.toolSearchCalls, *event.Item)
-		}
 		if idx, ok := a.outputIndexToFuncIdx[event.OutputIndex]; ok && event.Item != nil {
 			call := &a.funcCalls[idx]
 			if call.Type != event.Item.Type || (event.Item.CallID != "" && call.CallID != event.Item.CallID) {
@@ -747,7 +645,6 @@ func (a *BufferedResponseAccumulator) BuildOutput() []ResponsesOutput {
 			Arguments:             a.funcCalls[i].Args.String(),
 		})
 	}
-	out = append(out, a.toolSearchCalls...)
 
 	return out
 }

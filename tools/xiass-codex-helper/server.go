@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,8 @@ type operationResponse struct {
 type historyBackupsResponse struct {
 	Items []HistoryBackupInfo `json:"items"`
 }
+
+const xiassCodexEnabledModel = "gpt-6-astra"
 
 func newHelperServer(manager *ConfigManager, site string, state string) (*helperServer, error) {
 	var parsedSite *url.URL
@@ -290,12 +293,56 @@ func (s *helperServer) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	catalog, err := s.loadModelCatalog(normalized.BaseURL, normalized.APIKey, true)
+	catalog, err := s.loadModelCatalog(normalized.BaseURL, normalized.APIKey)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": catalog.IDs})
+	models := s.augmentConfiguredXIASSModels(normalized.BaseURL, catalog.IDs)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": models})
+}
+
+// augmentConfiguredXIASSModels keeps the local helper compatible with an older
+// XIASS API deployment whose Codex catalog predates a model enabled for the
+// canonical XIASS site. Arbitrary compatible APIs remain authoritative for
+// their own model catalog and are never augmented.
+func (s *helperServer) augmentConfiguredXIASSModels(baseURL string, models []string) []string {
+	site := s.currentSiteURL()
+	if site == nil {
+		return models
+	}
+	canonical, err := url.Parse(defaultXIASSAPIURL)
+	if err != nil || !strings.EqualFold(site.Hostname(), canonical.Hostname()) {
+		return models
+	}
+	parsedBase, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsedBase.Scheme != site.Scheme || !strings.EqualFold(parsedBase.Host, site.Host) {
+		return models
+	}
+	basePath := strings.TrimRight(parsedBase.Path, "/")
+	sitePath := strings.TrimRight(site.Path, "/")
+	if basePath != sitePath && basePath != sitePath+"/v1" {
+		return models
+	}
+
+	seen := make(map[string]struct{}, len(models)+1)
+	augmented := make([]string, 0, len(models)+1)
+	for _, raw := range models {
+		model := strings.TrimSpace(raw)
+		if model == "" {
+			continue
+		}
+		if _, exists := seen[model]; exists {
+			continue
+		}
+		seen[model] = struct{}{}
+		augmented = append(augmented, model)
+	}
+	if _, exists := seen[xiassCodexEnabledModel]; !exists {
+		augmented = append(augmented, xiassCodexEnabledModel)
+	}
+	sort.Strings(augmented)
+	return augmented
 }
 
 func (s *helperServer) handleApply(w http.ResponseWriter, r *http.Request) {
@@ -344,11 +391,14 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	// Use the complete helper-side roster even when the page submits an older
-	// picker list. Retain the supplied IDs if discovery temporarily fails.
-	if catalog, discoveryErr := s.loadModelCatalog(input.BaseURL, input.APIKey, false); discoveryErr == nil {
+	// Picker IDs are not a metadata source. Reuse helper-side discovery for the
+	// same connection. A failed fetch falls back
+	// to native metadata without manufacturing known-model instructions.
+	if catalog, discoveryErr := s.loadModelCatalog(input.BaseURL, input.APIKey); discoveryErr == nil {
 		input.ModelCatalogDescriptors = catalog.Descriptors
-		input.ModelCatalogModels = catalog.IDs
+		if len(input.ModelCatalogModels) == 0 {
+			input.ModelCatalogModels = s.augmentConfiguredXIASSModels(input.BaseURL, catalog.IDs)
+		}
 	}
 
 	if !s.beginOperation(w) {
@@ -371,7 +421,7 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, fmt.Errorf("无法安全关闭 Codex，配置未修改：%w", err))
 		return
 	}
-	_, err = s.applyConfig(input)
+	result, err := s.applyConfig(input)
 	if err != nil {
 		if configRollbackFailed(err) {
 			writeJSON(w, http.StatusInternalServerError, operationResponse{
@@ -403,9 +453,13 @@ func (s *helperServer) handleApplyRequest(w http.ResponseWriter, r *http.Request
 	if manual {
 		configurationName = "自定义 API"
 	}
+	catalogNotice := ""
+	if result.CatalogSHA == "" {
+		catalogNotice = "已知模型的完整元数据暂不可用，未覆盖 Codex 原生模型目录；自定义模型列表可能暂不可见。"
+	}
 	writeJSON(w, http.StatusOK, operationResponse{
 		OK:             true,
-		Message:        configurationName + " 配置与模型目录已写入并校验（上下文 " + formatTokenCount(input.ModelContextWindow) + "，自动压缩 " + formatTokenCount(input.ModelAutoCompactTokenLimit) + "）。Codex 已自动重新启动。",
+		Message:        configurationName + " 配置已写入并校验（上下文 " + formatTokenCount(input.ModelContextWindow) + "，自动压缩 " + formatTokenCount(input.ModelAutoCompactTokenLimit) + "）；" + catalogNotice + "没有扫描、备份或改写任何会话、索引和数据库。Codex 已自动重新启动。",
 		Restarted:      true,
 		ConfigVerified: true,
 	})
@@ -425,11 +479,11 @@ func parseSiteURL(value string) (*url.URL, error) {
 
 // Keep one bounded, short-lived catalog in memory. Templates never cross the
 // browser picker/callback boundary and cannot leak across URLs or API keys.
-func (s *helperServer) loadModelCatalog(baseURL, apiKey string, forceRefresh bool) (discoveredModelCatalog, error) {
+func (s *helperServer) loadModelCatalog(baseURL, apiKey string) (discoveredModelCatalog, error) {
 	s.modelCatalogMu.Lock()
 	defer s.modelCatalogMu.Unlock()
 	key := sha256Hex([]byte(baseURL + "\x00" + apiKey))
-	if !forceRefresh && key == s.modelCatalogKey && time.Since(s.modelCatalogFetchedAt) < 5*time.Minute {
+	if key == s.modelCatalogKey && time.Since(s.modelCatalogFetchedAt) < 5*time.Minute {
 		return s.modelCatalogCache, nil
 	}
 	catalog, err := s.listModels(baseURL, apiKey)
@@ -451,49 +505,39 @@ func discoverCompatibleModelCatalog(baseURL, apiKey string) (discoveredModelCata
 		return discoveredModelCatalog{}, errors.New("invalid compatible API base URL")
 	}
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/models"
+	query := endpoint.Query()
+	// XIASS uses the Codex manifest when client_version is present. A generic
+	// OpenAI-compatible endpoint may ignore this parameter and still return the
+	// standard data[].id catalog, which is handled below as well.
+	query.Set("client_version", "0.146.0")
+	endpoint.RawQuery = query.Encode()
 	endpoint.Fragment = ""
+
+	request, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return discoveredModelCatalog{}, err
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+apiKey)
 	client := &http.Client{
 		Timeout: 8 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	// Prefer native Codex metadata. An empty Codex roster can still have models
-	// in the standard API directory, such as image-only groups.
-	for _, clientVersion := range []string{"0.146.0", ""} {
-		query := endpoint.Query()
-		query.Del("client_version")
-		if clientVersion != "" {
-			query.Set("client_version", clientVersion)
-		}
-		endpoint.RawQuery = query.Encode()
-		request, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
-		if err != nil {
-			return discoveredModelCatalog{}, err
-		}
-		request.Header.Set("Accept", "application/json")
-		request.Header.Set("Authorization", "Bearer "+apiKey)
-		response, err := client.Do(request)
-		if err != nil {
-			return discoveredModelCatalog{}, errors.New("request compatible API models failed")
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, modelCatalogMaxBytes+1))
-		_ = response.Body.Close()
-		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-			return discoveredModelCatalog{}, fmt.Errorf("compatible API model list returned HTTP %d", response.StatusCode)
-		}
-		if readErr != nil || len(body) > modelCatalogMaxBytes {
-			return discoveredModelCatalog{}, errors.New("compatible API catalog exceeds the size limit or could not be read")
-		}
-		catalog, err := parseDiscoveredModelCatalog(body)
-		if err == nil {
-			repairLegacyXIASSCatalog(endpoint.Hostname(), catalog)
-		}
-		if !errors.Is(err, errEmptyModelCatalog) {
-			return catalog, err
-		}
+	response, err := client.Do(request)
+	if err != nil {
+		return discoveredModelCatalog{}, errors.New("request compatible API models failed")
 	}
-	return discoveredModelCatalog{}, errEmptyModelCatalog
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return discoveredModelCatalog{}, fmt.Errorf("compatible API model list returned HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, modelCatalogMaxBytes+1))
+	if err != nil || len(body) > modelCatalogMaxBytes {
+		return discoveredModelCatalog{}, errors.New("compatible API catalog exceeds the size limit or could not be read")
+	}
+	return parseDiscoveredModelCatalog(body)
 }
 
 func (s *helperServer) currentSiteURL() *url.URL {

@@ -120,7 +120,7 @@ describe('CodexHelperConnectView', () => {
         mock: { calls: Array<[string, RequestInit]> }
       }
       const [requestURL, requestInit] = fetchMock.mock.calls[0]
-      expect(String(requestURL)).toBe('https://gateway.example.com/v1/models?client_version=0.146.0&format=codex')
+      expect(String(requestURL)).toBe('https://gateway.example.com/v1/models?client_version=0.146.0')
       expect(requestInit.cache).toBe('no-store')
       expect(requestInit.headers).toEqual({
         Accept: 'application/json',

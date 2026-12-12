@@ -19,7 +19,7 @@ on:
 # 环境变量：合并 workflow_dispatch 输入和 repository variable
 # tag push 触发时读取 vars.SIMPLE_RELEASE，workflow_dispatch 时使用输入参数
 env:
-  SIMPLE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.simple_release == 'true' || github.event_name != 'workflow_dispatch' && vars.SIMPLE_RELEASE == 'true' }}
+  SIMPLE_RELEASE: ${{ github.event.inputs.simple_release == 'true' || vars.SIMPLE_RELEASE == 'true' }}
 
 permissions:
   contents: write
@@ -37,19 +37,19 @@ jobs:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Update VERSION file
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          case "$RELEASE_TAG" in v*) VERSION=${RELEASE_TAG#v} ;; *) echo "Release tag must start with v"; exit 1 ;; esac
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION=${{ github.event.inputs.tag }}
+            VERSION=${VERSION#v}
+          else
+            VERSION=${GITHUB_REF#refs/tags/v}
+          fi
           python3 tools/release_version.py validate "$VERSION"
-          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
-          test "$(tr -d '\r\n' < backend/cmd/server/VERSION)" = "$VERSION"
-          echo "Verified VERSION file: $VERSION"
+          echo "$VERSION" > backend/cmd/server/VERSION
+          echo "Updated VERSION file to: $VERSION"
 
       - name: Verify XIASS release contract
-        run: |
-          python3 tools/test_release_version.py
-          python3 tools/check_release_contract.py
+        run: python3 tools/check_release_contract.py
 
       - name: Upload VERSION artifact
         uses: actions/upload-artifact@v4
@@ -292,10 +292,6 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set lowercase owner for GHCR
-        id: lowercase
-        run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-
       - name: Build and push Team automation image
         uses: docker/build-push-action@v6
         with:
@@ -303,8 +299,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ steps.lowercase.outputs.owner }}/xiass-team-child-automation:${{ github.event.inputs.tag || github.ref_name }}
-            ghcr.io/${{ steps.lowercase.outputs.owner }}/xiass-team-child-automation:latest
+            ghcr.io/${{ github.repository_owner }}/xiass-team-child-automation:${{ github.event.inputs.tag || github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/xiass-team-child-automation:latest
 
       - name: Build and push host updater image
         uses: docker/build-push-action@v6
@@ -314,8 +310,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ steps.lowercase.outputs.owner }}/xiass-updater:${{ github.event.inputs.tag || github.ref_name }}
-            ghcr.io/${{ steps.lowercase.outputs.owner }}/xiass-updater:latest
+            ghcr.io/${{ github.repository_owner }}/xiass-updater:${{ github.event.inputs.tag || github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/xiass-updater:latest
 
   release:
     needs: [update-version, build-frontend, test-backend, test-helper, test-proxy-agent, test-deploy-scripts, build-runtime-support-images]
@@ -380,16 +376,26 @@ jobs:
 
       - name: Get tag message
         id: tag_message
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG_MESSAGE=$(git tag -l --format='%(contents:body)' "$RELEASE_TAG")
-          DELIMITER=$(cat /proc/sys/kernel/random/uuid)
-          {
-            printf 'message<<%s\n' "$DELIMITER"
-            printf '%s\n' "$TAG_MESSAGE"
-            printf '%s\n' "$DELIMITER"
-          } >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME=${{ github.event.inputs.tag }}
+          else
+            TAG_NAME=${GITHUB_REF#refs/tags/}
+          fi
+          echo "Processing tag: $TAG_NAME"
+
+          # 获取完整的 tag message（跳过第一行标题）
+          TAG_MESSAGE=$(git tag -l --format='%(contents:body)' "$TAG_NAME")
+
+          # 调试输出
+          echo "Tag message length: ${#TAG_MESSAGE}"
+          echo "Tag message preview:"
+          echo "$TAG_MESSAGE" | head -10
+
+          # 使用 EOF 分隔符处理多行内容
+          echo "message<<EOF" >> $GITHUB_OUTPUT
+          echo "$TAG_MESSAGE" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Set lowercase owner for GHCR
         id: lowercase
@@ -402,7 +408,6 @@ jobs:
           args: release --clean --skip=validate ${{ env.SIMPLE_RELEASE == 'true' && '--config=.goreleaser.simple.yaml' || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
           TAG_MESSAGE: ${{ steps.tag_message.outputs.message }}
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_OWNER_LOWER: ${{ steps.lowercase.outputs.owner }}
@@ -453,8 +458,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
-          TAG_MESSAGE: ${{ steps.tag_message.outputs.message }}
         continue-on-error: true
         run: |
           # 检查必要的环境变量
@@ -463,11 +466,17 @@ jobs:
             exit 0
           fi
 
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME=${{ github.event.inputs.tag }}
+          else
+            TAG_NAME=${GITHUB_REF#refs/tags/}
+          fi
           VERSION=${TAG_NAME#v}
           REPO="${{ github.repository }}"
           GHCR_IMAGE="ghcr.io/${{ steps.lowercase.outputs.owner }}/xiass-api"
 
           # 获取 tag message 内容并转义 Markdown 特殊字符
+          TAG_MESSAGE='${{ steps.tag_message.outputs.message }}'
           TAG_MESSAGE=$(echo "$TAG_MESSAGE" | sed 's/\([_*`\[]\)/\\\1/g')
 
           # 限制消息长度（Telegram 消息限制 4096 字符，预留空间给头尾固定内容）
@@ -525,22 +534,29 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
 
       - name: Sync VERSION file to released tag
         env:
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          VERSION=${RELEASE_TAG#v}
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION=${{ github.event.inputs.tag }}
+            VERSION=${VERSION#v}
+          else
+            VERSION=${GITHUB_REF#refs/tags/v}
+          fi
           python3 tools/release_version.py validate "$VERSION"
+
+          RELEASE_COMMIT=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD; then
+            echo "Release commit is outside the default branch; skipping version sync"
+            exit 0
+          fi
 
           CURRENT_VERSION=$(tr -d '\r\n' < backend/cmd/server/VERSION || true)
           if [ "$CURRENT_VERSION" = "$VERSION" ]; then
             echo "VERSION file already matches $VERSION"
-            exit 0
-          fi
-
-          if ! grep -Fq "> 当前版本：v${VERSION}" README.md || ! grep -Fq "当前版本-v${VERSION}-" README.md; then
-            echo "Default branch README targets a different release; leaving VERSION unchanged"
             exit 0
           fi
 

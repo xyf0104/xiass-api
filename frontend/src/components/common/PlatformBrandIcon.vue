@@ -99,12 +99,6 @@ const brands: Record<GroupPlatform, BrandStyle> = {
     background: '#EEF2F7',
     color: '#334155'
   },
-  ollama_cloud: {
-    label: 'Ollama Cloud',
-    model: 'ollama',
-    background: '#EEF2F7',
-    color: '#111318'
-  },
   composite: {
     label: 'Composite',
     model: 'composite',

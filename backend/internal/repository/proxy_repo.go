@@ -184,14 +184,13 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 	if err != nil {
 		return nil, err
 	}
-	probeIdentityChanged := currentIdentity != proxyProbeIdentityFromService(proxyIn)
-	if probeIdentityChanged {
-		if _, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID); err != nil {
-			return nil, err
-		}
+	if currentIdentity == proxyProbeIdentityFromService(proxyIn) {
+		return updated, nil
 	}
-	// Even a rename changes the proxy revision used by Antigravity OAuth capabilities.
-	accountIDs, err := listAccountIDsByProxyID(ctx, client, proxyIn.ID, !probeIdentityChanged)
+	if _, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID); err != nil {
+		return nil, err
+	}
+	accountIDs, err := listAccountIDsByProxyID(ctx, client, proxyIn.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -201,14 +200,13 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 	return updated, nil
 }
 
-func listAccountIDsByProxyID(ctx context.Context, exec sqlExecutor, proxyID int64, antigravityOAuthOnly bool) ([]int64, error) {
+func listAccountIDsByProxyID(ctx context.Context, exec sqlExecutor, proxyID int64) ([]int64, error) {
 	rows, err := exec.QueryContext(ctx, `
 		SELECT id
 		FROM accounts
 		WHERE proxy_id = $1 AND deleted_at IS NULL
-			AND (NOT $2 OR (platform = 'antigravity' AND type = 'oauth'))
 		ORDER BY id
-	`, proxyID, antigravityOAuthOnly)
+	`, proxyID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,8 +255,7 @@ func invalidateProxyProbeSnapshots(ctx context.Context, exec sqlExecutor, proxyI
 		UPDATE accounts
 		SET extra = COALESCE(extra, '{}'::jsonb)
 				- 'upstream_billing_probe'
-				- 'ollama_cloud_usage_snapshot'
-				- 'opencode_go_usage_snapshot',
+				- 'ollama_cloud_usage_snapshot',
 			updated_at = NOW()
 		WHERE proxy_id = $1
 			AND type = 'apikey'
@@ -268,8 +265,6 @@ func invalidateProxyProbeSnapshots(ctx context.Context, exec sqlExecutor, proxyI
 				OR (platform IN (`+ollamaCloudUsagePlatformsSQL+`)
 					AND extra ? 'ollama_cloud_usage_snapshot'
 					AND extra -> 'ollama_cloud_usage_snapshot' <> 'null'::jsonb)
-				OR (extra ? 'opencode_go_usage_snapshot'
-					AND extra -> 'opencode_go_usage_snapshot' <> 'null'::jsonb)
 			)
 			AND deleted_at IS NULL
 		RETURNING id
@@ -318,7 +313,16 @@ func (r *proxyRepository) List(ctx context.Context, params pagination.Pagination
 
 // ListWithFilters lists proxies with optional filtering by protocol, status, and search query
 func (r *proxyRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, protocol, status, search string) ([]service.Proxy, *pagination.PaginationResult, error) {
-	q := r.filteredProxyQuery(protocol, status, search)
+	q := r.client.Proxy.Query()
+	if protocol != "" {
+		q = q.Where(proxy.ProtocolEQ(protocol))
+	}
+	if status != "" {
+		q = q.Where(proxy.StatusEQ(status))
+	}
+	if search != "" {
+		q = q.Where(proxy.NameContainsFold(search))
+	}
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -347,7 +351,16 @@ func (r *proxyRepository) ListWithFilters(ctx context.Context, params pagination
 
 // ListWithFiltersAndAccountCount lists proxies with filters and includes account count per proxy
 func (r *proxyRepository) ListWithFiltersAndAccountCount(ctx context.Context, params pagination.PaginationParams, protocol, status, search string) ([]service.ProxyWithAccountCount, *pagination.PaginationResult, error) {
-	q := r.filteredProxyQuery(protocol, status, search)
+	q := r.client.Proxy.Query()
+	if protocol != "" {
+		q = q.Where(proxy.ProtocolEQ(protocol))
+	}
+	if status != "" {
+		q = q.Where(proxy.StatusEQ(status))
+	}
+	if search != "" {
+		q = q.Where(proxy.NameContainsFold(search))
+	}
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -371,23 +384,6 @@ func (r *proxyRepository) ListWithFiltersAndAccountCount(ctx context.Context, pa
 	}
 
 	return r.buildProxyWithAccountCountResult(ctx, proxies, params, int64(total))
-}
-
-func (r *proxyRepository) filteredProxyQuery(protocol, status, search string) *dbent.ProxyQuery {
-	q := r.client.Proxy.Query()
-	if protocol != "" {
-		q = q.Where(proxy.ProtocolEQ(protocol))
-	}
-	if status != "" {
-		q = q.Where(proxy.StatusEQ(status))
-	}
-	if search = strings.TrimSpace(search); search != "" {
-		q = q.Where(proxy.Or(
-			proxy.NameContainsFold(search),
-			proxy.HostContainsFold(search),
-		))
-	}
-	return q
 }
 
 func (r *proxyRepository) listWithAccountCountSort(ctx context.Context, q *dbent.ProxyQuery, params pagination.PaginationParams, total int) ([]service.ProxyWithAccountCount, *pagination.PaginationResult, error) {
@@ -826,7 +822,7 @@ func (r *proxyRepository) sweepOneExpiredProxyOnExec(ctx context.Context, exec s
 		if _, err := invalidateProxyProbeSnapshots(ctx, exec, proxyID); err != nil {
 			return nil, err
 		}
-		accountIDs, err := listAccountIDsByProxyID(ctx, exec, proxyID, false)
+		accountIDs, err := listAccountIDsByProxyID(ctx, exec, proxyID)
 		if err != nil {
 			return nil, err
 		}

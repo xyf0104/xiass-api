@@ -107,24 +107,6 @@
     "cache_read_input_token_cost_batches": 2e-7,
     "context_window": 1050000
   },
-  "gemini-4-carbon": {
-    "xiass_carbon_introductory_rate": true,
-    "cache_read_input_token_cost": 2e-7,
-    "cache_read_input_token_cost_priority": 3.6e-7,
-    "input_cost_per_token": 0.000004,
-    "input_cost_per_token_priority": 0.0000072,
-    "litellm_provider": "gemini",
-    "max_input_tokens": 1048576,
-    "max_output_tokens": 65536,
-    "max_tokens": 65536,
-    "mode": "chat",
-    "output_cost_per_token": 0.00002,
-    "output_cost_per_token_priority": 0.000036,
-    "source": "https://aistudio.google.com/docs/pricing#gemini-4-carbon",
-    "supports_prompt_caching": true,
-    "supports_reasoning": true,
-    "supports_service_tier": true
-  },
   "gemini-4-hydrogen": {
     "cache_read_input_token_cost": 7.5e-8,
     "cache_read_input_token_cost_priority": 1.35e-7,

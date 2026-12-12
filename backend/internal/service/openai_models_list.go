@@ -165,8 +165,7 @@ func standardOpenAIModelsBody(body []byte, fromManifest bool) ([]byte, error) {
 // the shared response and never synthesizes models absent from this account.
 func projectAccountModelsBody(body []byte, account *Account, group *Group, codex bool) ([]byte, error) {
 	if account.IsOpenAIPassthroughEnabled() || len(account.GetModelMapping()) == 0 {
-		filtered, _, err := filterRetiredOpenAIPublicModelsBody(body, []Account{*account}, codex)
-		return filtered, err
+		return body, nil
 	}
 	field, idField := "data", "id"
 	if codex {
@@ -248,12 +247,7 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 	if err != nil {
 		return nil, err
 	}
-	body, err = json.Marshal(envelope)
-	if err != nil {
-		return nil, err
-	}
-	filtered, _, err := filterRetiredOpenAIPublicModelsBody(body, []Account{*account}, codex)
-	return filtered, err
+	return json.Marshal(envelope)
 }
 
 // ApplyPinnedCodexModelsMapping is used by pinned discovery and its scheduler

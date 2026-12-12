@@ -2,11 +2,9 @@ package admin
 
 import (
 	"fmt"
-	"maps"
 	"strconv"
 	"strings"
 
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -59,25 +57,23 @@ type updateChannelRequest struct {
 }
 
 type channelModelPricingRequest struct {
-	Platform                     string                   `json:"platform" binding:"omitempty,max=50"`
-	Models                       []string                 `json:"models" binding:"required,min=1,max=100"`
-	BillingMode                  string                   `json:"billing_mode" binding:"omitempty,oneof=token per_request image video"`
-	PriceMode                    string                   `json:"price_mode" binding:"omitempty,oneof=base final"`
-	InputPrice                   *float64                 `json:"input_price" binding:"omitempty,min=0"`
-	OutputPrice                  *float64                 `json:"output_price" binding:"omitempty,min=0"`
-	CacheWritePrice              *float64                 `json:"cache_write_price" binding:"omitempty,min=0"`
-	CacheWrite1hPrice            *float64                 `json:"cache_write_1h_price" binding:"omitempty,min=0"`
-	CacheWrite12hPrice           *float64                 `json:"cache_write_12h_price" binding:"omitempty,min=0"`
-	CacheReadPrice               *float64                 `json:"cache_read_price" binding:"omitempty,min=0"`
-	FastMultiplier               *float64                 `json:"fast_multiplier" binding:"omitempty,gt=0"`
-	FlexMultiplier               *float64                 `json:"flex_multiplier" binding:"omitempty,gt=0"`
-	UltrafastMultiplier          *float64                 `json:"ultrafast_multiplier" binding:"omitempty,gt=0"`
-	MaxReasoningEffortMultiplier *float64                 `json:"max_reasoning_effort_multiplier" binding:"omitempty,gt=0"`
-	ReasoningEffortMultipliers   map[string]float64       `json:"reasoning_effort_multipliers"`
-	ImageInputPrice              *float64                 `json:"image_input_price" binding:"omitempty,min=0"`
-	ImageOutputPrice             *float64                 `json:"image_output_price" binding:"omitempty,min=0"`
-	PerRequestPrice              *float64                 `json:"per_request_price" binding:"omitempty,min=0"`
-	Intervals                    []pricingIntervalRequest `json:"intervals"`
+	Platform            string                   `json:"platform" binding:"omitempty,max=50"`
+	Models              []string                 `json:"models" binding:"required,min=1,max=100"`
+	BillingMode         string                   `json:"billing_mode" binding:"omitempty,oneof=token per_request image video"`
+	PriceMode           string                   `json:"price_mode" binding:"omitempty,oneof=base final"`
+	InputPrice          *float64                 `json:"input_price" binding:"omitempty,min=0"`
+	OutputPrice         *float64                 `json:"output_price" binding:"omitempty,min=0"`
+	CacheWritePrice     *float64                 `json:"cache_write_price" binding:"omitempty,min=0"`
+	CacheWrite1hPrice   *float64                 `json:"cache_write_1h_price" binding:"omitempty,min=0"`
+	CacheWrite12hPrice  *float64                 `json:"cache_write_12h_price" binding:"omitempty,min=0"`
+	CacheReadPrice      *float64                 `json:"cache_read_price" binding:"omitempty,min=0"`
+	FastMultiplier      *float64                 `json:"fast_multiplier" binding:"omitempty,gt=0"`
+	FlexMultiplier      *float64                 `json:"flex_multiplier" binding:"omitempty,gt=0"`
+	UltrafastMultiplier *float64                 `json:"ultrafast_multiplier" binding:"omitempty,gt=0"`
+	ImageInputPrice     *float64                 `json:"image_input_price" binding:"omitempty,min=0"`
+	ImageOutputPrice    *float64                 `json:"image_output_price" binding:"omitempty,min=0"`
+	PerRequestPrice     *float64                 `json:"per_request_price" binding:"omitempty,min=0"`
+	Intervals           []pricingIntervalRequest `json:"intervals"`
 }
 
 type pricingIntervalRequest struct {
@@ -124,26 +120,24 @@ type channelResponse struct {
 }
 
 type channelModelPricingResponse struct {
-	ID                           int64                     `json:"id"`
-	Platform                     string                    `json:"platform"`
-	Models                       []string                  `json:"models"`
-	BillingMode                  string                    `json:"billing_mode"`
-	PriceMode                    string                    `json:"price_mode,omitempty"`
-	InputPrice                   *float64                  `json:"input_price"`
-	OutputPrice                  *float64                  `json:"output_price"`
-	CacheWritePrice              *float64                  `json:"cache_write_price"`
-	CacheWrite1hPrice            *float64                  `json:"cache_write_1h_price"`
-	CacheWrite12hPrice           *float64                  `json:"cache_write_12h_price"`
-	CacheReadPrice               *float64                  `json:"cache_read_price"`
-	FastMultiplier               *float64                  `json:"fast_multiplier"`
-	FlexMultiplier               *float64                  `json:"flex_multiplier"`
-	UltrafastMultiplier          *float64                  `json:"ultrafast_multiplier"`
-	MaxReasoningEffortMultiplier *float64                  `json:"max_reasoning_effort_multiplier"`
-	ReasoningEffortMultipliers   map[string]float64        `json:"reasoning_effort_multipliers"`
-	ImageInputPrice              *float64                  `json:"image_input_price"`
-	ImageOutputPrice             *float64                  `json:"image_output_price"`
-	PerRequestPrice              *float64                  `json:"per_request_price"`
-	Intervals                    []pricingIntervalResponse `json:"intervals"`
+	ID                  int64                     `json:"id"`
+	Platform            string                    `json:"platform"`
+	Models              []string                  `json:"models"`
+	BillingMode         string                    `json:"billing_mode"`
+	PriceMode           string                    `json:"price_mode,omitempty"`
+	InputPrice          *float64                  `json:"input_price"`
+	OutputPrice         *float64                  `json:"output_price"`
+	CacheWritePrice     *float64                  `json:"cache_write_price"`
+	CacheWrite1hPrice   *float64                  `json:"cache_write_1h_price"`
+	CacheWrite12hPrice  *float64                  `json:"cache_write_12h_price"`
+	CacheReadPrice      *float64                  `json:"cache_read_price"`
+	FastMultiplier      *float64                  `json:"fast_multiplier"`
+	FlexMultiplier      *float64                  `json:"flex_multiplier"`
+	UltrafastMultiplier *float64                  `json:"ultrafast_multiplier"`
+	ImageInputPrice     *float64                  `json:"image_input_price"`
+	ImageOutputPrice    *float64                  `json:"image_output_price"`
+	PerRequestPrice     *float64                  `json:"per_request_price"`
+	Intervals           []pricingIntervalResponse `json:"intervals"`
 }
 
 type pricingIntervalResponse struct {
@@ -246,26 +240,24 @@ func pricingToResponse(p *service.ChannelModelPricing) channelModelPricingRespon
 		intervals = append(intervals, intervalToResponse(iv))
 	}
 	return channelModelPricingResponse{
-		ID:                           p.ID,
-		Platform:                     platform,
-		Models:                       models,
-		BillingMode:                  billingMode,
-		PriceMode:                    p.PriceMode,
-		InputPrice:                   p.InputPrice,
-		OutputPrice:                  p.OutputPrice,
-		CacheWritePrice:              p.CacheWritePrice,
-		CacheWrite1hPrice:            p.CacheWrite1hPrice,
-		CacheWrite12hPrice:           p.CacheWrite12hPrice,
-		CacheReadPrice:               p.CacheReadPrice,
-		FastMultiplier:               p.FastMultiplier,
-		FlexMultiplier:               p.FlexMultiplier,
-		UltrafastMultiplier:          p.UltrafastMultiplier,
-		MaxReasoningEffortMultiplier: p.MaxReasoningEffortMultiplier,
-		ReasoningEffortMultipliers:   maps.Clone(p.ReasoningEffortMultipliers),
-		ImageInputPrice:              p.ImageInputPrice,
-		ImageOutputPrice:             p.ImageOutputPrice,
-		PerRequestPrice:              p.PerRequestPrice,
-		Intervals:                    intervals,
+		ID:                  p.ID,
+		Platform:            platform,
+		Models:              models,
+		BillingMode:         billingMode,
+		PriceMode:           p.PriceMode,
+		InputPrice:          p.InputPrice,
+		OutputPrice:         p.OutputPrice,
+		CacheWritePrice:     p.CacheWritePrice,
+		CacheWrite1hPrice:   p.CacheWrite1hPrice,
+		CacheWrite12hPrice:  p.CacheWrite12hPrice,
+		CacheReadPrice:      p.CacheReadPrice,
+		FastMultiplier:      p.FastMultiplier,
+		FlexMultiplier:      p.FlexMultiplier,
+		UltrafastMultiplier: p.UltrafastMultiplier,
+		ImageInputPrice:     p.ImageInputPrice,
+		ImageOutputPrice:    p.ImageOutputPrice,
+		PerRequestPrice:     p.PerRequestPrice,
+		Intervals:           intervals,
 	}
 }
 
@@ -325,33 +317,30 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 				SortOrder:            iv.SortOrder,
 			})
 		}
-		var fastMultiplier, flexMultiplier, ultrafastMultiplier, maxReasoningEffortMultiplier *float64
+		var fastMultiplier, flexMultiplier, ultrafastMultiplier *float64
 		if allowChannelMultipliers {
 			fastMultiplier = r.FastMultiplier
 			flexMultiplier = r.FlexMultiplier
 			ultrafastMultiplier = r.UltrafastMultiplier
-			maxReasoningEffortMultiplier = r.MaxReasoningEffortMultiplier
 		}
 		result = append(result, service.ChannelModelPricing{
-			Platform:                     platform,
-			Models:                       r.Models,
-			BillingMode:                  billingMode,
-			PriceMode:                    r.PriceMode,
-			InputPrice:                   r.InputPrice,
-			OutputPrice:                  r.OutputPrice,
-			CacheWritePrice:              r.CacheWritePrice,
-			CacheWrite1hPrice:            r.CacheWrite1hPrice,
-			CacheWrite12hPrice:           r.CacheWrite12hPrice,
-			CacheReadPrice:               r.CacheReadPrice,
-			FastMultiplier:               fastMultiplier,
-			FlexMultiplier:               flexMultiplier,
-			UltrafastMultiplier:          ultrafastMultiplier,
-			MaxReasoningEffortMultiplier: maxReasoningEffortMultiplier,
-			ReasoningEffortMultipliers:   maps.Clone(r.ReasoningEffortMultipliers),
-			ImageInputPrice:              r.ImageInputPrice,
-			ImageOutputPrice:             r.ImageOutputPrice,
-			PerRequestPrice:              r.PerRequestPrice,
-			Intervals:                    intervals,
+			Platform:            platform,
+			Models:              r.Models,
+			BillingMode:         billingMode,
+			PriceMode:           r.PriceMode,
+			InputPrice:          r.InputPrice,
+			OutputPrice:         r.OutputPrice,
+			CacheWritePrice:     r.CacheWritePrice,
+			CacheWrite1hPrice:   r.CacheWrite1hPrice,
+			CacheWrite12hPrice:  r.CacheWrite12hPrice,
+			CacheReadPrice:      r.CacheReadPrice,
+			FastMultiplier:      fastMultiplier,
+			FlexMultiplier:      flexMultiplier,
+			UltrafastMultiplier: ultrafastMultiplier,
+			ImageInputPrice:     r.ImageInputPrice,
+			ImageOutputPrice:    r.ImageOutputPrice,
+			PerRequestPrice:     r.PerRequestPrice,
+			Intervals:           intervals,
 		})
 	}
 	return result
@@ -581,6 +570,19 @@ func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 	})
 }
 
+// platformToLiteLLMProvider maps a channel platform name to the corresponding
+// LiteLLM provider string used as the key in the pricing catalog.
+var platformToLiteLLMProvider = map[string]string{
+	service.PlatformAnthropic:   "anthropic",
+	service.PlatformOpenAI:      "openai",
+	service.PlatformGemini:      "gemini",
+	service.PlatformAntigravity: "anthropic",
+	service.PlatformGrok:        "xai",
+	service.PlatformKimi:        "moonshot",
+	service.PlatformZhipu:       "zhipu",
+	service.PlatformDeepseek:    "deepseek",
+}
+
 // SyncPricingModels 返回 LiteLLM 定价目录中指定平台的最新模型列表
 // GET /api/v1/admin/channels/pricing/sync-models?platform=anthropic
 func (h *ChannelHandler) SyncPricingModels(c *gin.Context) {
@@ -591,14 +593,14 @@ func (h *ChannelHandler) SyncPricingModels(c *gin.Context) {
 		return
 	}
 
-	spec, ok := domain.LookupPlatform(platform)
-	if !ok || spec.LiteLLMProvider == "" {
+	provider, ok := platformToLiteLLMProvider[platform]
+	if !ok {
 		response.ErrorFrom(c, infraerrors.BadRequest("UNSUPPORTED_PLATFORM",
 			fmt.Sprintf("unsupported platform: %s", platform)).
 			WithMetadata(map[string]string{"param": "platform"}))
 		return
 	}
 
-	models := h.pricingService.ListModelNamesForPlatform(spec)
+	models := h.pricingService.ListModelNamesByProvider(provider)
 	response.Success(c, gin.H{"models": models})
 }

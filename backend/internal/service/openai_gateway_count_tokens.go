@@ -104,7 +104,7 @@ func (s *OpenAIGatewayService) ForwardResponsesInputTokens(
 			return nil
 		}
 		if s.rateLimitService != nil {
-			s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, prepared.UpstreamModel)
+			s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 		}
 		upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
 		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
@@ -155,9 +155,6 @@ func shouldEstimateOpenAIInputTokensLocally(account *Account) bool {
 	}
 	if account.Type != AccountTypeAPIKey {
 		return false
-	}
-	if account.RoutesProtocolByInbound() {
-		return true
 	}
 	rawBaseURL := strings.TrimSpace(account.GetCredential("base_url"))
 	if rawBaseURL == "" {
@@ -266,18 +263,6 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 		writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
 	}
-	if account.IsGrok() || account.IsCNProvider() || account.IsOllamaCloud() {
-		estimated, err := estimateOpenAIInputTokens(prepared.Request)
-		if err != nil {
-			writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-			return fmt.Errorf("estimate anthropic input tokens locally: %w", err)
-		}
-		if estimated < openAIInputTokensFallbackMinimum {
-			estimated = openAIInputTokensFallbackMinimum
-		}
-		c.JSON(http.StatusOK, gin.H{"input_tokens": estimated})
-		return nil
-	}
 
 	upstreamBody, err := marshalOpenAIUpstreamJSON(prepared.Request)
 	if err != nil {
@@ -332,7 +317,7 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 		}
 
 		if s.rateLimitService != nil {
-			s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, prepared.UpstreamModel)
+			s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 		}
 
 		if isOpenAIInputTokensUnsupported(resp.StatusCode, respBody) {
@@ -463,7 +448,7 @@ func (s *OpenAIGatewayService) buildInputTokensUpstreamRequest(
 	}
 
 	// 账号级请求头覆写（仅 openai api_key 账号启用时生效；OAuth 路径 no-op）
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 
 	return req, nil
 }

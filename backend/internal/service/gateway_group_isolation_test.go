@@ -93,37 +93,6 @@ func TestIsAccountInGroup(t *testing.T) {
 	}
 }
 
-func TestSimpleModeGroupIsolation_StickyUsesConfiguredPool(t *testing.T) {
-	groupID := int64(100)
-	for _, isolated := range []bool{false, true} {
-		name := "shared"
-		wantID := int64(2)
-		if isolated {
-			name = "isolated"
-			wantID = 1
-		}
-		t.Run(name, func(t *testing.T) {
-			accounts := []Account{
-				{ID: 1, Platform: PlatformAnthropic, Priority: 0, Status: StatusActive, Schedulable: true,
-					AccountGroups: []AccountGroup{{GroupID: groupID}}},
-				{ID: 2, Platform: PlatformAnthropic, Priority: 1, Status: StatusActive, Schedulable: true,
-					AccountGroups: []AccountGroup{{GroupID: 200}}},
-			}
-			cfg := &config.Config{RunMode: config.RunModeSimple}
-			cfg.SimpleMode.GroupIsolation = isolated
-			svc := &GatewayService{
-				accountRepo: newGroupAwareMockRepo(accounts),
-				cache:       &mockGatewayCacheForPlatform{sessionBindings: map[string]int64{"session": 2}},
-				cfg:         cfg,
-			}
-			account, err := svc.selectAccountForModelWithPlatform(context.Background(), &groupID, "session", "", nil, PlatformAnthropic)
-			require.NoError(t, err)
-			require.NotNil(t, account)
-			require.Equal(t, wantID, account.ID)
-		})
-	}
-}
-
 // ============================================================================
 // Part 2: 分组隔离端到端调度测试
 // ============================================================================

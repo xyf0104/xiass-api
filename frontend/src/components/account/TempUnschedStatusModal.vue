@@ -45,22 +45,6 @@
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
             <p class="text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.tempUnschedulable.scope') }}
-            </p>
-            <p class="mt-1 text-sm font-medium text-gray-900 dark:text-gray-100">
-              {{ t(state?.scope === 'model' ? 'admin.accounts.tempUnschedulable.scopeModel' : 'admin.accounts.tempUnschedulable.scopeAccount') }}
-            </p>
-          </div>
-          <div v-if="state?.model" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
-            <p class="text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.tempUnschedulable.model') }}
-            </p>
-            <p class="mt-1 break-all text-sm font-medium text-gray-900 dark:text-gray-100">
-              {{ state.model }}
-            </p>
-          </div>
-          <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
-            <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.tempUnschedulable.triggeredAt') }}
             </p>
             <p class="mt-1 text-sm font-medium text-gray-900 dark:text-gray-100">

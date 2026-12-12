@@ -280,7 +280,6 @@ type OpenAIForwardResult struct {
 	FirstTokenMs          *int
 	ClientDisconnect      bool
 	ImageCount            int
-	ImageEndpoint         bool
 	ImageSize             string
 	ImageInputSize        string
 	ImageOutputSize       string
@@ -294,12 +293,9 @@ type OpenAIForwardResult struct {
 	// WebSearchCalls 是 Codex alpha/search 网页搜索调用次数（每次成功请求为 1）。
 	// 上游不返回 usage 字段，>0 时走按次计费（分组单价 × 次数 × 倍率）。
 	WebSearchCalls int
-	SearchCount    int
-	AudioUsage     *AudioUsage
 
-	wsReplayInput           []json.RawMessage
-	wsReplayInputExists     bool
-	wsReplayOutputsComplete bool
+	wsReplayInput       []json.RawMessage
+	wsReplayInputExists bool
 	// wsAccountFailoverReplayInput stores the original turn payload so a later
 	// WebSocket bridge turn can rebuild the request on another account.
 	wsAccountFailoverReplayInput []json.RawMessage
@@ -356,12 +352,6 @@ func GetActualOpenAIUpstreamEndpoint(c *gin.Context) string {
 	}
 	endpoint, _ := value.(string)
 	return strings.TrimSpace(endpoint)
-}
-
-func ClearActualOpenAIUpstreamEndpoint(c *gin.Context) {
-	if c != nil {
-		c.Set(openAIUpstreamEndpointContextKey, "")
-	}
 }
 
 type OpenAIWSRetryMetricsSnapshot struct {
@@ -499,7 +489,6 @@ type OpenAIGatewayService struct {
 	openaiWSRetryMetrics                openAIWSRetryMetrics
 	responseHeaderFilter                *responseheaders.CompiledHeaderFilter
 	codexSnapshotThrottle               *accountWriteThrottle
-	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	openaiCompatSessionResponses        sync.Map
 	openaiCompatAnthropicDigestSessions sync.Map
@@ -526,15 +515,7 @@ func (s *OpenAIGatewayService) filterAccountCandidates(ctx context.Context, grou
 	if s == nil {
 		return accounts, nil
 	}
-	allowed, err := filterAccountCandidatesWithPolicy(ctx, s.candidatePolicy, groupID, accounts)
-	if err != nil {
-		return nil, err
-	}
-	var groupRepo GroupRepository
-	if s.channelService != nil {
-		groupRepo = s.channelService.groupRepo
-	}
-	return groupOrderedCandidates(ctx, groupID, allowed, groupRepo), nil
+	return filterAccountCandidatesWithPolicy(ctx, s.candidatePolicy, groupID, accounts)
 }
 
 func (s *OpenAIGatewayService) requireAccountCandidate(ctx context.Context, groupID *int64, accountID int64) error {
@@ -673,11 +654,6 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 	if groupID == nil || s.channelService == nil || requestedModel == "" {
 		return false
 	}
-	if openAICompositePoolActive(ctx) {
-		return checkCompositePoolChannelPricingRestriction(ctx, func(candCtx context.Context) bool {
-			return s.checkChannelPricingRestriction(candCtx, groupID, requestedModel)
-		})
-	}
 	mapping := s.channelService.ResolveChannelMapping(ctx, *groupID, requestedModel)
 	billingModel := billingModelForRestriction(mapping.BillingModelSource, requestedModel, mapping.MappedModel)
 	if billingModel == "" {
@@ -687,12 +663,8 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) isUpstreamModelRestrictedByChannel(ctx context.Context, groupID int64, account *Account, requestedModel string, requireCompact bool) bool {
-	if s.channelService == nil || account == nil {
+	if s.channelService == nil {
 		return false
-	}
-	if forward, ok := openAIForwardModelFromContext(ctx); ok {
-		requestedModel = forward.model
-		requireCompact = forward.useCompactModelMapping
 	}
 	upstreamModel := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
 	if upstreamModel == "" {

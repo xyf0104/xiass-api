@@ -1,13 +1,10 @@
 package service
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unsafe"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -17,15 +14,7 @@ import (
 // endpoint. The item and its portable fields remain intact.
 func normalizeOpenAIResponsesReasoningContentReplay(body []byte) ([]byte, bool, error) {
 	input := parseRawJSONView(body).Get("input")
-	return normalizeOpenAIResponsesReasoningContentReplayWithInput(body, input)
-}
-
-func normalizeOpenAIResponsesReasoningContentReplayWithInput(body []byte, input gjson.Result) ([]byte, bool, error) {
 	if !input.IsArray() {
-		return body, false, nil
-	}
-	inputBytes := unsafe.Slice(unsafe.StringData(input.Raw), len(input.Raw))
-	if !bytes.Contains(inputBytes, []byte("reasoning")) && !JSONMayEscapePlainASCII(inputBytes) {
 		return body, false, nil
 	}
 
@@ -35,7 +24,7 @@ func normalizeOpenAIResponsesReasoningContentReplayWithInput(body []byte, input 
 			return true
 		}
 		content := item.Get("content")
-		if gjsonArrayHasElements(content) {
+		if content.IsArray() && len(content.Array()) > 0 {
 			needsNormalization = true
 			return false
 		}
@@ -312,10 +301,6 @@ func normalizeOpenAIResponseJSONSchema(schema map[string]any) bool {
 }
 
 func normalizeOpenAIResponsesWebSocketCompatibilityBody(body []byte, account *Account, responsesLite bool) ([]byte, bool, error) {
-	return normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(nil, body, account, responsesLite)
-}
-
-func normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(cfg *config.Config, body []byte, account *Account, responsesLite bool) ([]byte, bool, error) {
 	if account == nil || !account.IsOpenAI() {
 		return body, false, nil
 	}
@@ -323,7 +308,7 @@ func normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(cfg *config.Co
 	changed := false
 	if account.IsOpenAIOAuthLike() {
 		var err error
-		normalized, changed, err = normalizeOpenAIResponsesLegacyIngressWithConfig(cfg, body)
+		normalized, changed, err = normalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			return body, false, err
 		}

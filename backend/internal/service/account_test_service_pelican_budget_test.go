@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"testing"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/benchmark"
 	"github.com/stretchr/testify/require"
@@ -119,13 +118,9 @@ func TestPelicanBudgetAntigravityPreservesPromptAndTiers(t *testing.T) {
 			a, u, s := pelicanAdapterFixture(pelicanAdapterCase{platform: PlatformAntigravity, typ: AccountTypeOAuth, wire: "wrapped"}, "<html></html>")
 			a.Credentials["plan_type"] = "Ultra"
 			if canonicalAntigravityCarbonModel(tc.model) == "gemini-4-carbon" {
-				a.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
-					Source:         "upstream",
-					ProxyUpdatedAt: a.Proxy.UpdatedAt.Format(time.RFC3339Nano),
-					Models: map[string]UpstreamModelMetadata{
-						"gemini-4-carbon": {ID: "gemini-4-carbon"},
-					},
-				})
+				a.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Source: "upstream", Models: map[string]UpstreamModelMetadata{
+					"gemini-4-carbon": {ID: "gemini-4-carbon"},
+				}})
 			}
 			var actual string
 			out, err := s.RunPelicanBenchmark(context.Background(), a.ID, tc.model, func(model string) error { actual = model; return nil })
@@ -162,8 +157,7 @@ func TestPelicanBudgetAntigravityMetadataLimit(t *testing.T) {
 			a, u, s := pelicanAdapterFixture(pelicanAdapterCase{platform: PlatformAntigravity, typ: AccountTypeOAuth, wire: "wrapped"}, "<html></html>")
 			// 3.8 keeps the concrete upstream variant from the account catalog.
 			a.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
-				Source:         "upstream",
-				ProxyUpdatedAt: a.Proxy.UpdatedAt.Format(time.RFC3339Nano),
+				Source: "upstream",
 				Models: map[string]UpstreamModelMetadata{
 					"gemini-3.8-flash-medium": {ID: "gemini-3.8-flash-medium", MaxOutputTokens: tc.limit},
 				},

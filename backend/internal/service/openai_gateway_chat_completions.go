@@ -21,55 +21,20 @@ import (
 	"go.uber.org/zap"
 )
 
-// The Responses-shaped shortcut forwards a raw body. Strip fields that the
-// typed Chat Completions → Responses conversion omits for this upstream.
+// cursorResponsesUnsupportedFields are top-level Responses API parameters that
+// Codex upstreams reject with "Unsupported parameter: ...". They must be
+// stripped when forwarding a raw client body through the Responses-shape
+// short-circuit in ForwardAsChatCompletions (see isResponsesShape branch).
+// The normal Chat Completions → Responses conversion path is unaffected
+// because ChatCompletionsRequest has no fields for these parameters — unknown
+// fields are dropped naturally by json.Unmarshal. Kept semantically in sync
+// with the list in openai_gateway_service.go:2034 used by the /v1/responses
+// passthrough path.
 var cursorResponsesUnsupportedFields = []string{
 	"prompt_cache_retention",
 	"safety_identifier",
 	"metadata",
 	"stream_options",
-	"stop",
-}
-
-// Kimi Chat can append function declarations to the conversation in system
-// messages. Responses and Anthropic use a request-level tool list for the
-// current generation. Native Chat forwarding keeps the declarations in place.
-func parseChatRequestForBridge(body []byte, platform string, req *apicompat.ChatCompletionsRequest) error {
-	if platform != PlatformKimi {
-		return json.Unmarshal(body, req)
-	}
-	var wire struct {
-		*apicompat.ChatCompletionsRequest
-		Messages []struct {
-			apicompat.ChatMessage
-			Tools json.RawMessage `json:"tools"`
-		} `json:"messages"`
-	}
-	wire.ChatCompletionsRequest = req
-	if err := json.Unmarshal(body, &wire); err != nil {
-		return err
-	}
-	req.Messages = make([]apicompat.ChatMessage, 0, len(wire.Messages))
-	for i, msg := range wire.Messages {
-		if msg.Role != "system" || msg.Tools == nil {
-			req.Messages = append(req.Messages, msg.ChatMessage)
-			continue
-		}
-		if msg.Content != nil {
-			return fmt.Errorf("messages[%d]: Kimi system tools cannot be used with content", i)
-		}
-		var tools []apicompat.ChatTool
-		if err := json.Unmarshal(msg.Tools, &tools); err != nil {
-			return fmt.Errorf("messages[%d].tools: %w", i, err)
-		}
-		for j, tool := range tools {
-			if tool.Type != "function" || tool.Function == nil || strings.TrimSpace(tool.Function.Name) == "" {
-				return fmt.Errorf("messages[%d].tools[%d]: expected a named function", i, j)
-			}
-		}
-		req.Tools = append(req.Tools, tools...)
-	}
-	return nil
 }
 
 // ForwardAsChatCompletions accepts a Chat Completions request body, converts it
@@ -145,28 +110,45 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// accounts never forward the body unchanged to a Chat Completions endpoint.
 	isResponsesShape := !gjson.GetBytes(body, "messages").Exists() && gjson.GetBytes(body, "input").Exists()
 
-	inbound := APIProtocolChatCompletions
-	if isResponsesShape {
-		inbound = APIProtocolResponses
-	}
-	routingModel := upstreamRoutingModel(account, body, defaultMappedModel)
-	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
-		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
-	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel) {
-	case APIProtocolAnthropic:
-		if isResponsesShape {
-			return s.forwardResponsesViaNativeAnthropic(ctx, c, account, body, "")
+	// 自适应账号的标准 Chat Completions 入站使用供应商原生 CC 端点。
+	// Responses 形状下，DeepSeek / Kimi 继续走下方原生 Responses 链；GLM
+	// 没有 Responses 端点，先转换成 Chat Completions 再直转。
+	if account.IsAdaptiveAPIProtocol() {
+		if !isResponsesShape {
+			return s.forwardAsRawChatCompletions(ctx, c, account, body, defaultMappedModel)
 		}
-		return s.forwardChatCompletionsViaNativeAnthropic(ctx, c, account, body, defaultMappedModel)
-	case APIProtocolChatCompletions:
-		if isResponsesShape {
-			chatBody, err := s.convertResponsesShapedChatBody(body)
+		if !account.SupportsNativeCNResponses() {
+			var responsesReq apicompat.ResponsesRequest
+			if err := json.Unmarshal(body, &responsesReq); err != nil {
+				return nil, fmt.Errorf("parse responses-shaped chat completions request: %w", err)
+			}
+			chatReq, err := apicompat.ResponsesToChatCompletionsRequestWithOptions(
+				&responsesReq,
+				&apicompat.ResponsesToChatOptions{ReasoningContentByID: s.reasoningContentByID},
+			)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", err)
+			}
+			chatBody, err := json.Marshal(chatReq)
+			if err != nil {
+				return nil, fmt.Errorf("marshal converted chat completions request: %w", err)
 			}
 			return s.forwardAsRawChatCompletions(ctx, c, account, chatBody, defaultMappedModel)
 		}
+		// DeepSeek / Kimi 原生 Responses 请求继续走下方 Responses→Chat 回程转换。
+	}
+
+	// 入口分流（国产供应商 Anthropic 协议）：上游为供应商原生 Anthropic 端点，
+	// CC 入站请求经 CC→Responses→Anthropic 转换链直通该端点。必须先于
+	// ShouldUseResponsesAPI 分流：该类账号经 probe 落标
+	// openai_responses_supported=false，会先命中下方的 CC 直转分支。
+	if account.IsAnthropicProtocol() {
+		return s.forwardChatCompletionsViaNativeAnthropic(ctx, c, account, body, defaultMappedModel)
+	}
+
+	// 固定 chat_completions 的 CN 账号，以及强制或已探测确认不支持 Responses
+	// 的其他 APIKey 账号，均走 CC 直转。
+	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
 		return s.forwardAsRawChatCompletions(ctx, c, account, body, defaultMappedModel)
 	}
 
@@ -174,10 +156,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 
 	// 1. Parse Chat Completions request
 	var chatReq apicompat.ChatCompletionsRequest
-	if err := parseChatRequestForBridge(body, account.Platform, &chatReq); err != nil {
-		if account.Platform == PlatformKimi {
-			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-		}
+	if err := json.Unmarshal(body, &chatReq); err != nil {
 		return nil, fmt.Errorf("parse chat completions request: %w", err)
 	}
 	originalModel := chatReq.Model
@@ -261,9 +240,6 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		if err != nil {
 			return nil, fmt.Errorf("marshal responses request: %w", err)
 		}
-		// responsesReq lives until billing after the stream; only its scalar
-		// fields are read from here on, so drop the body-sized input.
-		responsesReq.Input = nil
 	}
 
 	logFields := []zap.Field{
@@ -343,12 +319,6 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	}
 	responsesBody = updatedBody
 	serviceTier := extractOpenAIServiceTierFromBody(responsesBody)
-
-	// Ollama Cloud 原生 Responses 出站 clamp：与 /v1/responses 入站路径（Forward）同一
-	// 判据（实际 Responses 上游为 ollama.com + 映射后的出站模型为 DeepSeek 系），在此
-	// 转换路径（Chat Completions 入站 → Responses 出站）独立补齐，模型映射与服务层
-	// 改写全部完成后、构建上游请求前最后一次改写 body。
-	responsesBody = ollamaCloudClampResponsesMaxOutputTokensBody(account, upstreamModel, responsesBody)
 
 	// 5. Get access token
 	token, _, err := s.GetAccessToken(ctx, account)
@@ -524,7 +494,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 
-	finalResponse, usage, acc, searchCount, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai chat_completions buffered", requestID)
+	finalResponse, usage, acc, err := s.readOpenAICompatBufferedTerminal(resp, "openai chat_completions buffered", requestID)
 	if err != nil {
 		return nil, s.newOpenAICompatBufferedReadFailoverError(c, account, resp, requestID, err)
 	}
@@ -547,8 +517,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	}
 	buildResult := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
-			SearchCount: searchCount,
-			RequestID:   requestID, Usage: usage, Model: originalModel, BillingModel: billingModel,
+			RequestID: requestID, Usage: usage, Model: originalModel, BillingModel: billingModel,
 			UpstreamModel: upstreamModel, UpstreamResponseModel: observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
 			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
@@ -559,11 +528,6 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		notifyOpenAIModelResponseMismatch(c.Request.Context(), originalModel, upstreamModel, observedUpstreamResponseModel(c), time.Time{})
 		writeOpenAIModelResponseMismatchHTTP(c, message)
 		return buildResult(), nil
-	}
-	if isOpenAICompatResponsesCancelled(finalResponse.Status) {
-		message := "Upstream response was cancelled"
-		writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", message)
-		return buildResult(), errors.New("upstream response was cancelled")
 	}
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload, _ := json.Marshal(gin.H{"type": "response.failed", "response": finalResponse})
@@ -684,15 +648,12 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 	state := apicompat.NewResponsesEventToChatState()
 	state.Model = originalModel
-	state.XAIServerSideSearch = account != nil && account.IsGrok()
 	// 网关作为计费链路的一环，不能把下游 usage 输出绑定到客户端是否显式请求。
 	// raw Chat Completions 直转路径已经强制透出 usage，这里保持同样行为，避免级联代理计费为 0。
 	state.IncludeUsage = true
 
 	var usage OpenAIUsage
 	var firstTokenMs *int
-	searchCount := 0
-	searchSeen := make(map[string]struct{})
 	firstChunk := true
 	clientDisconnected := false
 	clientOutputStarted := false
@@ -728,7 +689,6 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 	resultWithUsage := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
-			SearchCount:                   searchCount,
 			RequestID:                     requestID,
 			Usage:                         usage,
 			Model:                         originalModel,
@@ -745,10 +705,6 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 	processDataLine := func(payload string) bool {
 		payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
-		if account != nil && account.IsGrok() {
-			searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), searchSeen)
-			searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
-		}
 		if firstChunk {
 			firstChunk = false
 			ms := int(time.Since(startTime).Milliseconds())
@@ -774,16 +730,6 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if event.Response != nil && event.Response.Usage != nil {
 				usage = copyOpenAIUsageFromResponsesUsage(event.Response.Usage)
 			}
-		}
-		if isOpenAICompatResponsesCancelled(event.Type) || (event.Response != nil && isOpenAICompatResponsesCancelled(event.Response.Status)) {
-			message := "Upstream response was cancelled"
-			if !clientDisconnected {
-				writeStreamHeaders()
-				_, _ = fmt.Fprint(c.Writer, buildChatStreamErrorSSE("upstream_error", message))
-				c.Writer.Flush()
-			}
-			streamNonFailoverErr = errors.New("upstream response was cancelled")
-			return true
 		}
 		if !clientOutputStarted && !modelMismatchSuppressed {
 			if message, mismatch := modelResponseGuard.mismatch(observer.Model(), observer.Conflict()); mismatch {

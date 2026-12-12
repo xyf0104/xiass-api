@@ -12,22 +12,8 @@
       class="space-y-5"
     >
       <div>
-        <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <label class="input-label mb-0">{{ t('common.name') }}</label>
-          <UpstreamGroupSyncButton
-            v-if="account.type === 'apikey' || (account.platform === 'antigravity' && account.type === 'upstream')"
-            v-model:name="form.name"
-            v-model:notes="form.notes"
-            :source="upstreamGroupSource"
-            :allow-auto="account.type === 'apikey'"
-            :auto="upstreamGroupSyncEnabled"
-            @update:auto="setUpstreamGroupSync"
-          />
-        </div>
+        <label class="input-label">{{ t('common.name') }}</label>
         <input v-model="form.name" type="text" required class="input" data-tour="edit-account-form-name" />
-        <p v-if="account.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
-          {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
-        </p>
       </div>
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
@@ -638,7 +624,6 @@
 
           <HeaderOverrideEditor
             :rows="headerOverrideRows"
-            :allow-variables="headerOverrideAllowVariables"
             @update:rows="headerOverrideRows = $event"
           />
         </div>
@@ -1481,15 +1466,6 @@
                   <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.keywordsHint') }}</p>
                 </div>
                 <div class="sm:col-span-2">
-                  <label class="input-label">{{ t('admin.accounts.tempUnschedulable.scope') }}</label>
-                  <Select
-                    v-model="rule.scope"
-                    :options="tempUnschedScopeOptions"
-                    :aria-label="t('admin.accounts.tempUnschedulable.scope')"
-                    data-testid="temp-unsched-scope"
-                  />
-                </div>
-                <div class="sm:col-span-2">
                   <label class="input-label">{{ t('admin.accounts.tempUnschedulable.description') }}</label>
                   <input
                     v-model="rule.description"
@@ -1517,21 +1493,6 @@
             </svg>
             {{ t('admin.accounts.tempUnschedulable.addRule') }}
           </button>
-        </div>
-      </div>
-
-      <div v-if="supportsAccountSchedulingThresholdOverride" class="border-t border-gray-200 pt-4 dark:border-dark-600" data-testid="account-scheduling-threshold-section">
-        <div class="mb-3 flex items-center justify-between">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.accountSchedulingThresholdOverrideHint') }}</p>
-          </div>
-          <input v-model="accountSchedulingThresholdOverrideEnabled" data-testid="account-scheduling-threshold-override-enabled" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
-        </div>
-        <div v-if="accountSchedulingThresholdOverrideEnabled">
-          <label class="input-label">{{ t('admin.accounts.accountSchedulingThresholdOverrideValue') }}</label>
-          <input v-model.number="accountSchedulingThresholdOverrideValue" data-testid="account-scheduling-threshold-override-value" type="number" min="1" max="100" class="input" />
-          <p class="input-hint">{{ t('admin.accounts.accountSchedulingThresholdOverrideDisabledHint') }}</p>
         </div>
       </div>
 
@@ -2185,38 +2146,6 @@
         </div>
       </div>
 
-      <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <div class="flex items-center justify-between">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            data-testid="edit-codex-request-compression-toggle"
-            :aria-checked="codexRequestCompressionEnabled"
-            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
-            :class="[
-              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
-            ]"
-          >
-            <span
-              :class="[
-                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
-                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
-              ]"
-            />
-          </button>
-        </div>
-      </div>
-
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'oauth'"
@@ -2818,15 +2747,22 @@
               {{ t('admin.accounts.mixedScheduling') }}
             </span>
           </label>
-          <HelpTooltip :content="t('admin.accounts.mixedSchedulingTooltip')" width-class="w-72">
-            <template #trigger>
-              <span
-                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-              >
-                ?
-              </span>
-            </template>
-          </HelpTooltip>
+          <div class="group relative">
+            <span
+              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+            >
+              ?
+            </span>
+            <!-- Tooltip（向下显示避免被弹窗裁剪） -->
+            <div
+              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
+            >
+              {{ t('admin.accounts.mixedSchedulingTooltip') }}
+              <div
+                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
+              ></div>
+            </div>
+          </div>
         </div>
         <div v-if="account?.platform === 'antigravity'" class="mt-3 flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
@@ -2839,15 +2775,21 @@
               {{ t('admin.accounts.allowOverages') }}
             </span>
           </label>
-          <HelpTooltip :content="t('admin.accounts.allowOveragesTooltip')" width-class="w-72">
-            <template #trigger>
-              <span
-                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-              >
-                ?
-              </span>
-            </template>
-          </HelpTooltip>
+          <div class="group relative">
+            <span
+              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+            >
+              ?
+            </span>
+            <div
+              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
+            >
+              {{ t('admin.accounts.allowOveragesTooltip') }}
+              <div
+                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
+              ></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2929,8 +2871,6 @@ import type {
   AdminGroup,
   CheckMixedChannelResponse,
   OpenAICompactMode,
-  TempUnschedulableRule,
-  TempUnschedulableScope,
   OpenAIResponsesMode,
   OpenAIEndpointCapability,
   OllamaCloudUsageState,
@@ -2951,8 +2891,6 @@ import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
-import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
-import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import OllamaCloudUsageSettings from '@/components/account/OllamaCloudUsageSettings.vue'
 import {
   applyAntigravityProjectID,
@@ -3058,7 +2996,6 @@ interface TempUnschedRuleForm {
   keywords: string
   duration_minutes: number | null
   description: string
-  scope: TempUnschedulableScope | ''
 }
 
 // State
@@ -3167,11 +3104,7 @@ watch(editAccountMode, (mode, previousMode) => {
     editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
     return
   }
-  const previousDefault = defaultCNBaseUrl(props.account!.platform, previousMode, editApiProtocol.value)
-  const nextDefault = defaultCNBaseUrl(props.account!.platform, mode, editApiProtocol.value)
-  if (!editBaseUrl.value.trim() || editBaseUrl.value.trim() === previousDefault) {
-    editBaseUrl.value = nextDefault
-  }
+  editBaseUrl.value = defaultCNBaseUrl(props.account!.platform, mode, editApiProtocol.value)
 })
 const cnProtocolDescKey = computed(
   () => cnProtocolOptions.value.find(o => o.value === editApiProtocol.value)?.labelKey ?? 'chatCompletions'
@@ -3245,8 +3178,6 @@ const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
 const headerOverrideRows = ref<HeaderOverrideRow[]>([])
 
-// 身份上报变量仅 api_key 账号可用：OAuth 订阅上游不能收到网关用户身份
-const headerOverrideAllowVariables = computed(() => props.account?.type === 'apikey')
 const headerOverrideCapable = computed(
   () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
 )
@@ -3314,7 +3245,6 @@ const autoPause7dThreshold = ref<number | null>(null)
 const autoPause5hDisabled = ref(false)
 const autoPause7dDisabled = ref(false)
 const upstreamBillingAutoProbeEnabled = ref(false)
-const upstreamGroupSyncEnabled = ref(false)
 const upstreamBillingRateSyncEnabled = ref(false)
 const mixedScheduling = ref(false) // For antigravity accounts: enable mixed scheduling
 const allowOverages = ref(false) // For antigravity accounts: enable AI Credits overages
@@ -3351,13 +3281,6 @@ const isUnavailableAntigravityMapping = (mapping: ModelMapping) => {
 }
 const isSyncingAntigravityUpstream = ref(false)
 const tempUnschedEnabled = ref(false)
-const accountSchedulingThresholdOverrideEnabled = ref(false)
-const accountSchedulingThresholdOverrideValue = ref(100)
-const schedulingThresholdPlatforms = ['openai', 'anthropic', 'grok', 'kimi', 'zhipu', 'minimax', 'opencode_go', 'command_code', 'ollama_cloud']
-const supportsAccountSchedulingThresholdOverride = computed(() =>
-  !!props.account && schedulingThresholdPlatforms.includes(props.account.platform) &&
-  !(props.account.platform === 'ollama_cloud' && props.account.credentials?.account_mode === 'ollama_credits')
-)
 const tempUnschedRules = ref<TempUnschedRuleForm[]>([])
 const getModelMappingKey = createStableObjectKeyResolver<ModelMapping>('edit-model-mapping')
 const getOpenAICompactModelMappingKey = createStableObjectKeyResolver<ModelMapping>('edit-openai-compact-model-mapping')
@@ -3413,7 +3336,6 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
-const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
@@ -3672,17 +3594,11 @@ const openAICompactStatusKey = computed(() => {
 
 // Computed: current preset mappings based on platform
 const presetMappings = computed(() => getPresetMappingsByPlatform(props.account?.platform || 'anthropic'))
-const tempUnschedScopeOptions = computed(() => [
-  { value: '', label: t('admin.accounts.tempUnschedulable.scopeAutomatic') },
-  { value: 'model', label: t('admin.accounts.tempUnschedulable.scopeModel') },
-  { value: 'account', label: t('admin.accounts.tempUnschedulable.scopeAccount') }
-])
 const tempUnschedPresets = computed(() => [
   {
     label: t('admin.accounts.tempUnschedulable.presets.overloadLabel'),
     rule: {
       error_code: 529,
-      scope: 'model' as const,
       keywords: 'overloaded, too many',
       duration_minutes: 60,
       description: t('admin.accounts.tempUnschedulable.presets.overloadDesc')
@@ -3692,7 +3608,6 @@ const tempUnschedPresets = computed(() => [
     label: t('admin.accounts.tempUnschedulable.presets.rateLimitLabel'),
     rule: {
       error_code: 429,
-      scope: 'model' as const,
       keywords: 'rate limit, too many requests',
       duration_minutes: 10,
       description: t('admin.accounts.tempUnschedulable.presets.rateLimitDesc')
@@ -3702,7 +3617,6 @@ const tempUnschedPresets = computed(() => [
     label: t('admin.accounts.tempUnschedulable.presets.unavailableLabel'),
     rule: {
       error_code: 503,
-      scope: 'model' as const,
       keywords: 'unavailable, maintenance',
       duration_minutes: 30,
       description: t('admin.accounts.tempUnschedulable.presets.unavailableDesc')
@@ -3788,35 +3702,10 @@ const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   }
 }
 
-const setUpstreamGroupSync = (enabled: boolean) => {
-  upstreamGroupSyncEnabled.value = enabled
-  if (enabled) upstreamBillingAutoProbeEnabled.value = true
-}
-
-const billingBaseUrl = computed(() => (
-  isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
-    ? editAdaptiveBaseUrls.value.chat_completions
-    : editBaseUrl.value
-).trim())
-const savedBillingBaseUrl = ref('')
-const upstreamGroupSource = computed(() => {
-  const account = props.account
-  if (!account) return null
-  const apiKey = editApiKey.value.trim()
-  if (apiKey && billingBaseUrl.value) {
-    return { platform: account.platform, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
-  }
-  if (billingBaseUrl.value === savedBillingBaseUrl.value && form.proxy_id === account.proxy_id && !apiKey) {
-    return { account_id: account.id }
-  }
-  return null
-})
-
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
   upstreamBillingAutoProbeEnabled.value = enabled
   if (!enabled) {
     upstreamBillingRateSyncEnabled.value = false
-    upstreamGroupSyncEnabled.value = false
   }
 }
 
@@ -3948,8 +3837,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
 	autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
 	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
-  upstreamGroupSyncEnabled.value =
-    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
   upstreamBillingRateSyncEnabled.value =
     upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
 
@@ -3967,7 +3854,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
-  codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
   codexImageToolMode.value = 'inherit'
   anthropicPassthroughEnabled.value = false
@@ -4020,7 +3906,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       codexCLIOnlyEnabled.value = extra?.codex_cli_only === true
       codexCLIOnlyAppServerEnabled.value =
         extra?.codex_cli_only_allow_app_server === true
-      codexRequestCompressionEnabled.value = extra?.codex_request_compression === true
     }
     if (newAccount.type === 'oauth') {
       const fpMode = extra?.codex_fingerprint_mode as string | undefined
@@ -4117,9 +4002,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   loadQuotaControlSettings(newAccount)
 
   loadTempUnschedRules(credentials)
-  const threshold = Number(credentials?.account_scheduling_threshold)
-  accountSchedulingThresholdOverrideEnabled.value = Number.isInteger(threshold) && threshold >= 1 && threshold <= 100
-  accountSchedulingThresholdOverrideValue.value = accountSchedulingThresholdOverrideEnabled.value ? threshold : 100
 
   // Load header override state for eligible account platforms/types
   headerOverrideEnabled.value = false
@@ -4231,20 +4113,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
-    if (
-      newAccount.platform === 'ollama_cloud' &&
-      allowedModels.value.length === 0 &&
-      modelMappings.value.length === 0 &&
-      Array.isArray((newAccount.extra as Record<string, unknown> | undefined)?.allowed_models)
-    ) {
-      const extraAllowed = ((newAccount.extra as Record<string, unknown>).allowed_models as unknown[])
-        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-        .map((item) => item.trim())
-      if (extraAllowed.length > 0) {
-        allowedModels.value = Array.from(new Set(extraAllowed))
-        modelRestrictionMode.value = 'whitelist'
-      }
-    }
 
     // Load pool mode
     poolModeEnabled.value = credentials.pool_mode === true
@@ -4330,7 +4198,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     selectedErrorCodes.value = []
   }
   editApiKey.value = ''
-  savedBillingBaseUrl.value = billingBaseUrl.value
 }
 
 async function loadTLSProfiles() {
@@ -4492,7 +4359,6 @@ const addTempUnschedRule = (preset?: TempUnschedRuleForm) => {
   }
   tempUnschedRules.value.push({
     error_code: null,
-    scope: 'model',
     keywords: '',
     duration_minutes: 30,
     description: ''
@@ -4513,7 +4379,12 @@ const moveTempUnschedRule = (index: number, direction: number) => {
 }
 
 const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
-  const out: TempUnschedulableRule[] = []
+  const out: Array<{
+    error_code: number
+    keywords: string[]
+    duration_minutes: number
+    description: string
+  }> = []
 
   for (const rule of rules) {
     const errorCode = Number(rule.error_code)
@@ -4532,8 +4403,7 @@ const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
       error_code: Math.trunc(errorCode),
       keywords,
       duration_minutes: Math.trunc(duration),
-      description: rule.description.trim(),
-      ...(rule.scope ? { scope: rule.scope } : {})
+      description: rule.description.trim()
     })
   }
 
@@ -4570,7 +4440,6 @@ function loadTempUnschedRules(credentials?: Record<string, unknown>) {
     const entry = rule as Record<string, unknown>
     return {
       error_code: toPositiveNumber(entry.error_code),
-      scope: entry.scope === 'model' || entry.scope === 'account' ? entry.scope : '',
       keywords: formatTempUnschedKeywords(entry.keywords),
       duration_minutes: toPositiveNumber(entry.duration_minutes),
       description: typeof entry.description === 'string' ? entry.description : ''
@@ -4880,9 +4749,6 @@ const handleSubmit = async () => {
     }
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
     if (props.account.type === 'apikey') {
-      if (form.name === props.account.name) delete updatePayload.name
-      if (form.notes === (props.account.notes || '')) delete updatePayload.notes
-      updatePayload.upstream_billing_group_sync_enabled = upstreamGroupSyncEnabled.value
       updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
       updatePayload.upstream_billing_rate_sync_enabled = upstreamBillingRateSyncEnabled.value
       if (upstreamBillingRateSyncEnabled.value) {
@@ -4990,9 +4856,7 @@ const handleSubmit = async () => {
       // Add header override if enabled for this API-key platform
       if (isHeaderOverrideCapable(props.account.platform, 'apikey')) {
         if (headerOverrideEnabled.value) {
-          const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
-            allowVariables: headerOverrideAllowVariables.value
-          })
+          const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
           if (headerError) {
             appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
             return
@@ -5187,9 +5051,7 @@ const handleSubmit = async () => {
       }
 
       if (headerOverrideEnabled.value) {
-        const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
-            allowVariables: headerOverrideAllowVariables.value
-          })
+        const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
         if (headerError) {
           appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
           return
@@ -5246,17 +5108,6 @@ const handleSubmit = async () => {
       }
 
       updatePayload.credentials = newCredentials
-    }
-
-    if (schedulingThresholdPlatforms.includes(props.account.platform)) {
-      const current = props.account.credentials as Record<string, unknown> | undefined
-      const credentials = { ...((updatePayload.credentials as Record<string, unknown>) || current || {}) }
-      if (supportsAccountSchedulingThresholdOverride.value && accountSchedulingThresholdOverrideEnabled.value) {
-        credentials.account_scheduling_threshold = Math.min(100, Math.max(1, Math.trunc(Number(accountSchedulingThresholdOverrideValue.value) || 100)))
-      } else if (current?.account_scheduling_threshold != null) {
-        credentials.account_scheduling_threshold = null
-      }
-      updatePayload.credentials = credentials
     }
 
     // For antigravity accounts, handle mixed_scheduling and allow_overages in extra
@@ -5393,7 +5244,6 @@ const handleSubmit = async () => {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
-      const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
         newExtra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
@@ -5490,14 +5340,6 @@ const handleSubmit = async () => {
         } else {
           delete newExtra.codex_cli_only_allow_app_server
         }
-        if (codexRequestCompressionEnabled.value) {
-          newExtra.codex_request_compression = true
-        } else if (hadCodexRequestCompression) {
-          // Write false explicitly so the stored value is cleared.
-          newExtra.codex_request_compression = false
-        } else {
-          delete newExtra.codex_request_compression
-        }
       }
 
       // 指纹收敛模式：默认 off（不写入）；device/session/full 是显式 opt-in，
@@ -5523,12 +5365,6 @@ const handleSubmit = async () => {
       if (props.account.type === 'apikey') {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
-        delete newExtra.upstream_billing_group_sync_enabled
-        if (props.account.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
-          // 编辑弹窗统一通过 credentials.model_mapping 维护模型限制；清理历史 extra.allowed_models，
-          // 防止清空模型保存后被旧 extra.allowed_models 静默复活或绕过空清单拒绝。
-          delete newExtra.allowed_models
-        }
       }
       // Total quota
       if (editQuotaLimit.value != null && editQuotaLimit.value > 0) {
@@ -5591,20 +5427,6 @@ const handleSubmit = async () => {
         delete newExtra.xiass_multi_proxy_adaptive_enabled
       }
       updatePayload.extra = newExtra
-    }
-
-    if (
-      updatePayload.extra &&
-      typeof updatePayload.extra === 'object' &&
-      !(props.account.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value)
-    ) {
-      const sanitizedExtra = updatePayload.extra as Record<string, unknown>
-      delete sanitizedExtra.auto_reset_credit_enabled
-      delete sanitizedExtra.auto_reset_credit_5h_disabled
-      delete sanitizedExtra.auto_reset_credit_7d_disabled
-      delete sanitizedExtra.auto_reset_credit_5h_threshold
-      delete sanitizedExtra.auto_reset_credit_7d_threshold
-      delete sanitizedExtra.codex_auto_reset_credit_state
     }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {

@@ -2,24 +2,12 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
-	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
-	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
 )
-
-func handleRequestBodyReadError(c *gin.Context, reqLog *zap.Logger, err error) bool {
-	// HTTP/1 read deadlines also cancel the context. Keep these as read timeouts.
-	if err != nil && !pkghttputil.IsRequestBodyReadTimeout(err) && failoverClientGone(c) {
-		logRequestBodyReadFailure(reqLog, pkghttputil.DescribeRequestBodyReadFailure(c.Request, err))
-		c.Abort()
-		return true
-	}
-	return middleware.RejectRequestBodyMemoryOverload(c, err)
-}
 
 func extractMaxBytesError(err error) (*http.MaxBytesError, bool) {
 	var maxErr *http.MaxBytesError
@@ -29,8 +17,16 @@ func extractMaxBytesError(err error) (*http.MaxBytesError, bool) {
 	return nil, false
 }
 
+func formatBodyLimit(limit int64) string {
+	const mb = 1024 * 1024
+	if limit >= mb {
+		return fmt.Sprintf("%dMB", limit/mb)
+	}
+	return fmt.Sprintf("%dB", limit)
+}
+
 func buildBodyTooLargeMessage(limit int64) string {
-	return pkghttputil.BodyTooLargeMessage(limit)
+	return fmt.Sprintf("Request body too large, limit is %s", formatBodyLimit(limit))
 }
 
 func readLenientJSONRequestBodyWithPrealloc(req *http.Request, cfg *config.Config) ([]byte, error) {

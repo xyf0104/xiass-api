@@ -124,8 +124,7 @@ func TestAdminAuthJWTValidatesTokenVersion(t *testing.T) {
 }
 
 type stubUserRepo struct {
-	getByID       func(ctx context.Context, id int64) (*service.User, error)
-	getFirstAdmin func(ctx context.Context) (*service.User, error)
+	getByID func(ctx context.Context, id int64) (*service.User, error)
 }
 
 func (s *stubUserRepo) Create(ctx context.Context, user *service.User) error {
@@ -148,10 +147,7 @@ func (s *stubUserRepo) GetByEmail(ctx context.Context, email string) (*service.U
 }
 
 func (s *stubUserRepo) GetFirstAdmin(ctx context.Context) (*service.User, error) {
-	if s.getFirstAdmin == nil {
-		panic("unexpected GetFirstAdmin call")
-	}
-	return s.getFirstAdmin(ctx)
+	panic("unexpected GetFirstAdmin call")
 }
 
 func (s *stubUserRepo) Update(ctx context.Context, user *service.User, fields service.UserUpdateFields) error {

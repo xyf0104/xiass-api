@@ -168,12 +168,11 @@ type providerAdapter struct {
 //
 //nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
 var providerAdapters = map[string]providerAdapter{
-	MonitorProviderOpenAI:      providerOpenAIChatAdapter,
-	MonitorProviderGrok:        providerGrokChatAdapter,
-	MonitorProviderOllamaCloud: newOpenAICompatibleChatAdapter(providerOpenAIPath),
-	MonitorProviderKimi:        newOpenAICompatibleChatAdapter(providerOpenAIPath),
-	MonitorProviderZhipu:       newOpenAICompatibleChatAdapter(providerZhipuPath),
-	MonitorProviderDeepseek:    newOpenAICompatibleChatAdapter(providerOpenAIPath),
+	MonitorProviderOpenAI:   providerOpenAIChatAdapter,
+	MonitorProviderGrok:     providerGrokChatAdapter,
+	MonitorProviderKimi:     newOpenAICompatibleChatAdapter(providerOpenAIPath),
+	MonitorProviderZhipu:    newOpenAICompatibleChatAdapter(providerZhipuPath),
+	MonitorProviderDeepseek: newOpenAICompatibleChatAdapter(providerOpenAIPath),
 	MonitorProviderAnthropic: {
 		buildPath: func(string) string { return providerAnthropicPath },
 		buildBody: func(model, prompt string) ([]byte, error) {
@@ -441,10 +440,9 @@ func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt 
 var bodyMergeKeyDenyList = map[string]map[string]bool{
 	MonitorProviderOpenAI + ":" + MonitorAPIModeChatCompletions: {"model": true, "messages": true, "stream": true},
 	MonitorProviderOpenAI + ":" + MonitorAPIModeResponses:       {"model": true, "instructions": true, "input": true, "stream": true},
-	MonitorProviderGrok:        {"model": true, "messages": true, "stream": true},
-	MonitorProviderOllamaCloud: {"model": true, "messages": true, "stream": true},
-	MonitorProviderAnthropic:   {"model": true, "messages": true},
-	MonitorProviderGemini:      {"contents": true},
+	MonitorProviderGrok:      {"model": true, "messages": true, "stream": true},
+	MonitorProviderAnthropic: {"model": true, "messages": true},
+	MonitorProviderGemini:    {"contents": true},
 }
 
 func checkAPIMode(opts *CheckOptions) string {
@@ -462,7 +460,7 @@ func bodyMergeDenyKey(provider, apiMode string) string {
 }
 
 func validateReplaceRequestBody(provider, apiMode string, body map[string]any) error {
-	if provider != MonitorProviderOpenAI && provider != MonitorProviderGrok && provider != MonitorProviderOllamaCloud {
+	if provider != MonitorProviderOpenAI && provider != MonitorProviderGrok {
 		return nil
 	}
 	switch defaultAPIMode(apiMode) {

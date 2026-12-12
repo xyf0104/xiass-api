@@ -27,7 +27,9 @@ type accountBillingSettingsAdminRepo struct {
 func (r *accountBillingSettingsAdminRepo) UpdateWithAccountBillingSettings(
 	_ context.Context,
 	account *Account,
-	settings AccountBillingSettingsUpdate,
+	probeEnabled *bool,
+	rateSyncEnabled *bool,
+	rateMultiplier *float64,
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -42,15 +44,15 @@ func (r *accountBillingSettingsAdminRepo) UpdateWithAccountBillingSettings(
 	if updated.Extra == nil {
 		updated.Extra = make(map[string]any)
 	}
-	if settings.ProbeEnabled != nil {
-		updated.Extra[UpstreamBillingProbeEnabledExtraKey] = *settings.ProbeEnabled
+	if probeEnabled != nil {
+		updated.Extra[UpstreamBillingProbeEnabledExtraKey] = *probeEnabled
 	}
-	if settings.RateSyncEnabled != nil {
-		updated.Extra[UpstreamBillingRateSyncEnabledExtraKey] = *settings.RateSyncEnabled
+	if rateSyncEnabled != nil {
+		updated.Extra[UpstreamBillingRateSyncEnabledExtraKey] = *rateSyncEnabled
 	}
 	switch {
-	case settings.RateMultiplier != nil:
-		value := *settings.RateMultiplier
+	case rateMultiplier != nil:
+		value := *rateMultiplier
 		updated.RateMultiplier = &value
 		r.lastExplicitRate = &value
 	case r.concurrentRate != nil:

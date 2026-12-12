@@ -41,11 +41,7 @@ func syntheticNativeDescriptors(t *testing.T) map[string]json.RawMessage {
 		model["use_responses_lite"] = true
 		model["future_capability"] = map[string]any{"enabled": true, "version": 2}
 		levels := append([]modelCatalogReasoningLevel(nil), catalogReasoningLevels...)
-		for index := range levels {
-			if levels[index].Effort == "ultra" {
-				levels[index].Description = "Synthetic ultra description"
-			}
-		}
+		levels = append(levels, modelCatalogReasoningLevel{Effort: "ultra", Description: "Synthetic ultra description"})
 		model["supported_reasoning_levels"] = levels
 		raw, err := json.Marshal(model)
 		if err != nil {
@@ -68,15 +64,11 @@ func writeSyntheticNativeCache(t *testing.T, home string) {
 	}
 }
 
-func TestCatalogIncludesEveryIDWhenMetadataIsIncomplete(t *testing.T) {
+func TestCatalogKnownModelsWithoutMetadataKeepNativeResolution(t *testing.T) {
 	for _, ids := range [][]string{{"gpt-6-astra"}, {"gpt-6-astra", "custom-model"}} {
-		data, err := buildModelCatalogJSON("gpt-6-astra", ids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var catalog modelCatalogFile
-		if json.Unmarshal(data, &catalog) != nil || len(catalog.Models) != len(ids) {
-			t.Fatal("incomplete metadata caused discovered models to be omitted")
+		data, err := buildModelCatalogJSON("https://relay.example/v1", "gpt-6-astra", ids)
+		if err != nil || len(data) != 0 {
+			t.Fatal("ID-only known models must not install a generic override")
 		}
 	}
 	manager := NewConfigManager(t.TempDir())
@@ -89,39 +81,8 @@ func TestCatalogIncludesEveryIDWhenMetadataIsIncomplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, _ := os.ReadFile(manager.ConfigPath)
-	if result.CatalogSHA == "" || !strings.Contains(string(config), "model_catalog_json") || !strings.Contains(string(config), `model_reasoning_effort = "ultra"`) || !strings.Contains(string(config), "model_context_window = 800000") {
-		t.Fatal("catalog fallback was omitted or changed effort/context")
-	}
-}
-
-func TestCatalogCompletesPartialContextAndReasoningMetadata(t *testing.T) {
-	tests := []struct {
-		name    string
-		raw     string
-		context int64
-		maximum int64
-		effort  string
-	}{
-		{"context only", `{"slug":"gpt-6-astra","context_window":1000000}`, 1000000, 1000000, "medium"},
-		{"maximum only", `{"slug":"gpt-6-astra","max_context_window":128000}`, 128000, 128000, "medium"},
-		{"reasoning only", `{"slug":"gpt-6-astra","supported_reasoning_levels":[{"effort":"high","description":"High"}]}`, defaultContextWindow, defaultContextWindow, "high"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			source := map[string]json.RawMessage{"gpt-6-astra": json.RawMessage(test.raw)}
-			data, err := buildModelCatalogJSON("gpt-6-astra", nil, source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var catalog modelCatalogFile
-			if json.Unmarshal(data, &catalog) != nil || len(catalog.Models) != 1 {
-				t.Fatal("partial metadata did not produce a usable catalog")
-			}
-			model := catalog.Models[0]
-			if model.ContextWindow != test.context || model.MaxContextWindow != test.maximum || model.DefaultReasoningLevel != test.effort {
-				t.Fatal("partial capabilities were not completed consistently")
-			}
-		})
+	if result.CatalogSHA != "" || strings.Contains(string(config), "model_catalog_json") || !strings.Contains(string(config), `model_reasoning_effort = "ultra"`) || !strings.Contains(string(config), "model_context_window = 800000") {
+		t.Fatal("native fallback changed effort/context or retained a generic override")
 	}
 }
 
@@ -132,7 +93,7 @@ func TestCatalogUsesNativeCacheOnlyForRequestedExactIDs(t *testing.T) {
 	before, _ := os.ReadFile(cachePath)
 	native := readNativeModelDescriptors(cachePath)
 	partial := map[string]json.RawMessage{"gpt-6-astra": json.RawMessage(`{"slug":"gpt-6-astra","supports_search_tool":false,"use_responses_lite":false}`)}
-	data, err := buildModelCatalogJSON("gpt-6-astra", []string{"custom-model"}, partial, native)
+	data, err := buildModelCatalogJSON("https://relay.example/v1", "gpt-6-astra", []string{"custom-model"}, partial, native)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +189,7 @@ func TestCatalogProviderDescriptorIsAuthoritative(t *testing.T) {
 	model["model_messages"] = map[string]string{"instructions_template": "Synthetic provider template", "persistent_instructions": "Synthetic provider persistent instructions"}
 	raw, _ := json.Marshal(model)
 	downloaded := map[string]json.RawMessage{"gpt-6-astra": raw}
-	data, err := buildModelCatalogJSON("gpt-6-astra", nil, downloaded, native)
+	data, err := buildModelCatalogJSON("https://relay.example/v1", "gpt-6-astra", nil, downloaded, native)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,33 +262,11 @@ func TestHelperCatalogPickerCacheIsCredentialBoundAndPrivate(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("apply did not reuse the private picker catalog")
 	}
-	_, _ = helper.loadModelCatalog("https://relay.example/v1", "different-key", false)
-	_, _ = helper.loadModelCatalog("https://other.example/v1", "different-key", false)
+	_, _ = helper.loadModelCatalog("https://relay.example/v1", "different-key")
+	_, _ = helper.loadModelCatalog("https://other.example/v1", "different-key")
 	helper.modelCatalogFetchedAt = time.Now().Add(-6 * time.Minute)
-	_, _ = helper.loadModelCatalog("https://other.example/v1", "different-key", false)
+	_, _ = helper.loadModelCatalog("https://other.example/v1", "different-key")
 	if calls != 4 {
 		t.Fatal("catalog cache crossed connection identities or failed to expire")
-	}
-}
-
-func TestHelperCatalogExplicitRefreshDiscoversNewModelsImmediately(t *testing.T) {
-	helper, err := newTestHelperServer(NewConfigManager(t.TempDir()), defaultXIASSAPIURL, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	models := []string{"gpt-6.2-astra"}
-	helper.listModels = func(string, string) (discoveredModelCatalog, error) {
-		return discoveredModelCatalog{IDs: models}, nil
-	}
-	body := []byte(`{"base_url":"` + defaultXIASSAPIURL + `","api_key":"synthetic-key"}`)
-	postHelperJSON(t, helper.routes(), "/api/models", helper.state, body, http.StatusOK)
-	models = []string{"gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.3-sol"}
-	response := postHelperJSON(t, helper.routes(), "/api/models", helper.state, body, http.StatusOK)
-	if got := response["models"].([]any); len(got) != len(models) || got[1] != "gpt-6.3-astra" || got[2] != "gpt-6.3-sol" {
-		t.Fatal("explicit refresh reused an older model roster")
-	}
-	cached, err := helper.loadModelCatalog(defaultXIASSAPIURL+"/v1", "synthetic-key", false)
-	if err != nil || !reflect.DeepEqual(cached.IDs, models) {
-		t.Fatal("refresh did not update the catalog used by apply")
 	}
 }

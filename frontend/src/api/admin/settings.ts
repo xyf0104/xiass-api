@@ -32,30 +32,34 @@ export interface PlatformQuotaLimits {
   monthly: number | null
 }
 
-/** 已知平台和服务端返回的其他平台限额 */
-export type DefaultPlatformQuotasMap = Partial<Record<string, PlatformQuotaLimits>>
+/** 全平台默认限额 map（key = PlatformType） */
+export type DefaultPlatformQuotasMap = Partial<Record<PlatformType, PlatformQuotaLimits>>
 
 const PLATFORMS: PlatformType[] = ["anthropic", "openai", "gemini", "antigravity", "grok"]
 
-/** 为基础平台补齐空值，并保留服务端返回的其他平台 */
+/** 归一化为全 4 平台 × 3 窗口（缺失填 null），供模板非空绑定 */
 export function normalizePlatformQuotasMap(input?: DefaultPlatformQuotasMap | null): DefaultPlatformQuotasMap {
-  const normalizeOne = (src?: PlatformQuotaLimits): PlatformQuotaLimits => ({
-    daily:   typeof src?.daily === "number" ? src.daily : null,
-    weekly:  typeof src?.weekly === "number" ? src.weekly : null,
-    monthly: typeof src?.monthly === "number" ? src.monthly : null,
-  })
-  const platforms = new Set([...PLATFORMS, ...Object.keys(input ?? {})])
-  return Object.fromEntries(Array.from(platforms, (platform) => [platform, normalizeOne(input?.[platform])]))
+  const result: DefaultPlatformQuotasMap = {}
+  for (const p of PLATFORMS) {
+    const src = input?.[p]
+    result[p] = {
+      daily:   typeof src?.daily === "number" ? src.daily : null,
+      weekly:  typeof src?.weekly === "number" ? src.weekly : null,
+      monthly: typeof src?.monthly === "number" ? src.monthly : null,
+    }
+  }
+  return result
 }
 
-/** 提交前将非有限数、负数和空值转为 null，保留显式的 0 */
+/** 提交前清洗：非有限数/负数/空字符串 → null（保留 0 = 显式禁用），返回全 4 平台嵌套 map */
 export function sanitizePlatformQuotasMap(input?: DefaultPlatformQuotasMap | null): DefaultPlatformQuotasMap {
   const clean = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)
-  const sanitizeOne = (src?: PlatformQuotaLimits): PlatformQuotaLimits => ({
-    daily: clean(src?.daily), weekly: clean(src?.weekly), monthly: clean(src?.monthly),
-  })
-  const platforms = new Set([...PLATFORMS, ...Object.keys(input ?? {})])
-  return Object.fromEntries(Array.from(platforms, (platform) => [platform, sanitizeOne(input?.[platform])]))
+  const result: DefaultPlatformQuotasMap = {}
+  for (const p of PLATFORMS) {
+    const src = input?.[p]
+    result[p] = { daily: clean(src?.daily), weekly: clean(src?.weekly), monthly: clean(src?.monthly) }
+  }
+  return result
 }
 
 export type AuthSourceType =
@@ -1499,7 +1503,7 @@ export async function updateBetaPolicySettings(
 // --- Web Search Emulation Config ---
 
 export interface WebSearchProviderConfig {
-  type: "brave" | "tavily" | "exa";
+  type: "brave" | "tavily";
   api_key: string;
   api_key_configured: boolean;
   quota_limit: number | null;

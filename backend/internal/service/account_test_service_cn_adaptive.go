@@ -17,17 +17,6 @@ import (
 
 const accountTestSuppressCompletionContextKey = "account_test_suppress_completion"
 
-func nativeAnthropicMessagesURL(account *Account, baseURL string) string {
-	return anthropicProtocolEndpointURL(account, baseURL, "/v1/messages")
-}
-
-func anthropicProtocolEndpointURL(account *Account, baseURL, endpoint string) string {
-	if account.routesByModel() || account.IsOllamaCloud() || isOllamaCloudOutboundBaseURL(baseURL) {
-		return buildOpenAIEndpointURL(baseURL, endpoint)
-	}
-	return strings.TrimRight(baseURL, "/") + endpoint
-}
-
 // testCNProviderAdaptiveConnection verifies every native endpoint used by an
 // adaptive CN-provider account. Zhipu uses Chat Completions plus Anthropic;
 // DeepSeek and Kimi additionally use their native Responses endpoints.
@@ -72,7 +61,7 @@ func (s *AccountTestService) testCNProviderAdaptiveAnthropicConnection(c *gin.Co
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid adaptive Anthropic base URL: %s", err.Error()))
 	}
-	apiURL := nativeAnthropicMessagesURL(account, baseURL)
+	apiURL := strings.TrimRight(baseURL, "/") + "/v1/messages"
 
 	payload, err := createTestPayload(testModelID)
 	if err != nil {
@@ -96,7 +85,7 @@ func (s *AccountTestService) testCNProviderAdaptiveAnthropicConnection(c *gin.Co
 	// Ollama Cloud Anthropic 兼容端点按 adaptive 实际选用的 Anthropic
 	// base_url 强制 Bearer，其余保持 extra/default 行为。
 	setAnthropicAPIKeyAuthHeader(req.Header, account, authToken, account.GetCNProtocolBaseURL(APIProtocolAnthropic))
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	applyOpenCodeSessionHeader(c, account, apiURL, req.Header, payloadBytes)
 
 	if err := pelicanBeforeSend(c, testModelID); err != nil {
@@ -177,11 +166,7 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 
 func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Context, account *Account, testModelID string, authToken string) error {
 	ctx := c.Request.Context()
-	rawBaseURL := account.GetOpenAIBaseURL()
-	if account.IsAdaptiveAPIProtocol() {
-		rawBaseURL = account.GetCNProtocolBaseURL(APIProtocolResponses)
-	}
-	baseURL, err := s.validateUpstreamBaseURL(rawBaseURL)
+	baseURL, err := s.validateUpstreamBaseURL(account.GetCNProtocolBaseURL(APIProtocolResponses))
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid adaptive Responses base URL: %s", err.Error()))
 	}
@@ -195,10 +180,7 @@ func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Co
 	// the OpenAI probe's synthetic instructions.
 	delete(payload, "instructions")
 	payloadBytes, _ := json.Marshal(payload)
-	payloadBytes, err = normalizeDeepSeekResponsesRequestBody(account, payloadBytes)
-	if err != nil {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to normalize adaptive Responses request: %s", err.Error()))
-	}
+	payloadBytes = normalizeDeepSeekResponsesRequestBody(account, payloadBytes)
 
 	s.sendEvent(c, TestEvent{Type: "status", Text: "正在通过原生 /responses 测试自适应 Responses 端点"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
@@ -210,7 +192,7 @@ func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Co
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+authToken)
 	applyOpenAICodexProbeHeaders(req.Header)
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	applyOpenCodeSessionHeader(c, account, apiURL, req.Header, payloadBytes)
 
 	if err := pelicanBeforeSend(c, testModelID); err != nil {
@@ -277,10 +259,10 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid Anthropic base URL: %s", err.Error()))
 	}
-	if hint := cnAnthropicBaseURLMisconfigHint(baseURL, account.routesByModel() || account.IsOllamaCloud() || isOllamaCloudOutboundBaseURL(baseURL)); hint != "" {
+	if hint := cnAnthropicBaseURLMisconfigHint(baseURL); hint != "" {
 		return s.sendErrorAndEnd(c, hint)
 	}
-	apiURL := nativeAnthropicMessagesURL(account, baseURL)
+	apiURL := strings.TrimRight(baseURL, "/") + "/v1/messages"
 
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
@@ -310,7 +292,7 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 	// Ollama Cloud Anthropic 兼容端点按实际 base_url 强制 Bearer，其余保持
 	// extra/default 行为。
 	setAnthropicAPIKeyAuthHeader(req.Header, account, authToken, account.GetAnthropicProtocolBaseURL())
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	applyOpenCodeSessionHeader(c, account, apiURL, req.Header, payloadBytes)
 
 	if err := pelicanBeforeSend(c, testModelID); err != nil {
@@ -342,7 +324,7 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 // endpoint (paas path, version segment, or chat/completions / responses
 // suffix). The naive {base}/v1/messages join would 404 (e.g.
 // .../api/paas/v4/v1/messages) with no hint about the actual misconfiguration.
-func cnAnthropicBaseURLMisconfigHint(baseURL string, versionAware bool) string {
+func cnAnthropicBaseURLMisconfigHint(baseURL string) string {
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return ""
@@ -354,7 +336,7 @@ func cnAnthropicBaseURLMisconfigHint(baseURL string, versionAware bool) string {
 	openAICompatShaped := strings.Contains(path, "/paas/") ||
 		strings.HasSuffix(path, "/chat/completions") ||
 		strings.HasSuffix(path, "/responses") ||
-		(!versionAware && openAIBaseURLHasVersionSuffix(path))
+		openAIBaseURLHasVersionSuffix(path)
 	if !openAICompatShaped {
 		return ""
 	}

@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -369,7 +368,7 @@ func isPlatformPricingMatch(groupPlatform, pricingPlatform string) bool {
 // fallback used before a request target has been resolved.
 func matchingPlatforms(groupPlatform string) []string {
 	if groupPlatform == PlatformComposite {
-		return domain.CompositePrecedencePlatformIDs()
+		return []string{PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek}
 	}
 	return []string{groupPlatform}
 }
@@ -496,28 +495,6 @@ func (s *ChannelService) GetChannelForGroup(ctx context.Context, groupID int64) 
 	return ch.Clone(), nil
 }
 
-// ResponseModelExposedChannels 返回给定渠道 ID 中开启了"向用户显示实际响应模型"的集合。
-// 只读取内存缓存（与网关热路径共用），不会产生额外的数据库查询。
-func (s *ChannelService) ResponseModelExposedChannels(ctx context.Context, ids []int64) map[int64]bool {
-	if s == nil || len(ids) == 0 {
-		return nil
-	}
-	cache, err := s.loadCache(ctx)
-	if err != nil || cache == nil {
-		return nil
-	}
-	var out map[int64]bool
-	for _, id := range ids {
-		if ch, ok := cache.byID[id]; ok && ch.IsResponseModelExposed() {
-			if out == nil {
-				out = make(map[int64]bool, len(ids))
-			}
-			out[id] = true
-		}
-	}
-	return out
-}
-
 // GetGroupPlatform 获取分组的平台标识（从缓存）
 func (s *ChannelService) GetGroupPlatform(ctx context.Context, groupID int64) string {
 	cache, err := s.loadCache(ctx)
@@ -636,25 +613,15 @@ func resolveMapping(lk *channelLookup, groupID int64, model string) ChannelMappi
 }
 
 // checkRestricted 基于已查找的渠道信息检查模型是否被限制。
-// 只在本平台的定价列表中查找；匹配顺序与 lookupChannelPricingNormalized 对齐
-// （字面 → Codex 归一 → 剥 ":tag"），避免基础名渠道价能计费却被模型限制误拦截。
+// 只在本平台的定价列表中查找。
 func checkRestricted(lk *channelLookup, groupID int64, model string) bool {
 	if !lk.channel.RestrictModels {
 		return false
 	}
-	modelLower := strings.ToLower(strings.TrimSpace(model))
+	modelLower := strings.ToLower(model)
+	// 使用与查找定价相同的跨平台逻辑
 	if lookupPricingAcrossPlatforms(lk.cache, groupID, lk.platform, modelLower) != nil {
 		return false
-	}
-	if normalized := normalizeKnownOpenAICodexModel(model); normalized != "" && !strings.EqualFold(normalized, strings.TrimSpace(model)) {
-		if lookupPricingAcrossPlatforms(lk.cache, groupID, lk.platform, strings.ToLower(normalized)) != nil {
-			return false
-		}
-	}
-	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
-		if lookupPricingAcrossPlatforms(lk.cache, groupID, lk.platform, strings.ToLower(stripped)) != nil {
-			return false
-		}
 	}
 	return true
 }
@@ -714,24 +681,6 @@ func validatePricingEntries(pricing []ChannelModelPricing) error {
 	}
 	if err := validatePricingBillingMode(pricing); err != nil {
 		return err
-	}
-	return validateReasoningEffortMultipliers(pricing)
-}
-
-func validateReasoningEffortMultipliers(pricing []ChannelModelPricing) error {
-	for _, p := range pricing {
-		for effort, multiplier := range p.ReasoningEffortMultipliers {
-			switch effort {
-			case "none", "minimal", "low", "medium", "high", "xhigh", "max":
-			default:
-				return infraerrors.BadRequest("INVALID_REASONING_EFFORT_MULTIPLIER",
-					fmt.Sprintf("unsupported reasoning effort %q for models %v", effort, p.Models))
-			}
-			if math.IsNaN(multiplier) || math.IsInf(multiplier, 0) || multiplier <= 0 {
-				return infraerrors.BadRequest("INVALID_REASONING_EFFORT_MULTIPLIER",
-					fmt.Sprintf("reasoning_effort_multipliers.%s must be a finite number > 0", effort))
-			}
-		}
 	}
 	return nil
 }

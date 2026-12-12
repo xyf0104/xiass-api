@@ -56,7 +56,6 @@ archives:
       - LICENSE*
       - README*
       - docs/multi-proxy-routing.md
-      - docs/smart-model-rotation.md
       - install.sh
       - tools/xiass-proxy-agent/LICENSE
       - tools/xiass-proxy-agent/THIRD_PARTY_NOTICES.md
@@ -101,15 +100,7 @@ archives:
       - deploy/openwrt/xiass-soft-router-agent/install.sh
       - deploy/openwrt/xiass-soft-router-agent/uninstall.sh
       - deploy/openwrt/xiass-soft-router-agent/migrate.sh
-      - deploy/openwrt/xiass-soft-router-agent/files/etc/config/xiass_soft_router_agent
-      - deploy/openwrt/xiass-soft-router-agent/files/etc/init.d/nowind-soft-router-agent
-      - deploy/openwrt/xiass-soft-router-agent/files/etc/init.d/xiass-soft-router-agent
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/bin/nowind-soft-router-agent
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/bin/xiass-soft-router-agent
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/lib/lua/luci/controller/nowind_soft_router_agent.lua
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/lib/lua/luci/controller/xiass_soft_router_agent.lua
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/lib/lua/luci/model/cbi/xiass_soft_router_agent.lua
-      - deploy/openwrt/xiass-soft-router-agent/files/usr/lib/lua/luci/view/xiass_soft_router_agent/status.htm
+      - deploy/openwrt/xiass-soft-router-agent/files/**/*
 
 checksum:
   name_template: 'checksums.txt'

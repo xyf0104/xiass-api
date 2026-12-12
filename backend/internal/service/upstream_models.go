@@ -97,15 +97,7 @@ func (s *AccountTestService) fetchUpstreamModelList(ctx context.Context, account
 	}
 
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey {
-		accessToken, err := s.antigravityModelCatalogAccessToken(ctx, account)
-		if err != nil {
-			return nil, nil, err
-		}
-		projectID, err := s.antigravityModelCatalogProjectID(ctx, account, accessToken)
-		if err != nil {
-			return nil, nil, err
-		}
-		return s.fetchAntigravityOAuthUpstreamModels(ctx, account, accessToken, projectID)
+		return s.fetchAntigravityOAuthUpstreamModels(ctx, account)
 	}
 
 	if s.httpUpstream == nil {
@@ -252,7 +244,7 @@ func (s *AccountTestService) buildGrokUpstreamModelsRequest(ctx context.Context,
 			req.Header.Set("X-Email", email)
 		}
 	}
-	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	return req, nil
 }
 
@@ -321,7 +313,7 @@ func (s *AccountTestService) buildAnthropicUpstreamModelsRequest(ctx context.Con
 		setAnthropicAPIKeyAuthHeader(req.Header, account, apiKeyAuthToken)
 	}
 	// 账号级请求头覆写：模型列表探测与真实转发保持一致的最终头
-	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	return req, nil
 }
 
@@ -381,11 +373,8 @@ func (s *AccountTestService) buildOpenAIUpstreamModelsRequest(ctx context.Contex
 
 	// An Anthropic-protocol CN account still exposes models through its
 	// OpenAI-format endpoint, not through the Messages base URL.
-	baseURL := upstreamModelRegistryBaseURL(account)
+	baseURL := account.GetOpenAIFormatBaseURL()
 	if strings.TrimSpace(baseURL) == "" {
-		if account.IsMultiProtocolAPIKey() {
-			return nil, newUpstreamModelSyncConfigError("No OpenAI base URL is configured for this account", nil)
-		}
 		baseURL = "https://api.openai.com"
 	}
 	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
@@ -400,7 +389,7 @@ func (s *AccountTestService) buildOpenAIUpstreamModelsRequest(ctx context.Contex
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	// 账号级请求头覆写：模型列表探测与真实转发保持一致的最终头
-	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	return req, nil
 }
 
@@ -461,13 +450,13 @@ func (s *AccountTestService) buildOpenAIOAuthUpstreamModelsRequest(ctx context.C
 	req.Header.Set("User-Agent", identity.userAgent)
 	req.Header.Set("Version", identity.version)
 	setOpenAIChatGPTAccountHeaders(req.Header, credentialAccount)
-	credentialAccount.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
+	credentialAccount.ApplyHeaderOverrides(req.Header)
 	enforceCodexIdentityHeadersWithUA(req.Header, credentialAccount.GetOpenAIUserAgent())
 	return req, nil
 }
 
 func (s *AccountTestService) buildGeminiUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
-	baseURL := upstreamModelRegistryBaseURL(account)
+	baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = geminicli.AIStudioBaseURL
 	}
@@ -514,37 +503,30 @@ func (s *AccountTestService) buildGeminiUpstreamModelsRequest(ctx context.Contex
 	return req, nil
 }
 
-func (s *AccountTestService) antigravityModelCatalogAccessToken(ctx context.Context, account *Account) (string, error) {
-	if s == nil || s.antigravityGatewayService == nil || s.antigravityGatewayService.GetTokenProvider() == nil {
-		return "", newUpstreamModelSyncConfigError("Antigravity token provider is not configured", nil)
+func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Context, account *Account) ([]string, []byte, error) {
+	if s.antigravityGatewayService == nil || s.antigravityGatewayService.GetTokenProvider() == nil {
+		return nil, nil, newUpstreamModelSyncConfigError("Antigravity token provider is not configured", nil)
 	}
 
 	accessToken, err := s.antigravityGatewayService.GetTokenProvider().GetAccessToken(ctx, account)
 	if err != nil {
-		return "", newUpstreamModelSyncUpstreamError("Failed to get Antigravity access token", err)
+		return nil, nil, newUpstreamModelSyncUpstreamError("Failed to get Antigravity access token", err)
 	}
 	accessToken = strings.TrimSpace(accessToken)
 	if accessToken == "" {
-		return "", newUpstreamModelSyncConfigError("No Antigravity access token is available", nil)
+		return nil, nil, newUpstreamModelSyncConfigError("No Antigravity access token is available", nil)
 	}
-	return accessToken, nil
-}
 
-func (s *AccountTestService) antigravityModelCatalogProjectID(ctx context.Context, account *Account, accessToken string) (string, error) {
-	if projectID := strings.TrimSpace(account.GetCredential("project_id")); projectID != "" {
-		return projectID, nil
-	}
-	projectID, err := s.antigravityGatewayService.GetTokenProvider().ResolveProjectID(ctx, account, accessToken, true)
-	if err != nil {
-		return "", newUpstreamModelSyncUpstreamError("Failed to resolve Antigravity project ID", err)
-	}
-	return projectID, nil
-}
-
-func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Context, account *Account, accessToken, projectID string) ([]string, []byte, error) {
 	client, err := antigravity.NewClient(upstreamModelsProxyURL(account))
 	if err != nil {
 		return nil, nil, newUpstreamModelSyncConfigError("Failed to configure Antigravity client", err)
+	}
+	projectID := strings.TrimSpace(account.GetCredential("project_id"))
+	if projectID == "" {
+		projectID, err = s.antigravityGatewayService.GetTokenProvider().ResolveProjectID(ctx, account, accessToken, true)
+		if err != nil {
+			return nil, nil, newUpstreamModelSyncUpstreamError("Failed to resolve Antigravity project ID", err)
+		}
 	}
 	baseURLs := configuredAntigravityCatalogBaseURLs(account)
 	if len(baseURLs) == 0 {
@@ -606,11 +588,8 @@ func buildOpenAIAPIKeyModelsRequest(ctx context.Context, account *Account, valid
 	if apiKey == "" {
 		return nil, newUpstreamModelSyncConfigError("No OpenAI API key is available", nil)
 	}
-	baseURL := upstreamModelRegistryBaseURL(account)
+	baseURL := account.GetOpenAIFormatBaseURL()
 	if strings.TrimSpace(baseURL) == "" {
-		if account.IsMultiProtocolAPIKey() {
-			return nil, newUpstreamModelSyncConfigError("No OpenAI base URL is configured for this account", nil)
-		}
 		baseURL = "https://api.openai.com"
 	}
 	normalizedBaseURL, err := validateBaseURL(baseURL)
@@ -623,7 +602,7 @@ func buildOpenAIAPIKeyModelsRequest(ctx context.Context, account *Account, valid
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	account.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(req.Context()), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	return req, nil
 }
 

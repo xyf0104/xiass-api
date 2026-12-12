@@ -33,11 +33,10 @@ func TestWriteOpenAICompactSSEFailureMessage_CarriesCreatedAt(t *testing.T) {
 	var event struct {
 		Type     string `json:"type"`
 		Response struct {
-			ID        string  `json:"id"`
-			Object    string  `json:"object"`
-			CreatedAt int64   `json:"created_at"`
-			Model     *string `json:"model"`
-			Status    string  `json:"status"`
+			ID        string `json:"id"`
+			Object    string `json:"object"`
+			CreatedAt int64  `json:"created_at"`
+			Status    string `json:"status"`
 		} `json:"response"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(payload)), &event))
@@ -45,7 +44,6 @@ func TestWriteOpenAICompactSSEFailureMessage_CarriesCreatedAt(t *testing.T) {
 	require.Equal(t, "response.failed", event.Type)
 	require.Equal(t, "response", event.Response.Object)
 	require.Equal(t, "failed", event.Response.Status)
-	require.NotNil(t, event.Response.Model, "response.failed must include model so strict clients can read its error")
 	require.Greater(t, event.Response.CreatedAt, int64(0),
 		"response.failed 必须带有效的 created_at，否则严格客户端读不出这帧")
 }

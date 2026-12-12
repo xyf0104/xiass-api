@@ -79,17 +79,6 @@ func TestSameAccountRetryAllowedForRequest(t *testing.T) {
 		require.False(t, sameAccountRetryAllowedForRequest(failoverErr, 0, 3, service.PlatformOpenAI, false))
 	})
 
-	t.Run("non-sticky OpenAI honors bounded capacity retries", func(t *testing.T) {
-		capacityErr := *failoverErr
-		capacityErr.RequestScopedTransient = true
-		capacityErr.ResponseBody = []byte(`{"error":{"code":"server_is_overloaded"}}`)
-		capacityErr.SameAccountRetryMax = 1
-		require.True(t, sameAccountRetryAllowedForRequest(&capacityErr, 0, 3, service.PlatformOpenAI, false))
-		require.False(t, sameAccountRetryAllowedForRequest(&capacityErr, 1, 3, service.PlatformOpenAI, false))
-		capacityErr.RetryableOnSameAccount = false
-		require.False(t, sameAccountRetryAllowedForRequest(&capacityErr, 0, 3, service.PlatformOpenAI, false))
-	})
-
 	t.Run("sticky OpenAI preserves same-account retry", func(t *testing.T) {
 		require.True(t, sameAccountRetryAllowedForRequest(failoverErr, 0, 3, service.PlatformOpenAI, true))
 	})
@@ -1029,33 +1018,5 @@ func TestFailoverClientGone(t *testing.T) {
 
 	t.Run("nil安全", func(t *testing.T) {
 		require.False(t, failoverClientGone(nil))
-	})
-}
-
-func TestWSSameAccountRetryRetainsBoundedRequestScopedCapacityRetry(t *testing.T) {
-	account := &service.Account{Type: service.AccountTypeAPIKey, Credentials: map[string]any{"pool_mode": true, "pool_mode_retry_count": float64(1)}}
-	failure := &service.UpstreamFailoverError{
-		StatusCode: http.StatusServiceUnavailable, RetryableOnSameAccount: true, RequestScopedTransient: true,
-	}
-	t.Run("first attempt may retry", func(t *testing.T) {
-		require.True(t, wsSameAccountRetryAllowed(account, failure, 0))
-	})
-	t.Run("configured limit still applies", func(t *testing.T) {
-		require.False(t, wsSameAccountRetryAllowed(account, failure, 1))
-	})
-	t.Run("non-transient 503 cannot retry", func(t *testing.T) {
-		other := *failure
-		other.RequestScopedTransient = false
-		require.False(t, wsSameAccountRetryAllowed(account, &other, 0))
-	})
-	t.Run("explicit zero disables capacity retry", func(t *testing.T) {
-		disabled := &service.Account{Type: service.AccountTypeAPIKey, Credentials: map[string]any{"pool_mode": true, "pool_mode_retry_count": float64(0)}}
-		require.False(t, wsSameAccountRetryAllowed(disabled, failure, 0))
-	})
-	t.Run("OAuth 429 with deadline still retries", func(t *testing.T) {
-		rateLimit := &service.UpstreamFailoverError{
-			StatusCode: http.StatusTooManyRequests, RetryableOnSameAccount: true, SameAccountRetryDeadline: time.Now().Add(time.Minute),
-		}
-		require.True(t, wsSameAccountRetryAllowed(account, rateLimit, 0))
 	})
 }

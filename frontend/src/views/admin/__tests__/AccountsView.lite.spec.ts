@@ -10,13 +10,10 @@ const {
   listWithEtag,
   getById,
   getBatchTodayStats,
-  getBatchUsage,
   getUpstreamBillingProbeSettings,
   getAllProxies,
   getAllGroups,
   refreshCredentials,
-  previewUpstreamGroup,
-  updateAccount,
   showError,
   showWarning
 } = vi.hoisted(() => ({
@@ -24,13 +21,10 @@ const {
   listWithEtag: vi.fn(),
   getById: vi.fn(),
   getBatchTodayStats: vi.fn(),
-  getBatchUsage: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn(),
   getAllProxies: vi.fn(),
   getAllGroups: vi.fn(),
   refreshCredentials: vi.fn(),
-  previewUpstreamGroup: vi.fn(),
-  updateAccount: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn()
 }))
@@ -42,17 +36,14 @@ vi.mock('@/api/admin', () => ({
       getById,
       listWithEtag,
       getBatchTodayStats,
-      getBatchUsage,
       getUpstreamBillingProbeSettings,
       delete: vi.fn(),
       batchClearError: vi.fn(),
       batchRefresh: vi.fn(),
       toggleSchedulable: vi.fn(),
-      refreshCredentials,
-      previewUpstreamGroup,
-      update: updateAccount
+      refreshCredentials
     },
-    proxies: { getAllWithCount: getAllProxies },
+    proxies: { getAll: getAllProxies },
     groups: { getAll: getAllGroups }
   }
 }))
@@ -76,7 +67,6 @@ const DataTableStub = defineComponent({
     <div>
       <div v-for="row in data" :key="row.id" :data-account-name="row.name">
         <slot name="cell-groups" :row="row" />
-        <slot name="cell-usage" :row="row" />
         <slot name="cell-actions" :row="row" />
       </div>
     </div>
@@ -103,7 +93,7 @@ const AccountStatsModalStub = defineComponent({
   template: '<div data-test="stats-account">{{ show ? account?.name : "" }}</div>'
 })
 
-function mountView(stubActionMenu = true, realUsageCell = false) {
+function mountView(stubActionMenu = true) {
   return mount(AccountsView, {
     attachTo: document.body,
     global: {
@@ -134,7 +124,7 @@ function mountView(stubActionMenu = true, realUsageCell = false) {
         AccountStatusIndicator: true,
         AccountTodayStatsCell: true,
         AccountGroupsCell: AccountGroupsCellStub,
-        AccountUsageCell: !realUsageCell,
+        AccountUsageCell: true,
         UpstreamBillingRateCell: true,
         HelpTooltip: true,
         Icon: true,
@@ -173,7 +163,6 @@ describe('admin AccountsView full account list', () => {
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'full-etag', data: null })
     getById.mockReset().mockResolvedValue(fullAccount)
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
-    getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
     getUpstreamBillingProbeSettings.mockReset().mockResolvedValue({ enabled: true })
     getAllProxies.mockReset().mockResolvedValue([])
     getAllGroups.mockReset().mockResolvedValue([{ id: 7, name: 'codex', platform: 'openai' }])

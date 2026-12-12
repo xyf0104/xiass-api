@@ -35,13 +35,11 @@ type tempUnschedulableOpenAIAccountRepo struct {
 	stubOpenAIAccountRepo
 	modelRateLimitAccountID int64
 	modelRateLimitKey       string
-	modelRateLimitUntil     time.Time
 }
 
-func (r *tempUnschedulableOpenAIAccountRepo) SetModelRateLimit(_ context.Context, accountID int64, modelKey string, until time.Time, _ ...string) error {
+func (r *tempUnschedulableOpenAIAccountRepo) SetModelRateLimit(_ context.Context, accountID int64, modelKey string, _ time.Time, _ ...string) error {
 	r.modelRateLimitAccountID = accountID
 	r.modelRateLimitKey = modelKey
-	r.modelRateLimitUntil = until
 	return nil
 }
 
@@ -81,17 +79,6 @@ func (r stubOpenAIAccountRepo) GetByID(ctx context.Context, id int64) (*Account,
 	return nil, errors.New("account not found")
 }
 
-func (r stubOpenAIAccountRepo) GetByIDs(ctx context.Context, ids []int64) ([]*Account, error) {
-	accounts := make([]*Account, 0, len(ids))
-	for _, id := range ids {
-		account, err := r.GetByID(ctx, id)
-		if err == nil {
-			accounts = append(accounts, account)
-		}
-	}
-	return accounts, nil
-}
-
 func (r stubOpenAIAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]Account, error) {
 	var result []Account
 	for _, acc := range r.accounts {
@@ -119,112 +106,81 @@ func (r stubOpenAIAccountRepo) ListSchedulableUngroupedByPlatform(ctx context.Co
 func TestOpenAIGatewayService_ForwardAsAnthropic_CapacityShedReturnsRequestScopedFailoverWithoutCommit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	for _, tt := range []struct {
-		name           string
-		ruleEnabled    bool
-		keyword        string
-		scope          string
-		expectCooldown bool
-	}{
-		{name: "rule_disabled", keyword: "overloaded"},
-		{name: "rule_unmatched", ruleEnabled: true, keyword: "unrelated outage"},
-		{name: "legacy_scope", ruleEnabled: true, keyword: "overloaded"},
-		{name: "account_scope", ruleEnabled: true, keyword: "overloaded", scope: TempUnschedScopeAccount},
-		{name: "matching_model_rule", ruleEnabled: true, keyword: "overloaded", scope: TempUnschedScopeModel, expectCooldown: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			body := []byte(`{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
-			c.Request.Header.Set("Content-Type", "application/json")
+	body := []byte(`{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-			upstreamBody := []byte(`{"error":{"message":"Our servers are currently overloaded. Please try again later."}}`)
-			upstream := &httpUpstreamRecorder{responses: []*http.Response{
-				{
-					StatusCode: http.StatusBadRequest,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(bytes.NewReader(upstreamBody)),
-				},
-				{
-					StatusCode: http.StatusOK,
-					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-					Body: io.NopCloser(strings.NewReader(strings.Join([]string{
-						`data: {"type":"response.output_text.delta","delta":"ok"}`,
-						"",
-						`data: {"type":"response.completed","response":{"id":"resp_second","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}`,
-						"",
-					}, "\n"))),
-				},
-			}}
-			repo := &tempUnschedulableOpenAIAccountRepo{}
-			rateLimitService := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
-			svc := &OpenAIGatewayService{
-				cfg: &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{
-					Enabled: false, AllowInsecureHTTP: true,
-				}}},
-				httpUpstream:     upstream,
-				rateLimitService: rateLimitService,
-			}
-			account := &Account{
-				ID: 5099, Name: "temporary-unschedulable", Platform: PlatformOpenAI,
-				Type: AccountTypeAPIKey, Concurrency: 1,
-				Status: StatusActive, Schedulable: true,
-				Credentials: map[string]any{
-					"api_key":                    "sk-test",
-					"base_url":                   "http://upstream.example",
-					"model_provider":             "env-openai",
-					"temp_unschedulable_enabled": tt.ruleEnabled,
-					"temp_unschedulable_rules": []any{map[string]any{
-						"error_code":       float64(http.StatusBadRequest),
-						"keywords":         []any{tt.keyword},
-						"duration_minutes": float64(1),
-						"scope":            tt.scope,
-					}},
-				},
-			}
-
-			_, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
-
-			var failoverErr *UpstreamFailoverError
-			require.ErrorAs(t, err, &failoverErr)
-			require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
-			require.True(t, failoverErr.ShouldRetryNextAccount())
-			require.Equal(t, !tt.expectCooldown, failoverErr.RetryableOnSameAccount)
-			require.True(t, failoverErr.RequestScopedTransient)
-			if tt.expectCooldown {
-				require.Equal(t, account.ID, repo.modelRateLimitAccountID)
-				require.Equal(t, "gpt-5.4", repo.modelRateLimitKey)
-				require.Equal(t, repo.modelRateLimitKey, gjson.GetBytes(upstream.lastBody, "model").String())
-				require.WithinDuration(t, time.Now().Add(time.Minute), repo.modelRateLimitUntil, 5*time.Second)
-				setAccountModelRateLimitSnapshot(account, repo.modelRateLimitKey, repo.modelRateLimitUntil, "", time.Now())
-				require.False(t, account.IsSchedulableForModel("gpt-5.4"))
-			} else {
-				require.Zero(t, repo.modelRateLimitAccountID)
-				require.Empty(t, repo.modelRateLimitKey)
-				require.True(t, account.IsSchedulableForModel("gpt-5.4"))
-			}
-			require.True(t, account.IsSchedulableForModel("gpt-5.1"))
-			require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
-			require.False(t, IsResponseCommitted(c))
-			require.Equal(t, http.StatusOK, rec.Code)
-			require.Empty(t, rec.Body.String())
-
-			secondRec := httptest.NewRecorder()
-			secondContext, _ := gin.CreateTestContext(secondRec)
-			secondContext.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
-			secondContext.Request.Header.Set("Content-Type", "application/json")
-			secondAccount := *account
-			secondAccount.ID = 5100
-			secondAccount.Name = "healthy-failover-account"
-			secondAccount.Extra = nil
-			result, secondErr := svc.ForwardAsAnthropic(context.Background(), secondContext, &secondAccount, body, "", "")
-			require.NoError(t, secondErr)
-			require.NotNil(t, result)
-			require.Equal(t, "resp_second", result.ResponseID)
-			require.NotEmpty(t, secondRec.Body.String())
-		})
+	upstreamBody := []byte(`{"error":{"message":"Our servers are currently overloaded. Please try again later."}}`)
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewReader(upstreamBody)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+				`data: {"type":"response.output_text.delta","delta":"ok"}`,
+				"",
+				`data: {"type":"response.completed","response":{"id":"resp_second","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}`,
+				"",
+			}, "\n"))),
+		},
+	}}
+	repo := &tempUnschedulableOpenAIAccountRepo{}
+	rateLimitService := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+	svc := &OpenAIGatewayService{
+		cfg: &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{
+			Enabled: false, AllowInsecureHTTP: true,
+		}}},
+		httpUpstream:     upstream,
+		rateLimitService: rateLimitService,
 	}
+	account := &Account{
+		ID: 5099, Name: "temporary-unschedulable", Platform: PlatformOpenAI,
+		Type: AccountTypeAPIKey, Concurrency: 1,
+		Credentials: map[string]any{
+			"api_key":                    "sk-test",
+			"base_url":                   "http://upstream.example",
+			"model_provider":             "env-openai",
+			"temp_unschedulable_enabled": true,
+			"temp_unschedulable_rules": []any{map[string]any{
+				"error_code":       float64(http.StatusBadRequest),
+				"keywords":         []any{"our servers are currently overloaded", "please try again later"},
+				"duration_minutes": float64(1),
+			}},
+		},
+	}
+
+	_, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+
+	var failoverErr *UpstreamFailoverError
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
+	require.True(t, failoverErr.ShouldRetryNextAccount())
+	require.True(t, failoverErr.RetryableOnSameAccount)
+	require.True(t, failoverErr.RequestScopedTransient)
+	require.Zero(t, repo.modelRateLimitAccountID, "request-scoped capacity shedding must not change account health")
+	require.Empty(t, repo.modelRateLimitKey)
+	require.False(t, IsResponseCommitted(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, rec.Body.String())
+
+	secondRec := httptest.NewRecorder()
+	secondContext, _ := gin.CreateTestContext(secondRec)
+	secondContext.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+	secondContext.Request.Header.Set("Content-Type", "application/json")
+	secondAccount := *account
+	secondAccount.ID = 5100
+	secondAccount.Name = "healthy-failover-account"
+	result, secondErr := svc.ForwardAsAnthropic(context.Background(), secondContext, &secondAccount, body, "", "")
+	require.NoError(t, secondErr)
+	require.NotNil(t, result)
+	require.Equal(t, "resp_second", result.ResponseID)
+	require.NotEmpty(t, secondRec.Body.String())
 }
 
 func TestFailoverOpenAIUpstreamHTTPError_NilContextSkipsTempUnschedulablePolicy(t *testing.T) {
@@ -263,7 +219,7 @@ type groupAwareStubOpenAIAccountRepo struct {
 func (r groupAwareStubOpenAIAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]Account, error) {
 	var result []Account
 	for _, acc := range r.accounts {
-		if acc.Platform == platform && acc.matchesSchedulingGroup(&groupID) {
+		if acc.Platform == platform && openAIStickyAccountMatchesGroup(&acc, &groupID) {
 			result = append(result, acc)
 		}
 	}
@@ -273,7 +229,7 @@ func (r groupAwareStubOpenAIAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx
 func (r groupAwareStubOpenAIAccountRepo) ListSchedulableUngroupedByPlatform(ctx context.Context, platform string) ([]Account, error) {
 	var result []Account
 	for _, acc := range r.accounts {
-		if acc.Platform == platform && acc.matchesSchedulingGroup(nil) {
+		if acc.Platform == platform && openAIStickyAccountMatchesGroup(&acc, nil) {
 			result = append(result, acc)
 		}
 	}
@@ -924,33 +880,6 @@ func TestOpenAISelectAccountWithLoadAwareness_ImageRateLimitSkipsOnlyImageReques
 	if textSelection.ReleaseFunc != nil {
 		textSelection.ReleaseFunc()
 	}
-}
-
-// When the load-aware initial filter drops every candidate because of a
-// model-level cooldown, the error must attribute the aggregate
-// model_rate_limited count to the persisted cooldown reason.
-func TestOpenAISelectAccountWithLoadAwareness_NoAvailableErrorReportsModelCooldownReason(t *testing.T) {
-	groupID := int64(1)
-	limited := Account{
-		ID:          1,
-		Platform:    PlatformOpenAI,
-		Type:        AccountTypeAPIKey,
-		Status:      StatusActive,
-		Schedulable: true,
-		Concurrency: 1,
-		Extra:       modelRateLimitExtra("gpt-5.4", time.Now().Add(10*time.Minute).UTC().Format(time.RFC3339), openAIImageRateLimitReason),
-	}
-	svc := &OpenAIGatewayService{
-		accountRepo:        stubOpenAIAccountRepo{accounts: []Account{limited}},
-		concurrencyService: NewConcurrencyService(stubConcurrencyCache{}),
-	}
-
-	selection, err := svc.SelectAccountWithLoadAwareness(WithOpenAIImageGenerationIntent(context.Background()), &groupID, "", "gpt-5.4", nil)
-	require.Error(t, err)
-	require.ErrorIs(t, err, ErrNoAvailableAccounts)
-	require.Nil(t, selection)
-	require.Contains(t, err.Error(), "pool=1, filtered: model_rate_limited=1")
-	require.Contains(t, err.Error(), "model_rate_limited_reasons=openai_image_rate_limited:1")
 }
 
 func TestOpenAISelectAccountWithLoadAwareness_FiltersUnschedulableWhenNoConcurrencyService(t *testing.T) {

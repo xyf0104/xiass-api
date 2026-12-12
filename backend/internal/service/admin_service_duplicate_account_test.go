@@ -303,7 +303,7 @@ func TestDuplicateAccountCreatesLinkedOpenAIOAuthCopy(t *testing.T) {
 		"model_mapping": map[string]any{"gpt-5": "gpt-5.6-sol"},
 		OpenAIOAuthReauthorizationPasswordCredentialKey: "legacy-forged-password",
 	}
-	legacyUpdated, err := NewAccountService(repo, nil, nil).Update(ctx, duplicate.ID, UpdateAccountRequest{
+	legacyUpdated, err := NewAccountService(repo, nil).Update(ctx, duplicate.ID, UpdateAccountRequest{
 		Credentials: &legacyCredentials,
 	})
 	require.NoError(t, err)

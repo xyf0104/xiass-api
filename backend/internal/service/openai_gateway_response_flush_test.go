@@ -370,7 +370,7 @@ func TestOpenAIResponseFlush_KeepaliveDoesNotSplitOpenEvent(t *testing.T) {
 
 func TestOpenAIResponseFlush_DueKeepaliveRunsAtPreambleBoundary(t *testing.T) {
 	partial := strings.Repeat(": waiting\n", 16) +
-		"data: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_1\",\"created_at\":1700000000}}\n"
+		"data: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_1\"}}\n"
 	terminal := "data: [DONE]\n\n"
 	allowBoundary, boundaryWaiting := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -405,7 +405,7 @@ func TestOpenAIResponseFlush_DueKeepaliveRunsAtPreambleBoundary(t *testing.T) {
 func TestOpenAIResponseFlush_FailedAndErrorEventsFlushAtBoundaries(t *testing.T) {
 	t.Run("failed at EOF", func(t *testing.T) {
 		body := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n" +
-			"data: {\"type\":\"response.failed\",\"response\":{\"created_at\":1700000000,\"error\":{\"code\":\"safety_error\",\"message\":\"blocked\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n"
+			"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"safety_error\",\"message\":\"blocked\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n"
 		recorder := newOpenAIResponseFlushRecorder()
 
 		result, err := runOpenAIResponseFlushTest(recorder, io.NopCloser(strings.NewReader(body)), config.GatewayConfig{})
@@ -415,23 +415,26 @@ func TestOpenAIResponseFlush_FailedAndErrorEventsFlushAtBoundaries(t *testing.T)
 		require.Equal(t, 3, result.usage.InputTokens)
 		gotBody, flushes := recorder.snapshot()
 		expectedBody := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n" +
-			"data: {\"type\":\"response.failed\",\"response\":{\"created_at\":1700000000,\"error\":{\"code\":\"safety_error\",\"message\":\"blocked\"}}}\n"
+			"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"safety_error\",\"message\":\"blocked\"}}}\n"
 		require.Equal(t, expectedBody, gotBody)
 		require.Len(t, flushes, 2)
 		require.Contains(t, flushes[1], "response.failed")
 	})
 
-	t.Run("retryable error event terminates the stream", func(t *testing.T) {
+	t.Run("retryable error event buffered until terminal", func(t *testing.T) {
+		// 可重试类 error 帧不算客户端输出：保持在 attempt 缓冲中不单独 flush，
+		// 为随后可能到达的 response.failed 保留 pre-output failover 能力，
+		// 与终止帧一起出站。
 		body := "data: {\"type\":\"error\",\"error\":{\"message\":\"failed\"}}\n\n" +
 			"data: [DONE]\n\n"
 		recorder := newOpenAIResponseFlushRecorder()
 
 		result, err := runOpenAIResponseFlushTest(recorder, io.NopCloser(strings.NewReader(body)), config.GatewayConfig{})
 
-		require.ErrorContains(t, err, "upstream response failed: failed")
+		require.NoError(t, err)
 		require.NotNil(t, result)
 		gotBody, flushes := recorder.snapshot()
-		require.Equal(t, strings.TrimSuffix(body, "data: [DONE]\n\n"), gotBody)
+		require.Equal(t, body, gotBody)
 		require.Len(t, flushes, 1)
 	})
 
@@ -442,11 +445,11 @@ func TestOpenAIResponseFlush_FailedAndErrorEventsFlushAtBoundaries(t *testing.T)
 
 		result, err := runOpenAIResponseFlushTest(recorder, io.NopCloser(strings.NewReader(body)), config.GatewayConfig{})
 
-		require.ErrorContains(t, err, "upstream response failed: bad request")
+		require.NoError(t, err)
 		require.NotNil(t, result)
 		gotBody, flushes := recorder.snapshot()
-		require.Equal(t, strings.TrimSuffix(body, "data: [DONE]\n\n"), gotBody)
-		require.Len(t, flushes, 1)
+		require.Equal(t, body, gotBody)
+		require.Len(t, flushes, 2)
 	})
 }
 

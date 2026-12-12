@@ -28,8 +28,6 @@ def next_version(version: str) -> str:
         return f"{major}.{minor}.{patch + 1}"
     if minor < MAX_COMPONENT:
         return f"{major}.{minor + 1}.0"
-    if major == MAX_COMPONENT:
-        raise ValueError("版本已达到最大值 99.99.99")
     return f"{major + 1}.0.0"
 
 
@@ -41,12 +39,11 @@ def main(arguments: list[str]) -> int:
     command, version = arguments
     try:
         parse(version)
-        result = next_version(version) if command == "next" else version.strip()
     except ValueError as error:
         print(f"无效版本 {version!r}: {error}", file=sys.stderr)
         return 1
 
-    print(result)
+    print(next_version(version) if command == "next" else version.strip())
     return 0
 
 
