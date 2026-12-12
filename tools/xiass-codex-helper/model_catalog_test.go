@@ -76,6 +76,64 @@ func TestGenericModelCatalogKeepsReturnedGPT6(t *testing.T) {
 	t.Fatal("a generic API's returned GPT-6 model was removed from the local catalog")
 }
 
+func TestGPT63CatalogRestoresConfigurableReasoningWhenNativeDescriptorIsStale(t *testing.T) {
+	stale := map[string]json.RawMessage{
+		"gpt-6.3-astra": json.RawMessage(`{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"none","description":"default"}],"default_reasoning_level":"none"}`),
+		"gpt-6.3-sol":   json.RawMessage(`{"slug":"gpt-6.3-sol","supported_reasoning_levels":[{"effort":"none","description":"default"}],"default_reasoning_level":"none"}`),
+	}
+	data, err := buildModelCatalogJSON("gpt-6.3-astra", []string{"gpt-6.3-astra", "gpt-6.3-sol"}, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog modelCatalogFile
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range catalog.Models {
+		if model.Slug != "gpt-6.3-astra" && model.Slug != "gpt-6.3-sol" {
+			continue
+		}
+		if model.DefaultReasoningLevel == "none" || len(model.SupportedReasoningLevels) != len(catalogReasoningLevels) {
+			t.Fatalf("%s retained stale reasoning metadata: default=%q levels=%v", model.Slug, model.DefaultReasoningLevel, model.SupportedReasoningLevels)
+		}
+		if !modelCatalogHasReasoningLevel(model.SupportedReasoningLevels, "ultra") {
+			t.Fatalf("%s is missing ultra reasoning", model.Slug)
+		}
+		for _, level := range catalogReasoningLevels {
+			if !modelCatalogHasReasoningLevel(model.SupportedReasoningLevels, level.Effort) {
+				t.Fatalf("%s is missing reasoning level %q", model.Slug, level.Effort)
+			}
+		}
+	}
+}
+
+func TestGPT63CatalogPreservesRealProviderReasoningMetadata(t *testing.T) {
+	levels := []modelCatalogReasoningLevel{{Effort: "high", Description: "provider-defined"}}
+	provider := map[string]json.RawMessage{
+		"gpt-6.3-astra": json.RawMessage(`{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"high","description":"provider-defined"}],"default_reasoning_level":"high"}`),
+	}
+	data, err := buildModelCatalogJSON("gpt-6.3-astra", []string{"gpt-6.3-astra"}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog modelCatalogFile
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].DefaultReasoningLevel != levels[0].Effort || len(catalog.Models[0].SupportedReasoningLevels) != 1 {
+		t.Fatalf("provider reasoning metadata was unexpectedly replaced: %+v", catalog.Models)
+	}
+}
+
+func modelCatalogHasReasoningLevel(levels []modelCatalogReasoningLevel, effort string) bool {
+	for _, level := range levels {
+		if level.Effort == effort {
+			return true
+		}
+	}
+	return false
+}
+
 func TestGeneratedModelCatalogLoadsInInstalledCodex(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("installed Codex catalog parser check is available on the macOS development host")

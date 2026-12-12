@@ -105,6 +105,7 @@ var catalogReasoningLevels = []modelCatalogReasoningLevel{
 	{Effort: "high", Description: "Greater reasoning depth for complex problems"},
 	{Effort: "xhigh", Description: "Extra high reasoning depth for complex problems"},
 	{Effort: "max", Description: "Maximum reasoning depth for the hardest problems"},
+	{Effort: "ultra", Description: "Maximum reasoning with automatic task delegation"},
 }
 
 var catalogAvailablePlans = []string{
@@ -206,6 +207,7 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 			}
 			fields = defaults
 		}
+		applyReasoningCompatibility(fields, id)
 		// The selected provider's roster, not first-party API eligibility (for
 		// example OAuth-only Spark), controls availability in custom API mode.
 		fields["supported_in_api"] = json.RawMessage("true")
@@ -227,6 +229,34 @@ func buildModelCatalogJSON(selectedModel string, discovered []string, sources ..
 		return nil, err
 	}
 	return data, nil
+}
+
+// XIASS can return an older descriptor for newly exposed GPT-6.3 models.
+// Restore the reasoning picker for those descriptors while preserving
+// explicit provider reasoning options.
+func applyReasoningCompatibility(fields map[string]json.RawMessage, modelID string) {
+	if modelID != "gpt-6.3-astra" && modelID != "gpt-6.3-sol" {
+		return
+	}
+
+	var levels []modelCatalogReasoningLevel
+	if err := json.Unmarshal(fields["supported_reasoning_levels"], &levels); err != nil {
+		return
+	}
+	for _, level := range levels {
+		if level.Effort != "" && level.Effort != "none" {
+			return
+		}
+	}
+
+	encodedLevels, _ := json.Marshal(catalogReasoningLevels)
+	fields["supported_reasoning_levels"] = encodedLevels
+	defaultLevel := "medium"
+	if modelID == "gpt-6.3-sol" {
+		defaultLevel = "low"
+	}
+	encodedDefault, _ := json.Marshal(defaultLevel)
+	fields["default_reasoning_level"] = encodedDefault
 }
 
 func normalizeModelIDs(models []string) ([]string, error) {

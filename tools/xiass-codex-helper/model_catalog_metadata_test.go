@@ -41,7 +41,11 @@ func syntheticNativeDescriptors(t *testing.T) map[string]json.RawMessage {
 		model["use_responses_lite"] = true
 		model["future_capability"] = map[string]any{"enabled": true, "version": 2}
 		levels := append([]modelCatalogReasoningLevel(nil), catalogReasoningLevels...)
-		levels = append(levels, modelCatalogReasoningLevel{Effort: "ultra", Description: "Synthetic ultra description"})
+		for index := range levels {
+			if levels[index].Effort == "ultra" {
+				levels[index].Description = "Synthetic ultra description"
+			}
+		}
 		model["supported_reasoning_levels"] = levels
 		raw, err := json.Marshal(model)
 		if err != nil {
