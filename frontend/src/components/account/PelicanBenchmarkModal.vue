@@ -29,6 +29,7 @@
               <label for="intelligence-html-prompt" class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ t(`${prefix}.htmlPrompt`) }}</label>
               <div class="flex flex-wrap gap-2">
                 <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-3d" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT">{{ t(`${prefix}.threeDPreset`) }}</button>
+                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-svg" @click="htmlPrompt = REALISTIC_SVG_PELICAN_PROMPT">{{ t(`${prefix}.svgPreset`) }}</button>
                 <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-reset" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT"><Icon name="refresh" size="sm" />{{ t(`${prefix}.resetPrompt`) }}</button>
               </div>
             </div>
@@ -135,7 +136,7 @@ import Icon from '@/components/icons/Icon.vue'
 import PelicanResultPreview from './PelicanResultPreview.vue'
 import CandyResult from './CandyResult.vue'
 import {
-  preferredPelicanModel, DEFAULT_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
+  preferredPelicanModel, DEFAULT_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
   getPelicanModels, isPelicanTextModelCandidate, getPelicanResult, restartPelicanTest, startPelicanTests, stopPelicanTests, stopAllPelicanTests, PelicanPartialStartError,
   type PelicanBenchmarkAccount, type PelicanBenchmarkRun, type PelicanBenchmarkTestType, type PelicanBenchmarkSkipped
 } from '@/api/admin/pelicanBenchmark'

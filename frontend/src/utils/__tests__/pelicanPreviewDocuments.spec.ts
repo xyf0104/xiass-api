@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 import { buildPelicanPreviewDocument, buildPelicanStandaloneDocument } from '../pelicanPreviewDocument'
 import { preparePelicanHTML } from '../pelicanThreeRuntime'
 
@@ -63,7 +64,51 @@ describe('preview document modes', () => {
   })
 })
 
-describe.skipIf(process.env.PELICAN_BROWSER_TEST !== '1')('offline Three in real Chrome', () => {
+describe.skipIf(process.env.PELICAN_BROWSER_TEST !== '1')('animated previews in real Chrome', () => {
+  it('keeps scripts executable in SVG thumbnails and offline HTML downloads', async () => {
+    const require = createRequire(import.meta.url)
+    const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+    const browser = await chromium.launch({ executablePath: process.env.PELICAN_CHROME })
+    const fixturePath = process.env.PELICAN_SVG_REGRESSION_SOURCE
+    const svg = fixturePath
+      ? readFileSync(fixturePath, 'utf8').match(/^```svg\r?\n([\s\S]*?)^```/m)?.[1]
+      : `<svg viewBox="0 0 120 80" width="100%" height="100%"><rect width="120" height="80" fill="teal"/><circle id="rearWheel" cx="60" cy="40" r="20" fill="gold"/><script><![CDATA[
+        const wheel = document.getElementById('rearWheel');
+        function draw(time) { if (0 < time && wheel) wheel.setAttribute('transform', 'translate(' + Math.sin(time/200)*25 + ' 0)'); requestAnimationFrame(draw); }
+        requestAnimationFrame(draw);
+      ]]></script></svg>`
+    expect(svg).toBeTruthy()
+    const html = await preparePelicanHTML(`<html><body style="margin:0">${svg}</body></html>`)
+    const bootstrap = document.createElement('script')
+    bootstrap.nonce = 'test'
+    bootstrap.dataset.documentTest = 'true'
+    document.head.appendChild(bootstrap)
+    try {
+      for (const mode of ['thumbnail', 'enlarged', 'download']) {
+        const page = await browser.newPage({ viewport: mode === 'enlarged' ? { width: 390, height: 500 } : { width: 1100, height: 690 } })
+        const errors: string[] = []
+        page.on('pageerror', (error: Error) => errors.push(error.message))
+        const pageHTML = mode === 'download' ? buildPelicanStandaloneDocument(html, 'SVG scene')
+          : `<iframe sandbox="allow-scripts" style="border:0;width:${mode === 'thumbnail' ? '1100px;height:690px' : '100%;height:480px'}" srcdoc="${buildPelicanPreviewDocument(html, { fit: mode === 'thumbnail' }).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`
+        await page.route('https://preview.test/', (route: { fulfill(options: object): Promise<void> }) => route.fulfill({
+          contentType: 'text/html',
+          headers: mode === 'download' ? {} : { 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'nonce-test'; style-src 'unsafe-inline'; frame-src 'self'" },
+          body: pageHTML
+        }))
+        await page.goto('https://preview.test/')
+        const wheel = page.frameLocator('iframe').locator('#rearWheel')
+        await wheel.waitFor()
+        const before = await wheel.getAttribute('transform')
+        expect(before).toBeTruthy()
+        expect(errors, mode).toEqual([])
+        await expect.poll(() => wheel.getAttribute('transform'), { message: mode }).not.toBe(before)
+        expect((await page.screenshot()).byteLength).toBeGreaterThan(1500)
+        expect(errors).toEqual([])
+        await page.close()
+      }
+    } finally { await browser.close() }
+  }, 45_000)
+
   it('renders animated pixels on desktop/mobile with sandbox isolation and no remote requests', async () => {
     const require = createRequire(import.meta.url)
     const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')

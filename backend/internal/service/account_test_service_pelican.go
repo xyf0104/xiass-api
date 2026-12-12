@@ -124,7 +124,7 @@ func pelicanInstructions(ctx context.Context) string {
 	if testType == benchmark.TestCandy {
 		return "Solve the requested problem. End with the final answer in the format requested by the user."
 	}
-	return "Return only the requested HTML document."
+	return "Return only the requested, complete standalone HTML or SVG document."
 }
 
 func (s *AccountTestService) pelicanError(c *gin.Context, code string) error {
@@ -244,10 +244,13 @@ func (s *AccountTestService) RunPelicanBenchmark(ctx context.Context, accountID 
 	// last_used write and the admin handler's scheduling recovery.
 	err = s.testAccountProtocolConnection(c, &local, model, prompt, AccountTestModeDefault)
 	text := capture.text.String()
+	var html string
 	if testType != benchmark.TestCandy {
 		text = pelicanUnwrapHTML(text)
-		if !pelicanCompleteHTML(text) {
+		html = pelicanPreviewHTML(text)
+		if html == "" && previous != "" {
 			text = pelicanUnwrapHTML(pelicanUnwrapHTML(previous) + text)
+			html = pelicanPreviewHTML(text)
 		}
 	}
 	output := benchmark.Output{}
@@ -256,7 +259,7 @@ func (s *AccountTestService) RunPelicanBenchmark(ctx context.Context, accountID 
 	} else {
 		output.HTML = pelicanBoundedText(text)
 	}
-	if capture.tooLarge || len(text) > benchmark.MaxHTMLBytes {
+	if capture.tooLarge || len(text) > benchmark.MaxHTMLBytes || len(html) > benchmark.MaxHTMLBytes {
 		output.ErrorCode = "html_too_large"
 		if testType == benchmark.TestCandy {
 			output.ErrorCode = "text_too_large"
@@ -277,8 +280,7 @@ func (s *AccountTestService) RunPelicanBenchmark(ctx context.Context, accountID 
 	if testType == benchmark.TestCandy {
 		return output, nil
 	}
-	html := pelicanUnwrapHTML(text)
-	if !pelicanCompleteHTML(html) {
+	if html == "" {
 		message := "cause=html_incomplete; terminal=received"
 		if probe.completion != nil {
 			message = probe.completion.message("html_incomplete")
@@ -301,12 +303,12 @@ func pelicanBoundedText(text string) string {
 
 func pelicanUnwrapHTML(text string) string {
 	html := strings.TrimSpace(text)
-	if pelicanCompleteHTML(html) {
+	if pelicanCompleteHTML(html) || pelicanStartsSVG(html) && pelicanPreviewHTML(html) != "" {
 		return html
 	}
 	// Raw documents may contain Markdown examples inside scripts. Only remove
 	// an orphan closing fence after a complete document (a continuation tail).
-	rawHTML := pelicanStartsHTML(html)
+	rawHTML := pelicanStartsHTML(html) || pelicanStartsSVG(html)
 	var marker byte
 	fenceLen, contentStart := 0, 0
 	eligible := false
@@ -324,12 +326,14 @@ func pelicanUnwrapHTML(text string) string {
 			}
 			info := strings.TrimSpace(trimmed[count:])
 			if rawHTML {
-				if count >= 3 && info == "" && pelicanCompleteHTML(strings.TrimSpace(text[:offset])) {
+				if count >= 3 && info == "" && pelicanPreviewHTML(strings.TrimSpace(text[:offset])) != "" {
 					return strings.TrimSpace(text[:offset])
 				}
 			} else if marker == 0 && count >= 3 {
 				marker, fenceLen, contentStart = trimmed[0], count, next
-				eligible = strings.EqualFold(info, "html") || (info == "" && pelicanStartsHTML(strings.TrimSpace(text[next:])))
+				candidate := strings.TrimSpace(text[next:])
+				eligible = strings.EqualFold(info, "html") || strings.EqualFold(info, "svg") ||
+					(info == "" && (pelicanStartsHTML(candidate) || pelicanStartsSVG(candidate)))
 			} else if trimmed[0] == marker && count >= fenceLen && info == "" {
 				if eligible {
 					return pelicanNormalizeHTMLFragment(text[contentStart:offset])
@@ -348,10 +352,25 @@ func pelicanUnwrapHTML(text string) string {
 // Preserve whitespace in partial output: a stream can stop inside a text
 // node, attribute, or script token, and the next fragment must join exactly.
 func pelicanNormalizeHTMLFragment(html string) string {
-	if trimmed := strings.TrimSpace(html); pelicanCompleteHTML(trimmed) {
+	if trimmed := strings.TrimSpace(html); pelicanPreviewHTML(trimmed) != "" {
 		return trimmed
 	}
 	return html
+}
+
+func pelicanStartsSVG(text string) bool {
+	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	return strings.HasPrefix(text, "<svg") || strings.HasPrefix(text, "<?xml") || strings.HasPrefix(text, "<!--")
+}
+
+func pelicanPreviewHTML(text string) string {
+	if pelicanCompleteHTML(text) {
+		return text
+	}
+	if pelicanStartsSVG(text) {
+		return benchmark.WrapPreviewSVG(text)
+	}
+	return ""
 }
 
 func pelicanStartsHTML(html string) bool {

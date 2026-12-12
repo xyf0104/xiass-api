@@ -18,7 +18,7 @@ export default {
       pelicanBenchmark: {
         title: 'Intelligence Test',
         testTypes: 'Tests', testNames: { pelican: 'Pelican Test', candy: 'Candy Test' },
-        htmlPrompt: 'HTML Prompt', resetPrompt: 'Reset to Default', threeDPreset: 'Use 3D Preset',
+        htmlPrompt: 'HTML Prompt', resetPrompt: 'Reset to Default', threeDPreset: 'Use 3D Preset', svgPreset: 'Photorealistic SVG',
         testRequired: 'Select at least one test.', promptRequired: 'Enter an HTML prompt or restore the default.',
         promptLength: '{count} / {max} characters', promptTooLong: 'The prompt allows up to {max} characters; it currently contains {count}. Shorten it or restore the default before starting.',
         candyProblemTitle: 'View Candy Problem',
