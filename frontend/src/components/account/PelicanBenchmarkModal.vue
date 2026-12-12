@@ -27,10 +27,14 @@
           <div v-if="selectedTestTypes.includes('pelican')" class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label for="intelligence-html-prompt" class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ t(`${prefix}.htmlPrompt`) }}</label>
-              <div class="flex flex-wrap gap-2">
-                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-3d" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT">{{ t(`${prefix}.threeDPreset`) }}</button>
-                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-svg" @click="htmlPrompt = REALISTIC_SVG_PELICAN_PROMPT">{{ t(`${prefix}.svgPreset`) }}</button>
-                <button type="button" class="btn btn-secondary min-h-9 !py-1 text-xs" :disabled="busy" data-testid="prompt-reset" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT"><Icon name="refresh" size="sm" />{{ t(`${prefix}.resetPrompt`) }}</button>
+              <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="t(`${prefix}.htmlPrompt`)">
+                <button
+                  v-for="preset in promptPresets" :key="preset.id" type="button" class="btn min-h-9 !py-1 text-xs"
+                  :class="htmlPrompt === preset.prompt ? 'btn-primary' : 'btn-secondary'"
+                  :aria-pressed="htmlPrompt === preset.prompt" :disabled="busy" :data-testid="`prompt-${preset.id}`"
+                  @click="htmlPrompt = preset.prompt"
+                >{{ t(`${prefix}.${preset.label}`) }}</button>
+                <button type="button" class="btn btn-secondary h-9 w-9 !p-0" :disabled="busy" data-testid="prompt-reset" :title="t(`${prefix}.resetPrompt`)" :aria-label="t(`${prefix}.resetPrompt`)" @click="htmlPrompt = DEFAULT_PELICAN_PROMPT"><Icon name="refresh" size="sm" /></button>
               </div>
             </div>
             <textarea id="intelligence-html-prompt" v-model="htmlPrompt" class="input min-h-24 w-full resize-y text-sm" rows="3" :disabled="busy" :aria-invalid="htmlPromptLength > maxPromptCharacters || undefined" aria-describedby="intelligence-prompt-length" data-testid="html-prompt" />
@@ -136,7 +140,7 @@ import Icon from '@/components/icons/Icon.vue'
 import PelicanResultPreview from './PelicanResultPreview.vue'
 import CandyResult from './CandyResult.vue'
 import {
-  preferredPelicanModel, DEFAULT_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
+  preferredPelicanModel, DEFAULT_PELICAN_PROMPT, THREE_D_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, getPelicanAccounts, getPelicanCurrent, getPelicanHistory,
   getPelicanModels, isPelicanTextModelCandidate, getPelicanResult, restartPelicanTest, startPelicanTests, stopPelicanTests, stopAllPelicanTests, PelicanPartialStartError,
   type PelicanBenchmarkAccount, type PelicanBenchmarkRun, type PelicanBenchmarkTestType, type PelicanBenchmarkSkipped
 } from '@/api/admin/pelicanBenchmark'
@@ -148,10 +152,13 @@ const prefix = 'admin.accounts.pelicanBenchmark'
 const settingsKey = 'xiass:intelligence-test:settings:v1'
 const testKinds: PelicanBenchmarkTestType[] = ['pelican', 'candy']
 const selectedTestTypes = ref<PelicanBenchmarkTestType[]>(['pelican'])
+const promptPresets = [
+  { id: '2d', label: 'twoDPreset', prompt: DEFAULT_PELICAN_PROMPT },
+  { id: '3d', label: 'threeDPreset', prompt: THREE_D_PELICAN_PROMPT },
+  { id: 'svg', label: 'svgPreset', prompt: REALISTIC_SVG_PELICAN_PROMPT }
+]
 const htmlPrompt = ref(DEFAULT_PELICAN_PROMPT)
-// Older versions persisted built-in prompts even when only the test types changed.
-const previousPresets = new Set([
-  '创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成',
+const previousThreeDPresets = new Set([
   '创建一个完整 HTML，展示一只鹈鹕骑自行车的 3D 动画。测试渲染器已提供全局 window.THREE，请直接使用标准 THREE 全局 API。不要使用 import、模块脚本、CDN、外部脚本或外部素材，所有几何、材质、光照、动画和样式都写在 HTML 内。画面应完整、持续运动并自适应窗口大小。你不能进行任何测试、调用 skills 或网络检索，直接输出完整 HTML。',
   'Create a complete HTML document showing a 3D animation of a pelican riding a bicycle. The test renderer already provides the global window.THREE; use the standard THREE global API directly. Do not use imports, module scripts, CDNs, external scripts or external assets. Include all geometry, materials, lighting, animation and styles in the HTML. Keep the scene fully visible, continuously animated and responsive to the window size. Do not run tests, invoke skills or browse the web. Output the complete HTML directly.',
 ])
@@ -160,7 +167,9 @@ try {
   if (saved && Array.isArray(saved.test_types) && saved.test_types.every((kind: unknown) => kind === 'pelican' || kind === 'candy')) {
     selectedTestTypes.value = [...new Set<PelicanBenchmarkTestType>(saved.test_types)]
   }
-  if (typeof saved?.prompt === 'string' && !previousPresets.has(saved.prompt)) htmlPrompt.value = saved.prompt
+  if (typeof saved?.prompt === 'string' && saved.prompt.trim()) {
+    htmlPrompt.value = previousThreeDPresets.has(saved.prompt) ? THREE_D_PELICAN_PROMPT : saved.prompt
+  }
 } catch { /* Storage may be unavailable; defaults remain usable. */ }
 watch([selectedTestTypes, htmlPrompt], () => {
   try {
@@ -481,9 +490,8 @@ async function start(selected: PelicanBenchmarkAccount[]) {
   const tests = selected.filter(canStart).map(account => ({ account_id: account.id, model: models.value[account.id] }))
   if (!tests.length) return
   const test_types = testKinds.filter(kind => selectedTestTypes.value.includes(kind))
-  const prompt = test_types.includes('pelican') && htmlPrompt.value !== DEFAULT_PELICAN_PROMPT ? htmlPrompt.value : undefined
-  const legacyDefaults = test_types.length === 1 && test_types[0] === 'pelican' && prompt === undefined
-  await mutate(signal => legacyDefaults ? startPelicanTests(tests, signal) : startPelicanTests(tests, signal, { test_types, ...(prompt === undefined ? {} : { prompt }) }), 'startFailed')
+  const options = test_types.includes('pelican') ? { test_types, prompt: htmlPrompt.value } : { test_types }
+  await mutate(signal => startPelicanTests(tests, signal, options), 'startFailed')
 }
 
 async function stop(selected: PelicanBenchmarkRun[], all = false) {

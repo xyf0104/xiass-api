@@ -1,7 +1,10 @@
 // This document is only assigned to an opaque sandbox="allow-scripts" iframe.
 const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none';"
 
-function sizePreview() {
+export const thumbnailWidth = 1100
+export const thumbnailHeight = 690
+
+function sizePreview(frameWidth: number, frameHeight: number) {
   addEventListener('load', () => {
     const root = document.documentElement
     let scheduled = false
@@ -10,10 +13,10 @@ function sizePreview() {
       root.style.setProperty('transform', 'none', 'important')
       root.style.setProperty('transform-origin', '0 0', 'important')
       root.style.setProperty('overflow', 'hidden', 'important')
-      const width = Math.max(1100, root.scrollWidth, document.body?.scrollWidth || 0)
-      const height = Math.max(690, root.scrollHeight, document.body?.scrollHeight || 0)
-      const scale = Math.min(1100 / width, 690 / height)
-      root.style.setProperty('transform', `translate(${(1100 - width * scale) / 2}px,${(690 - height * scale) / 2}px) scale(${scale})`, 'important')
+      const width = Math.max(frameWidth, root.scrollWidth, document.body?.scrollWidth || 0)
+      const height = Math.max(frameHeight, root.scrollHeight, document.body?.scrollHeight || 0)
+      const scale = Math.min(frameWidth / width, frameHeight / height)
+      root.style.setProperty('transform', `translate(${(frameWidth - width * scale) / 2}px,${(frameHeight - height * scale) / 2}px) scale(${scale})`, 'important')
     }
     const schedule = () => {
       if (!scheduled) {
@@ -68,7 +71,14 @@ export function buildPelicanPreviewDocument(html: string, options: { fit?: boole
     else if (adjacentScriptElements.has(element.tagName)) element.after(script)
     else element.prepend(script)
   }
-  if (options.fit !== false) preview.body.appendChild(createScript(`(${sizePreview.toString()})();`))
+  if (options.fit !== false) {
+    // Fit a single SVG scene without cropping it or changing nested artwork or exports.
+    const scenes = preview.body.querySelectorAll('svg:not(svg svg)')
+    if (scenes.length === 1 && scenes[0].hasAttribute('viewBox') && /\bslice\s*$/.test(scenes[0].getAttribute('preserveAspectRatio') || '')) {
+      scenes[0].setAttribute('preserveAspectRatio', 'xMidYMid meet')
+    }
+    preview.body.appendChild(createScript(`(${sizePreview.toString()})(${thumbnailWidth},${thumbnailHeight});`))
+  }
   return `<!doctype html>${preview.documentElement.outerHTML}`
 }
 

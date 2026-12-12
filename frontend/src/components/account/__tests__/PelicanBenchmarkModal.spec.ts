@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PelicanBenchmarkModal from '../PelicanBenchmarkModal.vue'
-import { DEFAULT_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, PelicanPartialStartError, type PelicanBenchmarkAccount, type PelicanBenchmarkRun } from '@/api/admin/pelicanBenchmark'
+import { DEFAULT_PELICAN_PROMPT, THREE_D_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT, PelicanPartialStartError, type PelicanBenchmarkAccount, type PelicanBenchmarkRun } from '@/api/admin/pelicanBenchmark'
 import zh from '@/i18n/locales/zh/admin/accounts'
+
+const defaultPelicanOptions = { test_types: ['pelican'], prompt: DEFAULT_PELICAN_PROMPT }
 
 const api = vi.hoisted(() => ({
   getPelicanAccounts: vi.fn(), getPelicanCurrent: vi.fn(), getPelicanHistory: vi.fn(),
@@ -172,16 +174,17 @@ describe('PelicanBenchmarkModal', () => {
     api.getPelicanResult.mockImplementation((id: string) => Promise.resolve({ ...run(id, { status: 'succeeded', html_bytes: 120 }), html: '<html><body><svg><circle r="10" /></svg><script>document.body.dataset.animated="yes"</script></body></html>' }))
   })
 
-  it('defaults to the 3D pelican prompt and retains the existing request contract', async () => {
+  it('selects and submits the original 2D prompt by default', async () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.get('h2').text()).toBe('智商测试')
     expect((wrapper.get('[data-testid="test-type-pelican"]').element as HTMLInputElement).checked).toBe(true)
     expect((wrapper.get('[data-testid="test-type-candy"]').element as HTMLInputElement).checked).toBe(false)
     expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
-    expect(DEFAULT_PELICAN_PROMPT).toContain('3D 鹈鹕骑自行车动画')
+    expect(DEFAULT_PELICAN_PROMPT).toBe('创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成')
+    expect(wrapper.get('[data-testid="prompt-2d"]').attributes('aria-pressed')).toBe('true')
     await wrapper.get('[data-testid="start-1"]').trigger('click')
-    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal), defaultPelicanOptions)
   })
 
   it('runs both selected kinds with a custom prompt on the same selected accounts in one row', async () => {
@@ -205,25 +208,44 @@ describe('PelicanBenchmarkModal', () => {
     expect(wrapper.find('[data-testid="stop-candy"]').exists()).toBe(true)
   })
 
-  it('upgrades the saved 2D default and keeps future defaults out of storage', async () => {
+  it('keeps the saved 2D preset and restores it after switching back from 3D', async () => {
     const key = 'xiass:intelligence-test:settings:v1'
-    localStorage.setItem(key, JSON.stringify({ test_types: ['pelican'], prompt: '创建一个HTML，内容是用SVG绘制一个鹈鹕骑自行车的2D动画，你不能进行任何测试，调用skills，网络检索，直接生成' }))
+    localStorage.setItem(key, JSON.stringify(defaultPelicanOptions))
     const wrapper = render()
     await flushPromises()
     const field = wrapper.get('[data-testid="html-prompt"]')
     expect((field.element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
-    await field.setValue('My own prompt')
-    await wrapper.get('[data-testid="prompt-reset"]').trigger('click')
+    await wrapper.get('[data-testid="prompt-3d"]').trigger('click')
+    expect(JSON.parse(localStorage.getItem(key)!).prompt).toBe(THREE_D_PELICAN_PROMPT)
+    await wrapper.get('[data-testid="prompt-2d"]').trigger('click')
+    expect((field.element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ test_types: ['pelican'] })
+    const reopened = render()
+    await flushPromises()
+    expect(reopened.get('[data-testid="prompt-2d"]').attributes('aria-pressed')).toBe('true')
   })
 
-  it('uses the default THREE scene for the 3D preset and restores custom prompts', async () => {
+  it.each([
+    ['2d', '  ', DEFAULT_PELICAN_PROMPT],
+    ['3d', THREE_D_PELICAN_PROMPT, THREE_D_PELICAN_PROMPT],
+    ['svg', REALISTIC_SVG_PELICAN_PROMPT, REALISTIC_SVG_PELICAN_PROMPT]
+  ])('restores the %s preset from saved settings and submits what is shown', async (id, saved, prompt) => {
+    localStorage.setItem('xiass:intelligence-test:settings:v1', JSON.stringify({ test_types: ['pelican'], prompt: saved }))
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get(`[data-testid="prompt-${id}"]`).attributes('aria-pressed')).toBe('true')
+    expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(prompt)
+    await wrapper.get('[data-testid="start-1"]').trigger('click')
+    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal), { test_types: ['pelican'], prompt })
+  })
+
+  it('keeps the THREE and realistic SVG presets separate and resets to 2D', async () => {
     const wrapper = render()
     await flushPromises()
     await wrapper.get('[data-testid="html-prompt"]').setValue('Custom HTML scene')
     await wrapper.get('[data-testid="prompt-3d"]').trigger('click')
     const preset = (wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value
-    expect(preset).toBe(DEFAULT_PELICAN_PROMPT)
+    expect(preset).toBe(THREE_D_PELICAN_PROMPT)
     expect(preset).toContain('window.THREE')
     expect(preset).toContain('复古青绿色自行车')
     expect(preset).not.toMatch(/https?:\/\//)
@@ -233,7 +255,7 @@ describe('PelicanBenchmarkModal', () => {
     await wrapper.get('[data-testid="prompt-reset"]').trigger('click')
     expect((wrapper.get('[data-testid="html-prompt"]').element as HTMLTextAreaElement).value).toBe(DEFAULT_PELICAN_PROMPT)
     await wrapper.get('[data-testid="start-1"]').trigger('click')
-    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal), defaultPelicanOptions)
   })
 
   it('blocks empty selections and blank HTML prompts, but allows candy alone without leaking its answer', async () => {
@@ -337,7 +359,7 @@ describe('PelicanBenchmarkModal', () => {
     try {
       await wrapper.get('[data-testid="test-type-candy"]').setValue(true)
       await wrapper.get('[data-testid="start-1"]').trigger('click')
-      expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal), { test_types: ['pelican', 'candy'] })
+      expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gpt-6-astra' }], expect.any(AbortSignal), { test_types: ['pelican', 'candy'], prompt: DEFAULT_PELICAN_PROMPT })
     } finally { failStorage.mockRestore() }
   })
 
@@ -528,7 +550,7 @@ describe('PelicanBenchmarkModal', () => {
     await wrapper.get('[data-testid="start-2"]').trigger('click')
     await wrapper.get('[data-testid="start-all"]').trigger('click')
     expect(api.startPelicanTests).toHaveBeenCalledTimes(1)
-    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 2, model: 'gpt-5.6-luna' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 2, model: 'gpt-5.6-luna' }], expect.any(AbortSignal), defaultPelicanOptions)
     pending.resolve({ items: [run('run-2', { account_id: 2 })] })
     await flushPromises()
     expect(wrapper.get('[data-testid="tab-current"]').attributes('aria-selected')).toBe('true')
@@ -903,7 +925,7 @@ describe('PelicanBenchmarkModal', () => {
     const ids = mode === 'row' ? [4] : mode === 'selected' ? [2, 6] : accounts.map(account => account.id)
     expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith(ids.map(account_id => ({
       account_id, model: account_id === 1 ? 'gpt-6-astra' : account_id === 4 ? 'gemini-3.7-flash-high' : catalogs[account_id][0]
-    })), expect.any(AbortSignal))
+    })), expect.any(AbortSignal), defaultPelicanOptions)
   })
 
   it('picks the newest available version, tracks fresh defaults and respects explicit choices', async () => {
@@ -960,7 +982,7 @@ describe('PelicanBenchmarkModal', () => {
     expect(wrapper.get('[data-testid="select-all"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-testid="start-1"]').trigger('click')
     await flushPromises()
-    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'gemini-3.7-flash-high' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'gemini-3.7-flash-high' }], expect.any(AbortSignal), defaultPelicanOptions)
     pending[1].reject(new Error('private catalog failure'))
     await flushPromises()
     expect(api.getPelicanModels.mock.calls.map(call => call[0])).toEqual([1, 2, 3, 4, 5, 6])
@@ -1013,7 +1035,7 @@ describe('PelicanBenchmarkModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="model-1"]').findAll('option').map(option => option.text())).toEqual(['custom-supported-model'])
     await wrapper.get('[data-testid="start-1"]').trigger('click')
-    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'custom-supported-model' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'custom-supported-model' }], expect.any(AbortSignal), defaultPelicanOptions)
   })
 
   it('starts only text candidates and disables a dedicated-model-only catalog without a default fallback', async () => {
@@ -1036,7 +1058,7 @@ describe('PelicanBenchmarkModal', () => {
     expect((wrapper.get('[data-testid="select-2"]').element as HTMLInputElement).checked).toBe(false)
     await wrapper.get('[data-testid="start-all"]').trigger('click')
     await flushPromises()
-    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gemini-3.7-flash-high' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledExactlyOnceWith([{ account_id: 1, model: 'gemini-3.7-flash-high' }], expect.any(AbortSignal), defaultPelicanOptions)
     api.getPelicanModels.mockResolvedValue(['gpt-image-2', 'whisper-1'])
     await wrapper.get('[data-testid="refresh"]').trigger('click')
     await flushPromises()
@@ -1061,7 +1083,7 @@ describe('PelicanBenchmarkModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="model-1"]').findAll('option').map(option => option.text())).toEqual(['grok-4'])
     await wrapper.get('[data-testid="start-1"]').trigger('click')
-    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'grok-4' }], expect.any(AbortSignal))
+    expect(api.startPelicanTests).toHaveBeenCalledWith([{ account_id: 1, model: 'grok-4' }], expect.any(AbortSignal), defaultPelicanOptions)
   })
 
   it.each(['close', 'hide', 'unmount', 'history', 'current'] as const)('cancels active and queued catalog reads on %s', async action => {

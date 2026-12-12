@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ModuleKind, ScriptTarget, transpileModule } from 'typescript'
 import PelicanResultPreview from '../PelicanResultPreview.vue'
-import * as thumbnail from '@/utils/pelicanThumbnail'
+
+const animatedSVG = `<svg viewBox="0 0 1200 400" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" style="display:block">
+  <rect id="left" width="80" height="400" fill="red"/><rect id="right" x="1120" width="80" height="400" fill="blue"/>
+  <circle cy="200" r="80"><animate attributeName="cx" values="200;1000;200" dur="2s" repeatCount="indefinite"/></circle>
+</svg>`
 
 const api = vi.hoisted(() => ({ getPelicanResult: vi.fn() }))
 vi.mock('@/api/admin/pelicanBenchmark', () => api)
@@ -184,6 +186,7 @@ describe('PelicanResultPreview', () => {
     })
     for (const [html, expected] of [
       ['<html><body>Immediate HTML</body></html>', 'Immediate HTML'],
+      [animatedSVG, '<animate'],
       ['<html><body><script>const scene=new THREE.Scene()</script></body></html>', 'window.THREE=exports']
     ]) {
       const callsBefore = api.getPelicanResult.mock.calls.length
@@ -200,59 +203,31 @@ describe('PelicanResultPreview', () => {
       await flushPromises()
       expect(result.find('iframe').exists()).toBe(true)
     }
-    expect(api.getPelicanResult).toHaveBeenCalledTimes(2)
+    expect(api.getPelicanResult).toHaveBeenCalledTimes(3)
     wrappers.at(-1)!.unmount()
     expect(disconnect).toHaveBeenCalled()
   })
 
-  it('replaces an SVG list iframe with a bitmap and still plays the original on enlargement', async () => {
-    const html = '<html><body><svg><circle cx="60" cy="60" r="40"><animate attributeName="cx" values="60;90"/></circle></svg></body></html>'
-    const png = 'data:image/png;base64,iVBORw0KGgo='
-    vi.spyOn(thumbnail, 'capturePelicanSVG').mockResolvedValue(png)
-    const wrapper = await render(html)
-    expect(wrapper.get('[data-testid="result-snapshot"]').attributes('src')).toBe(png)
-    expect(wrapper.find('iframe').exists()).toBe(false)
+  it('plays live SVG in the list and fits only the outer scene without changing the enlarged result', async () => {
+    const nested = '<svg viewBox="0 0 20 20" preserveAspectRatio="xMinYMin slice"></svg>'
+    const wrapper = await render(animatedSVG.replace('</svg>', `${nested}</svg>`))
+    const frame = wrapper.get('[data-testid="result-preview"]')
+    expect(frame.attributes('sandbox')).toBe('allow-scripts')
+    const preview = new DOMParser().parseFromString(frame.attributes('srcdoc')!, 'text/html')
+    expect(preview.querySelector('animate')?.getAttribute('repeatCount')).toBe('indefinite')
+    expect(preview.querySelector('svg')?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet')
+    expect(preview.querySelector('svg svg')?.getAttribute('preserveAspectRatio')).toBe('xMinYMin slice')
     await wrapper.get('[data-testid="enlarge-preview"]').trigger('click')
-    expect(document.querySelector('[data-testid="enlarged-preview"]')?.getAttribute('srcdoc')).toContain('<animate')
+    const enlarged = document.querySelector('[data-testid="enlarged-preview"]')?.getAttribute('srcdoc')
+    expect(enlarged).toContain('<animate')
+    expect(enlarged).toContain('xMidYMid slice')
   })
 })
 
 // Run against a real browser with PELICAN_BROWSER_TEST=1 and PLAYWRIGHT_MODULE.
 describe.skipIf(process.env.PELICAN_BROWSER_TEST !== '1')('Direct HTML under production CSP', () => {
-  it('captures a wide SVG as a still image and retains both edges despite its slice setting', async () => {
-    const require = createRequire(import.meta.url)
-    const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
-    const browser = await chromium.launch({ headless: true, ...(process.env.PELICAN_CHROME ? { executablePath: process.env.PELICAN_CHROME } : {}) })
-    try {
-      const page = await browser.newPage()
-      const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../utils/pelicanThumbnail.ts')
-      const { outputText } = transpileModule(readFileSync(sourcePath, 'utf8'), { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 } })
-      await page.addScriptTag({ content: `var exports = {}; ${outputText}\nwindow.pelicanThumbnail = exports;` })
-      const bitmap = await page.evaluate(async () => {
-        const capture = (window as unknown as { pelicanThumbnail: typeof thumbnail }).pelicanThumbnail.capturePelicanSVG
-        const source = '<svg viewBox="0 0 1200 400" preserveAspectRatio="xMidYMid slice"><rect width="1200" height="400" fill="green"/><rect width="80" height="400" fill="red"/><rect x="1120" width="80" height="400" fill="blue"/><script>window.snapshotScriptRan=true</script></svg>'
-        const bitmapURL = await capture(source)
-        const image = new Image()
-        image.src = bitmapURL
-        await image.decode()
-        const canvas = document.createElement('canvas')
-        canvas.width = image.width
-        canvas.height = image.height
-        const ctx = canvas.getContext('2d')!
-        ctx.drawImage(image, 0, 0)
-        const pixel = (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data]
-        return { type: bitmapURL.split(';')[0], left: pixel(10, 138), right: pixel(430, 138), top: pixel(220, 10), empty: await capture('<svg viewBox="0 0 10 10"><rect width="1" height="1" opacity="0"/></svg>'), scriptRan: 'snapshotScriptRan' in window }
-      })
-      expect(bitmap.type).toBe('data:image/webp')
-      expect(bitmap.left[0]).toBeGreaterThan(220)
-      expect(bitmap.right[2]).toBeGreaterThan(220)
-      expect(bitmap.top[3]).toBe(0)
-      expect(bitmap.empty).toBe('')
-      expect(bitmap.scriptRan).toBe(false)
-    } finally { await browser.close() }
-  }, 20_000)
-
   const fixtures = {
+    svg: `<main style="width:100vw;height:100vh">${animatedSVG}</main>`,
     long: '<main style="height:6000px;width:1100px">scene</main>',
     wide: '<main style="height:900px;width:3600px">scene</main>',
     viewport: '<main style="height:200vh;width:150vw">scene</main>',
@@ -317,6 +292,20 @@ describe.skipIf(process.env.PELICAN_BROWSER_TEST !== '1')('Direct HTML under pro
             const before = await frame.locator('circle').getAttribute('cx')
             await page.waitForTimeout(180)
             expect(await frame.locator('circle').getAttribute('cx')).not.toBe(before)
+          }
+          if (name === 'svg') {
+            const edges = await frame.evaluate(() => ({
+              left: document.querySelector('#left')!.getBoundingClientRect().left,
+              right: document.querySelector('#right')!.getBoundingClientRect().right
+            }))
+            expect(edges.left).toBeCloseTo(0, 1)
+            expect(edges.right).toBeCloseTo(1100, 1)
+            const thumbnail = page.locator('.preview-shell')
+            const first = await thumbnail.screenshot()
+            const circleX = () => frame.evaluate(() => document.querySelector('circle')!.getBoundingClientRect().x)
+            const start = await circleX()
+            await expect.poll(async () => Math.abs(await circleX() - start), { timeout: 2000, message: `${width} ${phase}: SVG motion` }).toBeGreaterThan(100)
+            await expect.poll(async () => first.equals(await thumbnail.screenshot()), { timeout: 2000, message: `${width} ${phase}: visible frames` }).toBe(false)
           }
           expect(await frame.evaluate(() => {
             try { void parent.document; return false } catch { return true }

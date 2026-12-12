@@ -1,8 +1,7 @@
 <template>
   <div class="result-preview-actions">
     <div ref="thumbnail" class="preview-shell" data-testid="result-thumbnail">
-      <img v-if="snapshot" class="thumbnail-image" :src="snapshot" alt="" decoding="async" data-testid="result-snapshot" />
-      <iframe v-else-if="preview && inView" class="thumbnail-frame" :style="{ transform: `scale(${frameScale})` }" :srcdoc="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="title" data-testid="result-preview" />
+      <iframe v-if="preview && inView" class="thumbnail-frame" :style="{ transform: `scale(${frameScale})` }" :srcdoc="preview" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="title" data-testid="result-preview" />
       <span v-else role="status" class="text-xs text-gray-500">{{ failed ? t(`${prefix}.resultFailed`) : t('common.loading') }}</span>
       <button v-if="preparedHTML" type="button" class="preview-open" :title="t(`${prefix}.enlarge`)" :aria-label="`${title}: ${t(`${prefix}.enlarge`)}`" data-testid="enlarge-preview" @click="expanded = true" />
     </div>
@@ -28,8 +27,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getPelicanResult } from '@/api/admin/pelicanBenchmark'
-import { buildPelicanPreviewDocument, buildPelicanStandaloneDocument } from '@/utils/pelicanPreviewDocument'
-import { capturePelicanSVG, thumbnailWidth, thumbnailHeight } from '@/utils/pelicanThumbnail'
+import { buildPelicanPreviewDocument, buildPelicanStandaloneDocument, thumbnailWidth, thumbnailHeight } from '@/utils/pelicanPreviewDocument'
 import { preparePelicanHTML } from '@/utils/pelicanThreeRuntime'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -38,7 +36,6 @@ const props = defineProps<{ id: string; title: string }>()
 const { t } = useI18n()
 const prefix = 'admin.accounts.pelicanBenchmark'
 const preview = ref('')
-const snapshot = ref('')
 const preparedHTML = ref('')
 const failed = ref(false)
 const expanded = ref(false)
@@ -105,7 +102,6 @@ watch([() => props.id, hasBeenVisible], async ([id, visible], _previous, onClean
   request = controller
   onCleanup(() => controller.abort())
   preview.value = ''
-  snapshot.value = ''
   preparedHTML.value = ''
   failed.value = false
   expanded.value = false
@@ -118,10 +114,7 @@ watch([() => props.id, hasBeenVisible], async ([id, visible], _previous, onClean
     const html = await preparePelicanHTML(source)
     if (controller.signal.aborted) return
     preparedHTML.value = html
-    const image = await capturePelicanSVG(source).catch(() => '')
-    if (controller.signal.aborted) return
-    if (image) snapshot.value = image
-    else preview.value = buildPelicanPreviewDocument(html)
+    preview.value = buildPelicanPreviewDocument(html)
   } catch {
     if (!controller.signal.aborted) failed.value = true
   }
@@ -136,7 +129,6 @@ onUnmounted(() => {
 <style scoped>
 .result-preview-actions { display: grid; gap: 4px; justify-items: center; width: min(100%, 220px); }
 .preview-shell { width: 100%; aspect-ratio: 1100 / 690; overflow: hidden; position: relative; display: grid; place-items: center; outline: 1px solid #64748b; border-radius: 6px; background: white; }
-.thumbnail-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .thumbnail-frame { position: absolute; top: 0; left: 0; width: 1100px; height: 690px; border: 0; transform-origin: top left; pointer-events: none; }
 .preview-open { position: absolute; inset: 0; cursor: zoom-in; background: transparent; border: 0; border-radius: inherit; }
 .preview-open:focus-visible { outline: 3px solid var(--color-primary-500, #0ea5e9); outline-offset: -3px; }
