@@ -66,6 +66,44 @@ func TestPoolViewExpiredOrMissingWindowNotFull(t *testing.T) {
 	require.Equal(t, "active", items[0].Status)
 }
 
+func TestPoolViewWeeklyOnlyAndMixedQuotaWindows(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name       string
+		extra      map[string]any
+		weeklyOnly bool
+		status     string
+	}{
+		{"explicitly absent", map[string]any{"codex_5h_used_percent": nil}, true, "active"},
+		{"weekly window", map[string]any{"codex_7d_window_minutes": 10080}, true, "active"},
+		{"weekly threshold", map[string]any{"codex_5h_used_percent": nil, "codex_7d_used_percent": 95}, true, "quota"},
+		{"missing data", nil, false, "active"},
+		{"no timestamp", map[string]any{"codex_5h_used_percent": nil, "codex_usage_updated_at": nil}, false, "active"},
+		{"weekly reset", map[string]any{"codex_5h_used_percent": nil, "codex_7d_reset_at": now.Add(-time.Second).Format(time.RFC3339)}, false, "active"},
+		{"partial five hour", map[string]any{"codex_5h_used_percent": nil, "codex_5h_window_minutes": 300}, false, "active"},
+		{"five hour used zero", map[string]any{"codex_5h_used_percent": 0, "codex_7d_window_minutes": 10080}, false, "active"},
+		{"five hour reset", map[string]any{"codex_5h_used_percent": 99, "codex_5h_reset_at": now.Add(-time.Second).Format(time.RFC3339)}, false, "active"},
+		{"five hour threshold", map[string]any{"codex_5h_used_percent": 95}, false, "quota"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extra := map[string]any{"codex_usage_updated_at": now.Format(time.RFC3339), "codex_7d_used_percent": 25}
+			for k, v := range tc.extra {
+				extra[k] = v
+			}
+			repo := &windowPoolViewStub{account: &service.Account{ID: 1, Platform: service.PlatformOpenAI, Status: service.StatusActive, Schedulable: true, Extra: extra}}
+			items, err := service.NewUserService(repo, nil, nil, nil).PoolViewMembers(context.Background(), 1, 1, service.OpsOpenAIAccountQuotaAutoPauseSettings{DefaultThreshold5h: .95, DefaultThreshold7d: .95})
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+			require.Equal(t, tc.weeklyOnly, items[0].WeeklyOnly)
+			require.Equal(t, tc.status, items[0].Status)
+			if tc.weeklyOnly {
+				require.Nil(t, items[0].FiveHour.Remaining)
+				require.NotNil(t, items[0].SevenDay.Remaining)
+			}
+		})
+	}
+}
+
 type windowPoolViewStub struct {
 	service.UserRepository
 	service.PoolViewRepository

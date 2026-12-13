@@ -573,6 +573,7 @@ export default {
 
   // Channel Status (user-facing read-only view)
   poolStatus: {
+    weeklyOnly: '仅周限额',
     available: '可用 {count} / {total}', account: '账号', status: '状态',
     remaining: '{window} 剩余', reset: '重置时间', updated: '额度更新', resetShort: '重置', updatedShort: '更新',
     denied: '暂无获授权的号池', empty: '该范围内暂无账号', failed: '号池情况加载失败',

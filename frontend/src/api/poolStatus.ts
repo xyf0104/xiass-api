@@ -16,6 +16,7 @@ export interface PoolMember {
   status: 'active' | 'quota' | 'limited' | 'paused' | 'expired' | 'disabled' | 'error'
   five_hour: PoolWindow
   seven_day: PoolWindow
+  weekly_only?: boolean
   updated_at: string | null
 }
 

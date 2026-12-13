@@ -47,6 +47,26 @@ describe('PoolStatusView', () => {
     w.unmount()
   })
 
+  it('shows only the weekly meter for weekly-only members and drops unused columns for a whole pool', async () => {
+    const weekly = { ...member, id: 202, weekly_only: true, five_hour: { remaining: null }, seven_day: { remaining: 5 } }
+    scopes.mockResolvedValue([scope])
+    members.mockResolvedValueOnce([member, weekly]).mockResolvedValue([weekly])
+    const w = mount(PoolStatusView)
+    await flushPromises()
+    const rows = w.findAll('.pool-row')
+    expect(rows[0].findAll('.meter')).toHaveLength(2)
+    expect(rows[1].findAll('.meter')).toHaveLength(1)
+    expect(rows[1].get('.weekly-note').text()).toBe('poolStatus.weeklyOnly')
+    expect(rows[1].get('.meter').text()).toContain('5%')
+    expect(w.findAll('.pool-head > span')).toHaveLength(7)
+    await w.get('button').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.pool-head > span')).toHaveLength(5)
+    expect(w.find('.weekly-note').exists()).toBe(false)
+    expect(w.findAll('.reset')).toHaveLength(1)
+    w.unmount()
+  })
+
   it('ignores late responses when switching grants or signing out', async () => {
     scopes.mockResolvedValue([scope, { ...scope, id: 8, name: 'New' }])
     let resolve!: (rows: typeof member[]) => void

@@ -568,6 +568,7 @@ export default {
 
   // Channel Status (user-facing read-only view)
   poolStatus: {
+    weeklyOnly: 'Weekly only',
     available: '{count} / {total} available', account: 'Account', status: 'Status',
     remaining: '{window} left', reset: 'Resets', updated: 'Quota updated', resetShort: 'Resets', updatedShort: 'Updated',
     denied: 'No shared pools', empty: 'No accounts in this scope', failed: 'Could not load pool status',

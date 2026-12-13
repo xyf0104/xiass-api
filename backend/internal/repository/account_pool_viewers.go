@@ -19,7 +19,7 @@ func (r *accountRepository) ListPoolViewers(ctx context.Context, poolID int64) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]service.AccountPoolViewer, 0)
 	for rows.Next() {
 		var v service.AccountPoolViewer
@@ -65,7 +65,7 @@ func (r *userRepository) ListPoolViewScopes(ctx context.Context, userID int64) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]service.PoolViewScope, 0)
 	for rows.Next() {
 		var v service.PoolViewScope
@@ -85,6 +85,7 @@ func (r *userRepository) PoolViewAccounts(ctx context.Context, userID, grantID i
         a.expires_at, a.rate_limit_reset_at, a.overload_until, a.temp_unschedulable_until,
         (SELECT jsonb_object_agg(k, a.extra->k) FROM unnest(ARRAY[
           'codex_usage_updated_at','codex_5h_used_percent','codex_7d_used_percent',
+          'codex_5h_window_minutes','codex_7d_window_minutes',
           'codex_5h_reset_at','codex_7d_reset_at','codex_5h_reset_after_seconds','codex_7d_reset_after_seconds',
           'auto_pause_5h_threshold','auto_pause_7d_threshold','auto_pause_5h_disabled','auto_pause_7d_disabled',
           'codex_credits_enabled','codex_credits_snapshot','quota_limit','quota_used',
@@ -98,7 +99,7 @@ func (r *userRepository) PoolViewAccounts(ctx context.Context, userID, grantID i
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var accounts []service.Account
 	for rows.Next() {
 		var a service.Account
@@ -108,7 +109,7 @@ func (r *userRepository) PoolViewAccounts(ctx context.Context, userID, grantID i
 			return nil, err
 		}
 		if a.ID == 0 {
-			return []service.Account{}, nil
+			return []service.Account{}, rows.Close()
 		}
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &a.Extra); err != nil {
