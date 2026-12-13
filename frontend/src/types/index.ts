@@ -655,6 +655,7 @@ export interface AdminGroup extends Group {
   model_routing: Record<string, number[]> | null
   model_routing_pools?: Record<string, number[]> | null
   model_routing_enabled: boolean
+  /** Positive IDs are accounts; negative IDs are account pools ranked as a single tier. */
   account_call_order?: number[]
 
   // MCP XML 协议注入（仅 antigravity 平台使用）
@@ -879,7 +880,7 @@ export interface CreateGroupRequest {
 }
 
 export interface UpdateGroupRequest {
-  account_call_order?: number[]
+  account_call_order?: AdminGroup['account_call_order']
   name?: string
   description?: string | null
   platform?: GroupPlatform

@@ -293,6 +293,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/pool-status',
+    name: 'PoolStatus',
+    component: () => import('@/views/user/PoolStatusView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Pool Status', titleKey: 'nav.poolStatus' }
+  },
+  {
     path: '/redeem',
     name: 'Redeem',
     component: () => import('@/views/user/RedeemView.vue'),

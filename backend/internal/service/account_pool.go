@@ -14,7 +14,7 @@ import (
 )
 
 // AccountPoolExtraKey is administrative organization. Membership only affects
-// scheduling when a group explicitly references the pool in model routing.
+// scheduling when a group explicitly references the pool in model routing or call order.
 const AccountPoolExtraKey = "xiass_account_pool"
 
 var (

@@ -12,6 +12,14 @@ export interface AccountPool {
 
 export type AccountPoolLookup = Record<string, AccountPool>
 
+export interface PoolViewer {
+  id: number
+  user_id: number
+  email: string
+  group_id: number | null
+  group_name: string
+}
+
 export function buildAccountPoolLookup(pools: AccountPool[]): AccountPoolLookup {
   const lookup: AccountPoolLookup = {}
   for (const pool of pools) {
@@ -23,6 +31,17 @@ export function buildAccountPoolLookup(pools: AccountPool[]): AccountPoolLookup 
 const path = '/admin/account-pools'
 
 export const accountPoolsAPI = {
+  async viewers(id: number): Promise<PoolViewer[]> {
+    return (await apiClient.get<{ items: PoolViewer[] }>(`${path}/${id}/viewers`)).data.items
+  },
+  async grantView(id: number, userId: number, groupId: number | null): Promise<void> {
+    await apiClient.post(`${path}/${id}/viewers`, {
+      user_id: userId, scope: groupId === null ? 'pool' : 'group', group_id: groupId
+    })
+  },
+  async revokeView(id: number, grantId: number): Promise<void> {
+    await apiClient.delete(`${path}/${id}/viewers/${grantId}`)
+  },
   async list(signal?: AbortSignal): Promise<{ items: AccountPool[] }> {
     const { data } = await apiClient.get<{ items: AccountPool[] | null }>(path, { signal })
     return { items: (data.items ?? []).map(pool => ({ ...pool, account_ids: pool.account_ids ?? [] })) }

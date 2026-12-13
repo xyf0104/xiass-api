@@ -82,8 +82,9 @@ func TestSchedulerCacheSnapshotRoundTripOmitsRetiredOwnership(t *testing.T) {
 		Schedulable: true,
 		GroupIDs:    []int64{bucket.GroupID},
 		Extra: map[string]any{
-			"xiass_execution_node_id": "api2",
-			"unused_large_field":      "drop-me",
+			service.AccountPoolExtraKey: "7",
+			"xiass_execution_node_id":   "api2",
+			"unused_large_field":        "drop-me",
 		},
 	}
 
@@ -95,6 +96,7 @@ func TestSchedulerCacheSnapshotRoundTripOmitsRetiredOwnership(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hit)
 	require.Len(t, snapshot, 1)
+	require.Equal(t, "7", snapshot[0].Extra[service.AccountPoolExtraKey])
 	require.NotContains(t, snapshot[0].Extra, "xiass_execution_node_id")
 	require.NotContains(t, snapshot[0].Extra, "unused_large_field")
 

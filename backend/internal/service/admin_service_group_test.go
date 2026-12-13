@@ -849,6 +849,34 @@ func TestAdminService_UpdateGroup_RejectsNegativeVideoRateMultiplier(t *testing.
 	require.Nil(t, repo.updated)
 }
 
+type groupOrderPoolsStub struct{ AccountPoolRepository }
+
+func (groupOrderPoolsStub) ListAccountPools(context.Context) ([]AccountPool, error) {
+	return []AccountPool{
+		{ID: 7, AccountIDs: []int64{621, 888}},
+		{ID: 8, AccountIDs: []int64{777}},
+		{ID: 9},
+	}, nil
+}
+
+func TestAdminService_GroupCallOrderPools(t *testing.T) {
+	repo := &groupRepoStubForAdmin{
+		getByID:                   &Group{ID: 33, Platform: PlatformOpenAI, Status: StatusActive},
+		getAccountIDsByGroupIDsFn: func([]int64) ([]int64, error) { return []int64{621, 622}, nil },
+	}
+	svc := &adminServiceImpl{groupRepo: repo, accountRepo: groupOrderPoolsStub{}}
+	for _, invalid := range [][]int64{{-7, -7}, {-8}, {-9}, {-111}, {-7, 621}, {621, -7}, {-7, 888}, {-1 << 63}} {
+		_, err := svc.UpdateGroup(context.Background(), 33, &UpdateGroupInput{AccountCallOrder: invalid})
+		require.Error(t, err, "order %v", invalid)
+		require.Nil(t, repo.updated)
+	}
+	order := []int64{-7, 622}
+	g, err := svc.UpdateGroup(context.Background(), 33, &UpdateGroupInput{AccountCallOrder: order})
+	require.NoError(t, err)
+	require.Equal(t, order, repo.updated.AccountCallOrder)
+	require.Equal(t, order, apiKeyAuthGroupFromSnapshot(apiKeyAuthGroupSnapshotFromService(g)).AccountCallOrder)
+}
+
 func TestAdminService_GroupCallOrderSaveAndCache(t *testing.T) {
 	repo := &groupRepoStubForAdmin{getByID: &Group{ID: 33, Platform: PlatformOpenAI, Status: StatusActive}, getAccountIDsByGroupIDsFn: func(ids []int64) ([]int64, error) {
 		require.Equal(t, []int64{33}, ids)

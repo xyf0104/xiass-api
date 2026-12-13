@@ -35,7 +35,7 @@ const isStandaloneTeamMailboxPage = computed(() => route.name === 'TeamMailboxSh
 // routed content prevents a route change from recreating the video background,
 // particle canvas, sidebar, header, onboarding setup, and version checks.
 const APP_LAYOUT_ROUTE_NAMES = new Set([
-  'Dashboard', 'Keys', 'CodexHelperConnect', 'BatchImageGuide', 'Usage',
+  'Dashboard', 'Keys', 'CodexHelperConnect', 'BatchImageGuide', 'Usage', 'PoolStatus',
   'Redeem', 'Affiliate', 'UserPricing', 'Profile', 'Subscriptions',
   'PurchaseSubscription', 'OrderList', 'PaymentQRCode', 'CustomPage',
   // AdminOps owns a real fullscreen mode, so it deliberately keeps its

@@ -17,8 +17,34 @@ import (
 type accountPoolHandlerStub struct {
 	service.AdminService
 	service.AccountPoolService
+	service.AccountPoolViewerService
 	called  bool
 	proxyID *int64
+}
+
+func (s *accountPoolHandlerStub) GrantPoolView(_ context.Context, _, _ int64, _ *int64) error {
+	s.called = true
+	return nil
+}
+
+func TestAccountPoolViewerScopeMustBeExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"user_id":2}`, 400}, {`{"user_id":2,"scope":"group"}`, 400},
+		{`{"user_id":2,"scope":"pool","group_id":3}`, 400},
+		{`{"user_id":2,"scope":"group","group_id":0}`, 400},
+		{`{"user_id":2,"scope":"pool"}`, 200}, {`{"user_id":2,"scope":"group","group_id":3}`, 200},
+	} {
+		s := &accountPoolHandlerStub{}
+		r := gin.New()
+		r.POST("/:id/viewers", (&AccountHandler{adminService: s}).GrantPoolView)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/1/viewers", strings.NewReader(tc.body)))
+		require.Equal(t, tc.want, w.Code, tc.body)
+		require.Equal(t, tc.want == 200, s.called)
+	}
 }
 
 func (s *accountPoolHandlerStub) SetAccountPoolProxy(_ context.Context, _ int64, id *int64) (*service.AccountPool, error) {

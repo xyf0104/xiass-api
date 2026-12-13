@@ -23,6 +23,8 @@ func TestAccountPoolRoutesInheritAdminAuthentication(t *testing.T) {
 		{http.MethodPut, "/account-pools/1"}, {http.MethodDelete, "/account-pools/1"},
 		{http.MethodPost, "/account-pools/1/accounts"}, {http.MethodPut, "/account-pools/1/proxy"},
 		{http.MethodPut, "/account-pools/1/accounts/proxy"},
+		{http.MethodGet, "/account-pools/1/viewers"}, {http.MethodPost, "/account-pools/1/viewers"},
+		{http.MethodDelete, "/account-pools/1/viewers/1"},
 	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(route.method, "/api/v1/admin"+route.path, nil))

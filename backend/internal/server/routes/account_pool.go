@@ -14,4 +14,7 @@ func registerAccountPoolRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	pools.POST("/:id/accounts", h.Admin.Account.AssignAccountPool)
 	pools.PUT("/:id/proxy", h.Admin.Account.SetAccountPoolProxy)
 	pools.PUT("/:id/accounts/proxy", h.Admin.Account.SetAccountPoolMemberProxy)
+	pools.GET("/:id/viewers", h.Admin.Account.ListPoolViewers)
+	pools.POST("/:id/viewers", h.Admin.Account.GrantPoolView)
+	pools.DELETE("/:id/viewers/:grantID", h.Admin.Account.RevokePoolView)
 }

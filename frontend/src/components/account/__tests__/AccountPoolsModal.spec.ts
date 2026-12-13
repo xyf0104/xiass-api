@@ -14,6 +14,8 @@ vi.mock('@/api/admin/accountPools', () => ({
   accountPoolsAPI: { list, create, rename, delete: del, assign, setProxy, setMemberProxy }, getAccountPoolAccounts: getAccounts
 }))
 vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } }))
+vi.mock('@/api/admin/users', () => ({ list: vi.fn() }))
+vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: vi.fn() }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 const proxies = [

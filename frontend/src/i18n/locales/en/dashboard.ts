@@ -567,6 +567,12 @@ export default {
   },
 
   // Channel Status (user-facing read-only view)
+  poolStatus: {
+    available: '{count} / {total} available', account: 'Account', status: 'Status',
+    remaining: '{window} left', reset: 'Resets', updated: 'Quota updated', resetShort: 'Resets', updatedShort: 'Updated',
+    denied: 'No shared pools', empty: 'No accounts in this scope', failed: 'Could not load pool status',
+    states: { active: 'Available', quota: 'Quota pause', limited: 'Limited', paused: 'Paused', expired: 'Expired', disabled: 'Disabled', error: 'Error' }
+  },
   channelStatus: {
     title: 'Channel Status',
     description: 'Inspect channel availability, latency and recent status',

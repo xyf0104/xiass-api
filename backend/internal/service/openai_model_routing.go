@@ -16,7 +16,7 @@ type openAIModelRoutingPreference struct {
 	accountIDs   map[int64]struct{}
 	poolIDs      map[string]struct{}
 	accountRanks map[int64]int
-	groupRanks   map[int64]int
+	groupRanks   groupCallOrderRanks
 }
 
 func newOpenAIModelRoutingPreference(accountIDs, poolIDs []int64) openAIModelRoutingPreference {
@@ -43,20 +43,15 @@ func newOpenAIModelRoutingPreference(accountIDs, poolIDs []int64) openAIModelRou
 }
 
 func (p openAIModelRoutingPreference) configured() bool {
-	return len(p.accountIDs) > 0 || len(p.poolIDs) > 0 || len(p.groupRanks) > 0
+	return len(p.accountIDs) > 0 || len(p.poolIDs) > 0 || p.groupRanks.size() > 0
 }
 
 func (p openAIModelRoutingPreference) matches(account *Account) bool {
-	if account != nil {
-		if _, ok := p.groupRanks[account.ID]; ok {
-			return true
-		}
-	}
-	return p.matchesExplicit(account)
+	return p.groupRanks.rank(account) < p.groupRanks.size() || p.matchesExplicit(account)
 }
 
 func (p openAIModelRoutingPreference) matchesExplicit(account *Account) bool {
-	if account == nil || !p.configured() {
+	if account == nil || (len(p.accountIDs) == 0 && len(p.poolIDs) == 0) {
 		return false
 	}
 	if _, ok := p.accountIDs[account.ID]; ok {
@@ -136,17 +131,7 @@ func (s *OpenAIGatewayService) resolveOpenAIModelRoutingPreference(
 // Explicit model order precedes account-global priority. Legacy preferences
 // remain one tier; group/pool additions follow explicitly ordered accounts.
 func (p openAIModelRoutingPreference) tier(account *Account) int {
-	base := p.explicitTier(account)
-	if len(p.groupRanks) == 0 {
-		return base
-	}
-	rank := len(p.groupRanks)
-	if account != nil {
-		if r, ok := p.groupRanks[account.ID]; ok {
-			rank = r
-		}
-	}
-	return base*(len(p.groupRanks)+1) + rank
+	return p.explicitTier(account)*(p.groupRanks.size()+1) + p.groupRanks.rank(account)
 }
 
 func (p openAIModelRoutingPreference) explicitTier(account *Account) int {

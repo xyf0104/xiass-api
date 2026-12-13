@@ -1,7 +1,7 @@
 <template>
   <BaseDialog
     :show="show" title="号池管理" width="wide"
-    :close-on-escape="!busy && !confirmation" :show-close-button="!busy"
+    :close-on-escape="!busy && !confirmation && !viewersLocked" :show-close-button="!busy && !viewersLocked"
     @close="close"
   >
     <div class="min-w-0 space-y-4 text-sm text-gray-700 dark:text-gray-200" :aria-busy="loading || busy">
@@ -50,6 +50,9 @@
           />
         </div>
       </fieldset>
+
+      <PoolViewers v-if="show && currentPool" :key="currentPool.id" :pool="currentPool"
+        :disabled="busy || loading || !ready || !!confirmation" @locked="viewersLocked = $event" />
 
       <section v-if="currentPool" class="min-w-0 border-t border-gray-200 pt-3 dark:border-dark-700" aria-label="号池账号">
         <fieldset :disabled="locked" class="min-w-0 space-y-3">
@@ -101,7 +104,7 @@
     <template #footer>
       <div class="flex items-center justify-between gap-3">
         <span role="status" class="text-sm text-gray-500 dark:text-gray-400">{{ busy ? '正在保存…' : currentPool ? `${currentPool.account_count} 个成员` : '' }}</span>
-        <button type="button" class="btn btn-secondary" :disabled="busy || !!confirmation" @click="close">关闭</button>
+        <button type="button" class="btn btn-secondary" :disabled="busy || !!confirmation || viewersLocked" @click="close">关闭</button>
       </div>
     </template>
   </BaseDialog>
@@ -117,6 +120,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import PoolViewers from './PoolViewers.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { accountPoolsAPI, getAccountPoolAccounts, type AccountPool } from '@/api/admin/accountPools'
 import { formatProxyDisplayName } from '@/utils/proxyDisplay'
@@ -149,7 +153,8 @@ type Confirmation = { title: string; message: string; poolId: number } & (
 )
 const confirmation = ref<Confirmation | null>(null)
 const currentPool = computed(() => pools.value.find(pool => pool.id === poolId.value))
-const locked = computed(() => loading.value || busy.value || !ready.value || !!confirmation.value)
+const viewersLocked = ref(false)
+const locked = computed(() => loading.value || busy.value || !ready.value || !!confirmation.value || viewersLocked.value)
 const validName = computed(() => {
   const value = name.value.trim()
   return value.length > 0 && [...value].length <= 100 && [...value].every(character => {
@@ -346,12 +351,13 @@ function selectAll() {
 }
 
 function close() {
-  if (!busy.value && !confirmation.value) emit('close')
+  if (!busy.value && !confirmation.value && !viewersLocked.value) emit('close')
 }
 
 watch(poolId, () => { resetDraft(); notice.value = '' })
 watch([search, scope], () => { selected.value = new Set() })
 watch(() => props.show, show => {
+  viewersLocked.value = false
   generation++
   confirmation.value = null
   notice.value = ''

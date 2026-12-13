@@ -255,6 +255,7 @@ import {
 } from '@/utils/serviceRecovery'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
+import { usePoolStatusStore } from '@/stores/poolStatus'
 
 interface NavItem {
   path: string
@@ -302,6 +303,7 @@ const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
+const poolStatus = usePoolStatusStore()
 
 const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
@@ -794,6 +796,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/token-converter', label: t('nav.tokenConverter'), icon: TokenConverterIcon },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
+    { path: '/pool-status', label: t('nav.poolStatus'), icon: ServerIcon, featureFlag: () => poolStatus.scopes.length > 0 },
     { path: '/pricing', label: t('nav.modelPricing'), icon: PriceTagIcon, featureFlag: flagModelPricing },
     { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor },
     { path: '/purchase', label: t('nav.buySubscription'), icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
@@ -1100,7 +1103,12 @@ watch(isAdmin, (v) => {
   }
 }, { immediate: true })
 
+function recheckPoolScope() {
+  if (document.visibilityState === 'visible') void poolStatus.refresh()
+}
+
 onMounted(() => {
+  document.addEventListener('visibilitychange', recheckPoolScope)
   void refreshBatchImageAccess()
   // Restore sidebar scroll position after route change re-mounts the component
   if (appStore.sidebarScrollTop > 0 && sidebarNavRef.value) {
@@ -1113,6 +1121,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', recheckPoolScope)
   if (sidebarNavRef.value) {
     appStore.sidebarScrollTop = sidebarNavRef.value.scrollTop
   }

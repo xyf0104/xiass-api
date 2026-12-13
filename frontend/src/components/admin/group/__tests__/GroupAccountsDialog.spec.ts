@@ -1,10 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { VueDraggable } from 'vue-draggable-plus'
+import Select from '@/components/common/Select.vue'
 import type { Account, AdminGroup } from '@/types'
 import GroupAccountsDialog from '../GroupAccountsDialog.vue'
 
-const { listAccounts, getAccount, checkRisk, updateAccount, showError, showSuccess } = vi.hoisted(() => ({
+const { listPools, listAccounts, getAccount, checkRisk, updateAccount, showError, showSuccess } = vi.hoisted(() => ({
+  listPools: vi.fn(),
   listAccounts: vi.fn(),
   getAccount: vi.fn(),
   checkRisk: vi.fn(),
@@ -16,6 +18,7 @@ const { listAccounts, getAccount, checkRisk, updateAccount, showError, showSucce
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     groups: { update: updateGroup },
+    accountPools: { list: listPools },
     accounts: {
       list: listAccounts,
       getById: getAccount,
@@ -77,6 +80,7 @@ const { updateGroup } = vi.hoisted(() => ({ updateGroup: vi.fn() }))
 describe('GroupAccountsDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    listPools.mockResolvedValue({ items: [] })
     listAccounts.mockImplementation(async (_page: number, _size: number, filters?: { group?: string; search?: string }) => {
       if (filters?.group === '10') return page(members)
       if (filters?.search) return page(candidates.filter((item) => item.name.toLowerCase().includes(filters.search!.toLowerCase())))
@@ -146,6 +150,111 @@ describe('GroupAccountsDialog', () => {
     await flushPromises()
     expect(updateGroup).toHaveBeenCalledWith(10, { account_call_order: [3, 1, 2] })
     expect(updateAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('ranks a pool as one row, preserves fallback order and restores drag positions without rebinding', async () => {
+    const bound = [account(1, 'A', [10]), account(2, 'B', [10]), account(3, 'C', [10]), { ...account(4, 'D', [10]), schedulable: false }]
+    listPools.mockResolvedValue({ items: [{ id: 1, name: 'Plus', account_ids: [2, 4] }] })
+    listAccounts.mockImplementation(async (_page, _size, filters) => page(filters.account_pool ? [bound[1], bound[3]] : bound))
+    const wrapper = mountDialog()
+    await wrapper.setProps({ group: { ...group, account_call_order: [3, 2, 1, 4] } })
+    await flushPromises()
+    wrapper.getComponent(Select).vm.$emit('update:modelValue', 1)
+    await flushPromises()
+    const sortable = wrapper.getComponent(VueDraggable)
+    expect(sortable.props('modelValue')).toEqual([-1, 3, 1])
+    expect(sortable.findAll('tr')).toHaveLength(3)
+    expect(wrapper.get('[data-test="group-pool-1"]').text()).toContain('可调度 1 / 2')
+    expect(wrapper.find('[data-test="group-account-2"]').exists()).toBe(false)
+    await wrapper.get('[data-test="pool-toggle-1"]').trigger('click')
+    expect(wrapper.get('[data-test="group-pool-1"]').findAll('input')).toHaveLength(2)
+    await wrapper.get('[data-test="order--1-down"]').trigger('click')
+    expect(sortable.props('modelValue')).toEqual([3, -1, 1])
+    sortable.vm.$emit('update:modelValue', [-1, 3, 1])
+    await flushPromises()
+    expect(updateGroup).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="group-accounts-save"]').trigger('click')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(10, { account_call_order: [-1, 3, 1] })
+    expect(getAccount).not.toHaveBeenCalled()
+    expect(updateAccount).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true, group: { ...group, account_call_order: [-1, 3, 1] } })
+    await flushPromises()
+    expect(wrapper.getComponent(VueDraggable).props('modelValue')).toEqual([-1, 3, 1])
+    expect(wrapper.get('[data-test="group-accounts-save"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="pool-split-1"]').trigger('click')
+    expect(wrapper.getComponent(VueDraggable).props('modelValue')).toEqual([2, 4, 3, 1])
+    await wrapper.get('[data-test="group-accounts-save"]').trigger('click')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenLastCalledWith(10, { account_call_order: [2, 4, 3, 1] })
+    expect(updateAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('adds compatible members across pages only after confirmation, retaining their other groups', async () => {
+    listPools.mockResolvedValue({ items: [{ id: 8, name: 'Plus', account_ids: [2, 3, 4] }] })
+    listAccounts.mockImplementation(async (current, _size, filters) => {
+      if (!filters.account_pool) return page(members)
+      return current === 1 ? page([candidates[1]], 1, 2) : page([candidates[2], { ...account(4, 'Other'), platform: 'anthropic' }], 2, 2)
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+    wrapper.getComponent(Select).vm.$emit('update:modelValue', 8)
+    await flushPromises()
+    expect(listAccounts).toHaveBeenCalledWith(2, 100, expect.objectContaining({ account_pool: '8', platform: 'openai' }))
+    expect(wrapper.get('[data-test="group-pool-8"]').text()).toContain('待加入本组 +2')
+    expect(wrapper.getComponent(VueDraggable).props('modelValue')).toEqual([-8, 1])
+    expect(updateAccount).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="group-accounts-save"]').trigger('click')
+    await flushPromises()
+    expect(updateAccount).toHaveBeenCalledTimes(2)
+    expect(updateAccount).toHaveBeenCalledWith(2, { group_ids: [30, 10] })
+    expect(updateAccount).toHaveBeenCalledWith(3, { group_ids: [10] })
+    expect(updateGroup).toHaveBeenCalledWith(10, { account_call_order: [-8, 1] })
+    wrapper.unmount()
+  })
+
+  it('keeps a pool together during search and can remove members without changing the other rows', async () => {
+    listPools.mockResolvedValue({ items: [{ id: 7, name: 'Plus', account_ids: [2, 3] }] })
+    listAccounts.mockImplementation(async (_p, _s, filters) => page(filters.search ? [candidates[1]] : candidates))
+    const wrapper = mountDialog()
+    await wrapper.setProps({ group: { ...group, account_call_order: [-7, 1] } })
+    await flushPromises()
+    const search = wrapper.get('[data-test="group-accounts-search"]')
+    await search.setValue('Candidate A')
+    await search.trigger('keydown.enter')
+    await flushPromises()
+    expect(wrapper.getComponent(VueDraggable).props('disabled')).toBe(true)
+    await wrapper.get('[data-test="group-account-2"]').trigger('change')
+    await search.setValue('')
+    expect(wrapper.get('[data-test="group-pool-7"]').text()).toContain('可调度 1 / 1')
+    await wrapper.get('[data-test="pool-toggle-7"]').trigger('click')
+    await wrapper.get('[data-test="group-account-3"]').trigger('change')
+    expect(wrapper.getComponent(VueDraggable).props('modelValue')).toEqual([1])
+    await wrapper.get('[data-test="group-accounts-save"]').trigger('click')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(10, { account_call_order: [1] })
+    wrapper.unmount()
+  })
+
+  it('never overwrites saved pool order if the pool lookup fails', async () => {
+    listPools.mockRejectedValue(new Error('unavailable'))
+    const wrapper = mountDialog()
+    await wrapper.setProps({ group: { ...group, account_call_order: [-7, 1] } })
+    await flushPromises()
+    expect(showError).toHaveBeenCalled()
+    expect(wrapper.get('[data-test="group-accounts-save"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="group-accounts-search"]').attributes('disabled')).toBeDefined()
+    listPools.mockResolvedValue({ items: [{ id: 7, name: 'Plus', account_ids: [2, 3] }] })
+    listAccounts.mockResolvedValue(page(candidates))
+    await wrapper.get('[data-test="group-accounts-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(VueDraggable).props('modelValue')).toEqual([-7, 1])
+    expect(wrapper.get('[data-test="group-accounts-save"]').attributes('disabled')).toBeDefined()
+    expect(updateGroup).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
