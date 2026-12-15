@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -526,6 +527,7 @@ type codexModelMetadataOverride struct {
 	reasoningConflict       bool
 	inputModalitiesConflict bool
 	disableWebSockets       bool
+	audioInput              bool
 }
 
 func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescriptor {
@@ -650,11 +652,16 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 	}
 
 	var metadata json.RawMessage
-	switch openai.GPT62ModelID(modelID) {
-	case "gpt-6.2-sol":
+	var priorityOverride int
+	switch {
+	case openai.GPT63ModelID(modelID) == "gpt-6.3-astra":
+		metadata = openai.CodexGPT63AstraMetadata
+	case openai.GPT62ModelID(modelID) == "gpt-6.2-sol":
 		metadata = openai.CodexGPT62SolMetadata
-	case "gpt-6.2-astra":
+		priorityOverride = 2
+	case openai.GPT62ModelID(modelID) == "gpt-6.2-astra":
 		metadata = openai.CodexGPT62AstraMetadata
+		priorityOverride = 3
 	}
 	if len(metadata) > 0 {
 		if err := json.Unmarshal(metadata, &descriptor); err != nil {
@@ -662,6 +669,14 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 		descriptor.Slug = modelID
 		descriptor.officialMetadata = metadata
+		if priorityOverride > 0 {
+			descriptor.Priority = priorityOverride
+		}
+	}
+	if openai.IsGPT61TerraModelSpelling(modelID) {
+		descriptor.Priority = 4
+	} else if openai.IsGPT61SolModelSpelling(modelID) {
+		descriptor.Priority = 5
 	}
 	return descriptor
 }
@@ -780,7 +795,7 @@ func isOpenAICodexGPTModel(modelID string) bool {
 }
 
 func isOpenAICodexGPT63Astra(modelID string) bool {
-	return canonicalizeOpenAIModelAliasSpelling(modelID) == "gpt-6.3-astra"
+	return openai.GPT63ModelID(modelID) != ""
 }
 
 func isOpenAICodexReasoningGPTModel(modelID string) bool {
@@ -1120,6 +1135,16 @@ func buildCodexModelsManifestForAccounts(
 	return buildCodexModelsManifest(modelIDs, imageInputModels, searchToolModels, metadataModels, modelMetadata)
 }
 
+func codexAudioInputModalities(modalities []string, supported bool) []string {
+	if !supported {
+		return slices.DeleteFunc(modalities, func(modality string) bool { return modality == "audio" })
+	}
+	if !slices.Contains(modalities, "audio") {
+		return append(modalities, "audio")
+	}
+	return modalities
+}
+
 func buildCodexModelsManifest(
 	modelIDs []string,
 	imageInputModels map[string]bool,
@@ -1156,6 +1181,7 @@ func buildCodexModelsManifest(
 			// a stale official Astra snapshot cannot downgrade the catalog.
 			descriptor.InputModalities = []string{"text", "image"}
 		}
+		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, modelMetadata[modelID].audioInput)
 		if metadataModelID != modelID {
 			descriptor.DisplayName = modelID
 			descriptor.Description = configuredCodexCustomDescription
@@ -2258,6 +2284,7 @@ func CodexModelsManifestETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
+	"gpt-6.3-astra": {},
 	"gpt-6.2-sol":   {},
 	"gpt-6.2-astra": {},
 	"gpt-6.1-sol":   {},
@@ -2301,6 +2328,9 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 			target = normalized
 		} else {
 			target = strings.TrimSpace(target)
+		}
+		if base := openai.GPT63ModelID(target); base != "" {
+			target = base
 		}
 		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[target]; !targeted {
 			continue
@@ -2395,7 +2425,15 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 		metadataModels[id] = capabilityModel
 		capabilities := accountCodexToolCapabilities(account, capabilityModel)
 		applyCodexToolCapabilities(capabilities, entry, true)
-		modelMetadata[id] = codexModelMetadataOverride{UpstreamModelMetadata: UpstreamModelMetadata{
+		var modalities []string
+		_ = json.Unmarshal(entry["input_modalities"], &modalities)
+		modalities = normalizeCodexInputModalities(modalities)
+		if len(modalities) == 0 && account != nil {
+			if synced, ok := account.GetUpstreamModelMetadata(capabilityModel); ok {
+				modalities = synced.InputModalities
+			}
+		}
+		modelMetadata[id] = codexModelMetadataOverride{audioInput: accountCodexModelSupportsAudioInput(account, capabilityModel, modalities), UpstreamModelMetadata: UpstreamModelMetadata{
 			CodexToolCapabilities: capabilities,
 		}}
 	}
@@ -2682,7 +2720,16 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			continue
 		}
 
+		capabilityModel := slug
+		if account != nil {
+			capabilityModel = account.GetMappedModel(slug)
+		}
 		descriptor := newConfiguredCodexModelDescriptor(slug)
+		astra := openai.GPT63ModelID(capabilityModel) != ""
+		if capabilityModel != slug && (astra || openai.GPT63ModelID(slug) != "") {
+			descriptor.ModelMessages.InstructionsTemplate = openai.CodexBaseInstructionsForModel(capabilityModel)
+		}
+		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, false)
 		descriptor.SupportsSearchTool = shouldForwardOpenAIResponsesViaRawChatCompletions(account)
 		if accountCodexModelSupportsImageInput(account, slug) {
 			descriptor.InputModalities = []string{"text", "image"}
@@ -2703,13 +2750,18 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			return nil, fmt.Errorf("filter default service tiers for model %q: %w", slug, err)
 		}
 
-		capabilityModel := slug
-		if account != nil {
-			capabilityModel = account.GetMappedModel(slug)
-		}
+		var declaredModalities []string
+		_ = json.Unmarshal(model["input_modalities"], &declaredModalities)
+		declaredModalities = normalizeCodexInputModalities(declaredModalities)
+
 		capabilities := accountCodexToolCapabilities(account, capabilityModel)
 		modelChanged := applyCodexToolCapabilities(model, capabilities, false)
 		if completeDescriptor {
+			if astra {
+				if err := clearLegacyAstraTemplate(model); err != nil {
+					return nil, fmt.Errorf("更新 %q 的旧版提示词失败: %w", slug, err)
+				}
+			}
 			merged, err := mergeMissingCodexModelFields(model, defaults)
 			if err != nil {
 				return nil, fmt.Errorf("complete model %q: %w", slug, err)
@@ -2717,7 +2769,17 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 			modelChanged = merged || modelChanged
 		}
 		if forceOfficialImage {
-			modalities, err := json.Marshal([]string{"text", "image"})
+			audioModalities := declaredModalities
+			if len(audioModalities) == 0 && account != nil {
+				if synced, ok := account.GetUpstreamModelMetadata(capabilityModel); ok {
+					audioModalities = synced.InputModalities
+				}
+			}
+			officialModalities := codexAudioInputModalities(
+				[]string{"text", "image"},
+				account != nil && accountCodexModelSupportsAudioInput(account, capabilityModel, audioModalities),
+			)
+			modalities, err := json.Marshal(officialModalities)
 			if err != nil {
 				return nil, fmt.Errorf("encode input modalities for model %q: %w", slug, err)
 			}
@@ -2783,6 +2845,28 @@ func removeUnverifiedAPIKeyCodexServiceTierDefaults(current, defaults map[string
 		return err
 	}
 	defaults["service_tiers"] = encoded
+	return nil
+}
+
+// 只移除空模板或与旧默认值完全一致的模板，交给清单补全逻辑填入官方内容。
+func clearLegacyAstraTemplate(model map[string]json.RawMessage) error {
+	var messages map[string]json.RawMessage
+	if json.Unmarshal(model["model_messages"], &messages) != nil || messages == nil {
+		return nil
+	}
+	var template string
+	if json.Unmarshal(messages["instructions_template"], &template) != nil {
+		return nil
+	}
+	if template != "" && template != openai.CodexBaseInstructionsForModel("gpt-5.5") {
+		return nil
+	}
+	delete(messages, "instructions_template")
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		return err
+	}
+	model["model_messages"] = encoded
 	return nil
 }
 

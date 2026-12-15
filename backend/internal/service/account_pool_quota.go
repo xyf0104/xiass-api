@@ -105,7 +105,11 @@ func (p *PoolQuotaRefresher) refreshOne(ctx context.Context, id int64) string {
 		p.recent.SetDefault(key, "recent")
 		return "updated", nil
 	})
-	return result.(string)
+	status, ok := result.(string)
+	if !ok {
+		return "failed"
+	}
+	return status
 }
 
 func (s *UserService) RefreshPoolViewMembers(ctx context.Context, userID, scopeID int64, settings OpsOpenAIAccountQuotaAutoPauseSettings, p *PoolQuotaRefresher) ([]PoolViewMember, error) {

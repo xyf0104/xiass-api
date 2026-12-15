@@ -21,10 +21,10 @@ func (q *autoResetHandlerQuota) GetAutoResetConfig(context.Context, int64) (serv
 	q.reads++
 	return service.OpenAIAutoResetConfig{Threshold5h: 1, Threshold7d: 1}, nil
 }
-func (q *autoResetHandlerQuota) SetAutoResetConfig(_ context.Context, _ int64, enabled bool, fiveHour, sevenDay float64) (service.OpenAIAutoResetConfig, error) {
+func (q *autoResetHandlerQuota) SetAutoResetConfig(_ context.Context, _ int64, config service.OpenAIAutoResetConfig) (service.OpenAIAutoResetConfig, error) {
 	q.writes++
-	q.enabled = enabled
-	return service.OpenAIAutoResetConfig{Enabled: enabled, Threshold5h: fiveHour, Threshold7d: sevenDay}, nil
+	q.enabled = config.Enabled
+	return config, nil
 }
 
 func TestOpenAIAutoResetConfigHandlerRequiresExplicitSettings(t *testing.T) {

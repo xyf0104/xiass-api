@@ -10,6 +10,30 @@ const off = { enabled: false, threshold_5h: 1, threshold_7d: 1, revision: '' }
 describe('OpenAIAutoResetSettings', () => {
   beforeEach(() => { getConfig.mockReset().mockResolvedValue(off); setConfig.mockReset() })
 
+  it('keeps older accounts on both triggers and validates a single active trigger', async () => {
+    getConfig.mockResolvedValue({ ...off, enabled: true })
+    setConfig.mockResolvedValue({ ...off, enabled: true, disabled_5h: true })
+    const wrapper = mount(OpenAIAutoResetSettings, { props: { accountId: 42 } })
+    await flushPromises()
+    const five = wrapper.get('[data-testid="auto-reset-5h-condition"]')
+    const seven = wrapper.get('[data-testid="auto-reset-7d-condition"]')
+    expect((five.element as HTMLInputElement).checked).toBe(true)
+    expect((seven.element as HTMLInputElement).checked).toBe(true)
+    await five.setValue(false)
+    await seven.setValue(false)
+    await wrapper.get('[data-testid="auto-reset-save"]').trigger('click')
+    expect(setConfig).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toContain('conditionRequired')
+    await seven.setValue(true)
+    await wrapper.get('[data-testid="auto-reset-save"]').trigger('click')
+    await flushPromises()
+    expect(setConfig).toHaveBeenCalledExactlyOnceWith(42, {
+      enabled: true, disabled_5h: true, disabled_7d: false, threshold_5h: 1, threshold_7d: 1
+    })
+    expect(wrapper.get('[data-testid="auto-reset-5h"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
   it('loads OFF and never enables from merely opening an account', async () => {
     const wrapper = mount(OpenAIAutoResetSettings, { props: { accountId: 42 } })
     expect(wrapper.get('[data-testid="auto-reset-enabled"]').attributes('disabled')).toBeDefined()
@@ -30,7 +54,7 @@ describe('OpenAIAutoResetSettings', () => {
     await wrapper.get('[data-testid="auto-reset-7d"]').setValue('95')
     await wrapper.get('[data-testid="auto-reset-save"]').trigger('click')
     await flushPromises()
-    expect(setConfig).toHaveBeenCalledExactlyOnceWith(42, { enabled: true, threshold_5h: .9, threshold_7d: .95 })
+    expect(setConfig).toHaveBeenCalledExactlyOnceWith(42, { enabled: true, threshold_5h: .9, threshold_7d: .95, disabled_5h: false, disabled_7d: false })
     wrapper.unmount()
   })
 
@@ -42,7 +66,7 @@ describe('OpenAIAutoResetSettings', () => {
     await wrapper.get('[data-testid="auto-reset-enabled"]').setValue(false)
     await wrapper.get('[data-testid="auto-reset-save"]').trigger('click')
     await flushPromises()
-    expect(setConfig).toHaveBeenCalledWith(42, { enabled: false, threshold_5h: 1, threshold_7d: 1 })
+    expect(setConfig).toHaveBeenCalledWith(42, { enabled: false, threshold_5h: 1, threshold_7d: 1, disabled_5h: false, disabled_7d: false })
     expect(wrapper.text()).toContain('admin.accounts.autoResetCredit.pending')
     wrapper.unmount()
   })
@@ -91,7 +115,7 @@ describe('OpenAIAutoResetSettings', () => {
     await wrapper.get('[data-testid="auto-reset-enabled"]').setValue(false)
     await wrapper.get('[data-testid="auto-reset-save"]').trigger('click')
     await flushPromises()
-    expect(setConfig).toHaveBeenCalledExactlyOnceWith(42, { enabled: false, threshold_5h: .9, threshold_7d: .95 })
+    expect(setConfig).toHaveBeenCalledExactlyOnceWith(42, { enabled: false, threshold_5h: .9, threshold_7d: .95, disabled_5h: false, disabled_7d: false })
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     wrapper.unmount()
   })

@@ -1285,6 +1285,7 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 		return nil
 	}
 	keys := []string{
+		"base_url",
 		"model_mapping",
 		"compact_model_mapping",
 		"api_key",
@@ -1346,6 +1347,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_ws_force_http",
 		"openai_responses_mode",
 		"openai_responses_supported",
+		service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey,
 		"openai_passthrough",
 		"openai_oauth_passthrough",
 		"codex_fingerprint_mode",

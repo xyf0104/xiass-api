@@ -2091,6 +2091,54 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
+      <div
+        v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label
+              id="edit-openai-ignore-default-service-tier-downgrade-label"
+              class="input-label mb-0"
+            >
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+            role="switch"
+            aria-labelledby="edit-openai-ignore-default-service-tier-downgrade-label"
+            :disabled="!isCustomOpenAIBaseUrl(editBaseUrl)"
+            :aria-checked="ignoreDefaultTierDowngrade"
+            @click="openAIIgnoreDefaultServiceTierDowngradeEnabled = !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+              ignoreDefaultTierDowngrade ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                ignoreDefaultTierDowngrade ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(editBaseUrl) && !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >
+          {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}
+        </p>
+      </div>
+
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -2857,6 +2905,7 @@
 </template>
 
 <script setup lang="ts">
+import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY, isCustomOpenAIBaseUrl } from '@/components/account/openaiServiceTierBilling'
 import OpenAIAutoResetSettings from './OpenAIAutoResetSettings.vue'
 import { ref, reactive, computed, nextTick, watch, onBeforeUnmount, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -3326,6 +3375,13 @@ const openaiPassthroughEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
+watch(editBaseUrl, () => {
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
+}, { flush: 'sync' })
+const ignoreDefaultTierDowngrade = computed<boolean>(() =>
+  isCustomOpenAIBaseUrl(editBaseUrl.value) && openAIIgnoreDefaultServiceTierDowngradeEnabled.value
+)
 const openAICreditsEnabled = ref(false)
 // OpenAI 订阅档位（Plus/Pro/Free）手动覆盖值,存于 credentials.plan_type;'' 表示清空/自动识别
 const editPlanType = ref<string>('')
@@ -4110,6 +4166,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     editBaseUrl.value = isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
       ? editAdaptiveBaseUrls.value.chat_completions
       : (credentials.base_url as string) || platformDefaultUrl
+    openAIIgnoreDefaultServiceTierDowngradeEnabled.value = newAccount.platform === 'openai' &&
+      newAccount.extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true && isCustomOpenAIBaseUrl(editBaseUrl.value)
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -5269,6 +5327,11 @@ const handleSubmit = async () => {
         delete newExtra.openai_long_context_billing_enabled
       } else {
         newExtra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
+      }
+      if (props.account.type === 'apikey' && (ignoreDefaultTierDowngrade.value || props.account.extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true)) {
+        newExtra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = ignoreDefaultTierDowngrade.value
+      } else {
+        delete newExtra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
       }
       if (props.account.type === 'oauth') {
         newExtra.codex_credits_enabled = openAICreditsEnabled.value

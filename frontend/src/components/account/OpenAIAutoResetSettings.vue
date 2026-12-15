@@ -6,14 +6,26 @@
     </label>
     <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.autoResetCredit.consent') }}</p>
     <div v-if="enabled" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <label class="min-w-0 text-sm text-gray-700 dark:text-gray-200">
-        {{ t('admin.accounts.autoResetCredit.threshold5h') }}
-        <input v-model.number="fiveHour" type="number" min="0.1" max="100" step="0.1" class="input mt-1 w-full" :disabled="busy" data-testid="auto-reset-5h" />
-      </label>
-      <label class="min-w-0 text-sm text-gray-700 dark:text-gray-200">
-        {{ t('admin.accounts.autoResetCredit.threshold7d') }}
-        <input v-model.number="sevenDay" type="number" min="0.1" max="100" step="0.1" class="input mt-1 w-full" :disabled="busy" data-testid="auto-reset-7d" />
-      </label>
+      <div class="min-w-0 text-sm text-gray-700 dark:text-gray-200">
+        <label class="flex min-h-9 items-center gap-2">
+          <input v-model="fiveHourEnabled" type="checkbox" :disabled="busy" class="rounded border-gray-300 text-primary-600" data-testid="auto-reset-5h-condition" />
+          {{ t('admin.accounts.autoResetCredit.condition5h') }}
+        </label>
+        <label>
+          {{ t('admin.accounts.autoResetCredit.threshold5h') }}
+          <input v-model.number="fiveHour" type="number" min="0.1" max="100" step="0.1" class="input mt-1 w-full" :disabled="busy || !fiveHourEnabled" data-testid="auto-reset-5h" />
+        </label>
+      </div>
+      <div class="min-w-0 text-sm text-gray-700 dark:text-gray-200">
+        <label class="flex min-h-9 items-center gap-2">
+          <input v-model="sevenDayEnabled" type="checkbox" :disabled="busy" class="rounded border-gray-300 text-primary-600" data-testid="auto-reset-7d-condition" />
+          {{ t('admin.accounts.autoResetCredit.condition7d') }}
+        </label>
+        <label>
+          {{ t('admin.accounts.autoResetCredit.threshold7d') }}
+          <input v-model.number="sevenDay" type="number" min="0.1" max="100" step="0.1" class="input mt-1 w-full" :disabled="busy || !sevenDayEnabled" data-testid="auto-reset-7d" />
+        </label>
+      </div>
     </div>
     <p v-if="pending" role="status" class="text-sm text-amber-700 dark:text-amber-300">{{ t('admin.accounts.autoResetCredit.pending') }}</p>
     <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
@@ -32,7 +44,9 @@ const props = defineProps<{ accountId: number }>()
 const { t } = useI18n()
 const enabled = ref(false)
 const fiveHour = ref(100)
+const fiveHourEnabled = ref(true)
 const sevenDay = ref(100)
+const sevenDayEnabled = ref(true)
 const pending = ref(false)
 const ready = ref(false)
 const busy = ref(false)
@@ -44,7 +58,9 @@ let savedThresholds = { threshold_5h: 1, threshold_7d: 1 }
 function apply(config: OpenAIAutoResetConfig) {
   enabled.value = config.enabled === true
   fiveHour.value = config.threshold_5h * 100
+  fiveHourEnabled.value = config.disabled_5h !== true
   sevenDay.value = config.threshold_7d * 100
+  sevenDayEnabled.value = config.disabled_7d !== true
   pending.value = config.pending === true
   savedThresholds = { threshold_5h: config.threshold_5h, threshold_7d: config.threshold_7d }
 }
@@ -73,7 +89,13 @@ async function save() {
   if (!ready.value || busy.value) return
   error.value = ''
   saved.value = false
-  if (enabled.value && [fiveHour.value, sevenDay.value].some(v => !Number.isFinite(v) || v < 0.1 || v > 100)) {
+  if (enabled.value && !fiveHourEnabled.value && !sevenDayEnabled.value) {
+    error.value = t('admin.accounts.autoResetCredit.conditionRequired')
+    return
+  }
+  const five = fiveHourEnabled.value ? fiveHour.value : savedThresholds.threshold_5h * 100
+  const seven = sevenDayEnabled.value ? sevenDay.value : savedThresholds.threshold_7d * 100
+  if (enabled.value && [five, seven].some(v => !Number.isFinite(v) || v < 0.1 || v > 100)) {
     error.value = t('admin.accounts.autoResetCredit.invalidThreshold')
     return
   }
@@ -81,9 +103,14 @@ async function save() {
   busy.value = true
   try {
     const thresholds = enabled.value
-      ? { threshold_5h: fiveHour.value / 100, threshold_7d: sevenDay.value / 100 }
+      ? { threshold_5h: five / 100, threshold_7d: seven / 100 }
       : savedThresholds
-    const config = await setOpenAIAutoReset(props.accountId, { enabled: enabled.value, ...thresholds })
+    const config = await setOpenAIAutoReset(props.accountId, {
+      enabled: enabled.value,
+      ...thresholds,
+      disabled_5h: !fiveHourEnabled.value,
+      disabled_7d: !sevenDayEnabled.value
+    })
     if (request !== generation) return
     apply(config)
     saved.value = true

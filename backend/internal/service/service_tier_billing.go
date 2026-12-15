@@ -55,7 +55,7 @@ func serviceTierCostRank(tier string) (rank int, known bool) {
 // Codex credentials when that private endpoint emits its non-authoritative
 // default tier. Explicit lower tiers remain authoritative.
 func ResolveOpenAIServiceTierBilling(account *Account, requested, observed string) ServiceTierBillingResolution {
-	if account != nil && account.IsOpenAIOAuthLike() && normalizeBillingServiceTier(observed) == "default" {
+	if account != nil && account.IgnoresOpenAIDefaultServiceTierDowngrade() && normalizeBillingServiceTier(observed) == "default" {
 		return ServiceTierBillingResolution{
 			Requested: normalizeBillingServiceTier(requested),
 			Observed:  normalizeBillingServiceTier(observed),

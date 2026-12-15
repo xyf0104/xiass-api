@@ -77,7 +77,7 @@ func (h *OpenAIOAuthHandler) MailboxRegistration(c *gin.Context) {
 		payload := gin.H{"email": email, "confirmed": true}
 		if code != "" {
 			mac := hmac.New(sha256.New, []byte(strings.TrimSpace(os.Getenv("TEAM_CHILD_AUTOMATION_TOKEN"))))
-			mac.Write([]byte(email + ":" + code))
+			_, _ = mac.Write([]byte(email + ":" + code))
 			payload["previous_digest"] = hex.EncodeToString(mac.Sum(nil))
 		}
 		h.teamChildMemberAutomationRequest(c, http.MethodPost, path, payload)

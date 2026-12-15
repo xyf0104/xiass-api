@@ -81,7 +81,7 @@ func AnthropicToResponsesWithOptions(req *AnthropicRequest, options AnthropicToR
 
 	// An explicit thinking disable takes precedence over output_config.effort.
 	effort := anthropicReasoningEffort(req)
-	if (openai.GPT62ModelID(req.Model) != "" || openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) && req.OutputConfig != nil && req.OutputConfig.Effort == "max" && effort != "none" {
+	if (openai.GPT63ModelID(req.Model) != "" || openai.GPT62ModelID(req.Model) != "" || openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) && req.OutputConfig != nil && req.OutputConfig.Effort == "max" && effort != "none" {
 		effort = "max"
 	}
 	out.Reasoning = &ResponsesReasoning{Effort: effort}
@@ -512,7 +512,7 @@ func boolPtr(v bool) *bool {
 // "Unsupported parameter: temperature" if these fields are present.
 func isReasoningModel(model string) bool {
 	major, ok := openAIModelGeneration(model)
-	return ok && major >= 5
+	return (ok && major >= 5) || openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != ""
 }
 
 func openAIModelGeneration(model string) (int, bool) {

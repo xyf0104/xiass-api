@@ -726,6 +726,11 @@ export default {
           '默认关闭：/responses 上的 namespace 工具声明原样转发，这正是 ChatGPT Codex 后端期望的形态。仅当该 OAuth 账号指向不认识 namespace 的兼容上游时才开启——摊平会把工具改名为 namespace__tool，使按 functions.<命名空间>.<工具> 寻址的模型（如 gpt-5.6 多智能体）无法调用。压缩（compact）请求不受该开关影响，始终摊平。',
         longContextBilling: 'API 长上下文计费',
         longContextBillingDesc: '默认关闭。仅当该账号的上游会按模型阈值收取 OpenAI API 长上下文费率时开启。',
+        ignoreDefaultServiceTierDowngrade: '忽略上游 default 档位降级',
+        ignoreDefaultServiceTierDowngradeDesc:
+          '默认关闭。仅对自定义地址生效。若 Codex 中转始终回显 service_tier=default，开启后按出站 Fast / Ultrafast 档位计费。仍接受显式 flex 降级，不会升档。直连 OpenAI 官方 API 时始终按实际档位结算。',
+        ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
+          '检测到自定义 Base URL：如果该上游后端为第三方或自建 Codex 账号池，建议开启此开关，避免 Fast / Ultrafast 请求被降级按 Standard 计费。',
         codexCreditsEnabled: '允许使用官方 Credit 额度',
         codexCreditsEnabledDesc: '默认关闭。仅当官方明确返回普通 Credit 额度时，允许该 OAuth 账号在普通额度耗尽后继续调度；重置卡独立计算。',
         responsesWebsocketsV2: 'Responses WebSocket v2',
@@ -962,6 +967,9 @@ export default {
 	  autoPause7dThreshold: '7d 用量阈值(%)',
 	  autoPauseThresholdHint: '留空或填 0 表示使用全局默认阈值（在运维设置中配置）；填具体值则覆盖全局默认。达到阈值后仅在调度时跳过账号，不修改 schedulable。',
     autoResetCredit: {
+      condition5h: '5h 触发',
+      condition7d: '7d 触发',
+      conditionRequired: '请至少选择一个自动用卡触发条件。',
       title: '自动使用 OpenAI 重置卡',
       consent: '默认关闭。开启后可自动消耗已有重置卡，不购买新卡。关闭仅阻止新兑换，已发出的兑换仍会等待结果。',
       threshold5h: '5h 用量阈值 (%)',

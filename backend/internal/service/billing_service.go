@@ -653,6 +653,8 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputThreshold:  272_000, LongContextInputMultiplier: 2, LongContextOutputMultiplier: 1.5,
 	}, 2)
 
+	s.fallbackPrices["gpt-6.3-astra"] = cloneBillingModelPricing(s.fallbackPrices["gpt-6.2-astra"])
+
 	s.fallbackPrices["gpt-5.4-mini"] = &ModelPricing{
 		InputPricePerToken:     7.5e-7,
 		OutputPricePerToken:    4.5e-6,
@@ -1186,7 +1188,7 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	// OpenAI（GPT-5 / Codex 族）：仅匹配已知型号，避免未知 OpenAI 型号误计价。
 	if normalized := normalizeKnownOpenAICodexModel(modelLower); normalized != "" {
 		switch normalized {
-		case "gpt-6.2-sol", "gpt-6.2-astra":
+		case "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra":
 			return s.fallbackPrices[normalized]
 		case "gpt-6.1-sol":
 			return s.fallbackPrices["gpt-6.1-sol"]
@@ -1295,7 +1297,7 @@ func (s *BillingService) HasIdentifiedTokenPricing(model string) bool {
 	if model == "" {
 		return false
 	}
-	if isCarbonPricingModel(model) || openai.GPT62ModelID(model) != "" || normalizeModelNameForPricing(model) == "gemini-4-hydrogen" {
+	if isCarbonPricingModel(model) || (openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != "") || normalizeModelNameForPricing(model) == "gemini-4-hydrogen" {
 		return true
 	}
 	if s.pricingService != nil {
@@ -1343,7 +1345,7 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 				OutputPricePerToken:                litellmPricing.OutputCostPerToken,
 				OutputPricePerTokenPriority:        litellmPricing.OutputCostPerTokenPriority,
 				CacheCreationPricePerToken:         litellmPricing.CacheCreationInputTokenCost,
-				CacheCreationPriceExplicit:         openai.GPT62ModelID(model) != "" && litellmPricing.CacheCreationInputTokenCostExplicit,
+				CacheCreationPriceExplicit:         (openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
 				CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
 				CacheReadPricePerToken:             litellmPricing.CacheReadInputTokenCost,
 				CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
@@ -2001,7 +2003,8 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 	normalized := normalizeKnownOpenAICodexModel(model)
 
 	isGPT62 := openai.GPT62ModelID(normalized) != ""
-	isGPT56 := isOpenAIGPT56Model(normalized) || openai.IsGPT61SolModelSpelling(normalized) || isGPT62
+	isGPT63 := openai.GPT63ModelID(normalized) != ""
+	isGPT56 := isOpenAIGPT56Model(normalized) || isGPT63 || openai.IsGPT61SolModelSpelling(normalized) || isGPT62
 	usesCacheWritePremium := isGPT56 || normalized == "gpt-6-sol" || normalized == "gpt-6-luna" || normalized == "gpt-6-astra"
 	needs12hPrice := usesCacheWritePremium && pricing.CacheCreation12hPricePerToken == nil && (forceDeepSeekRates || !pricing.CacheCreationPriceExplicit)
 	modelLower := strings.ToLower(strings.TrimSpace(model))
@@ -2018,18 +2021,18 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 	if !isGPT56 {
 		needsLongContextPolicy = false
 	}
-	if !isGPT62 && !needs12hPrice && !needsCacheCreationPolicy && !needsLongContextPolicy && !needsMaxReasoningEffortMultiplier && !needsGrok47InclusiveThreshold {
+	if !isGPT62 && !isGPT63 && !needs12hPrice && !needsCacheCreationPolicy && !needsLongContextPolicy && !needsMaxReasoningEffortMultiplier && !needsGrok47InclusiveThreshold {
 		return pricing
 	}
 	cloned := *pricing
 	if isGPT62 {
 		cloned.UltrafastMultiplier = openAIUltrafastMultiplier(normalized, pricingAt)
-		if forceDeepSeekRates {
-			cloned.InputPricePerTokenPriority = cloned.InputPricePerToken * 2
-			cloned.OutputPricePerTokenPriority = cloned.OutputPricePerToken * 2
-			cloned.CacheReadPricePerTokenPriority = cloned.CacheReadPricePerToken * 2
-			cloned.CacheCreationPricePerTokenPriority = cloned.CacheCreationPricePerToken * 2
-		}
+	}
+	if (isGPT62 || isGPT63) && forceDeepSeekRates {
+		cloned.InputPricePerTokenPriority = cloned.InputPricePerToken * 2
+		cloned.OutputPricePerTokenPriority = cloned.OutputPricePerToken * 2
+		cloned.CacheReadPricePerTokenPriority = cloned.CacheReadPricePerToken * 2
+		cloned.CacheCreationPricePerTokenPriority = cloned.CacheCreationPricePerToken * 2
 	}
 	if needsGrok47InclusiveThreshold {
 		cloned.LongContextThresholdInclusive = true

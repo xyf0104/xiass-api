@@ -27,5 +27,5 @@ func openAISubscriptionLongContextExempt(account *Account, result *OpenAIForward
 	if model == "" {
 		model = result.Model
 	}
-	return openai.GPT62ModelID(model) != ""
+	return openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != ""
 }

@@ -1756,7 +1756,7 @@ func normalizeOpenAIResponsesReasoningModeForAccount(account *Account, body []by
 		if compact {
 			model = resolveOpenAICompactForwardModel(account, model)
 		}
-		if openai.GPT62ModelID(normalizeOpenAIModelForUpstream(account, model)) != "" {
+		if resolved := normalizeOpenAIModelForUpstream(account, model); openai.GPT62ModelID(resolved) != "" || openai.GPT63ModelID(resolved) != "" {
 			return body, false, nil
 		}
 	}
@@ -1790,9 +1790,19 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 	return ""
 }
 
-// This port only changes GPT-6.2. Other models retain XIASS's existing sampling policy.
+func normalizeGPT63ResponsesRequest(body []byte, model string) ([]byte, error) {
+	if openai.GPT63ModelID(model) == "" {
+		return body, nil
+	}
+	if err := validateGPT61RawEffort(body, model); err != nil {
+		return body, err
+	}
+	normalized, _, err := normalizeGPT6ResponsesSampling(body, model)
+	return normalized, err
+}
+
 func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, error) {
-	if openai.GPT62ModelID(model) == "" {
+	if openai.GPT62ModelID(model) == "" && openai.GPT63ModelID(model) == "" {
 		return body, false, nil
 	}
 	out := body
@@ -1804,7 +1814,7 @@ func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, er
 		var err error
 		out, err = sjson.DeleteBytes(out, key)
 		if err != nil {
-			return body, false, fmt.Errorf("remove GPT-6.2 sampling parameter %s: %w", key, err)
+			return body, false, fmt.Errorf("remove GPT-6 sampling parameter %s: %w", key, err)
 		}
 		changed = true
 	}
@@ -1817,7 +1827,7 @@ func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, er
 			var err error
 			out, err = sjson.DeleteBytes(out, fmt.Sprintf("include.%d", i))
 			if err != nil {
-				return body, false, fmt.Errorf("remove GPT-6.2 logprobs include: %w", err)
+				return body, false, fmt.Errorf("remove GPT-6 logprobs include: %w", err)
 			}
 			changed = true
 		}
@@ -1919,6 +1929,32 @@ func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlocked
 		"error": gin.H{
 			"type":    "permission_error",
 			"message": err.Message,
+		},
+	})
+}
+
+// writeOpenAIReasoningEffortPolicyDeniedResponse writes a 403 JSON response
+// (or a Responses SSE failure event when compact/slot-wait keepalive already
+// committed HTTP 200 text/event-stream headers) for a request denied by the
+// group reasoning effort policy.
+func writeOpenAIReasoningEffortPolicyDeniedResponse(c *gin.Context, err error) {
+	if c == nil || err == nil {
+		return
+	}
+	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	MarkResponseCommitted(c)
+	if StopOpenAICompactSSEKeepaliveCommitted(c) ||
+		(c.Writer != nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")) {
+		writeOpenAICompactSSEFailureMessage(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
+	if c.Writer == nil {
+		return
+	}
+	c.JSON(http.StatusForbidden, gin.H{
+		"error": gin.H{
+			"type":    "permission_error",
+			"message": err.Error(),
 		},
 	})
 }
@@ -2327,29 +2363,28 @@ func normalizeOpenAIReasoningEffort(raw string) string {
 }
 
 func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), "max") && supportsOpenAIReasoningEffortMax(model) {
+	if strings.EqualFold(strings.TrimSpace(raw), "max") && !usesLegacyOpenAIMaxEffort(model) {
 		return "max"
 	}
 	return normalizeOpenAIReasoningEffort(raw)
 }
 
-// supportsOpenAIReasoningEffortMax reports model families whose upstream scale
-// has a distinct max level. Other models keep the legacy max -> xhigh behavior.
-func supportsOpenAIReasoningEffortMax(model string) bool {
-	if isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model) {
-		return true
+// 新模型默认保留 max。只匹配明确的旧型号及其已知后缀，避免把相似名称误判为旧模型。
+func usesLegacyOpenAIMaxEffort(model string) bool {
+	id := strings.TrimSuffix(canonicalizeOpenAIModelAliasSpelling(model), "-openai-compact")
+	if i := strings.LastIndexByte(id, '-'); i >= 0 && isOpenAIGPT6EffortSuffix(id[i+1:]) {
+		id = id[:i]
 	}
-
-	normalized := strings.ToLower(lastOpenAIModelSegment(model))
-	normalized = strings.ReplaceAll(normalized, "_", "-")
-	switch {
-	case strings.HasPrefix(normalized, "deepseek-v4"), strings.HasPrefix(normalized, "deepseek-flash"):
-		return true
-	case strings.HasPrefix(normalized, "glm-"):
-		return true
-	case strings.HasPrefix(normalized, "kimi-"), strings.HasPrefix(normalized, "moonshot-"):
-		return true
-	case normalized == "k3" || strings.HasPrefix(normalized, "k3-"):
+	if n := len(id); n > 11 && id[n-11] == '-' && isCodexDateSuffix(id[n-10:]) {
+		id = id[:n-11]
+	}
+	switch id {
+	case "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex", "codex-mini-latest",
+		"gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini",
+		"gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro",
+		"gpt-5.3", "gpt-5.3-codex", "gpt-5.3-codex-spark",
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.4-chat-latest",
+		"gpt-5.5", "gpt-5.5-pro":
 		return true
 	default:
 		return false
@@ -2383,7 +2418,7 @@ func validateOpenAIResponsesFinalReasoning(policyBody, wireBody []byte, model st
 
 // Explicit invalid effort cannot be hidden by conversion or a later mapping.
 func validateGPT61RawEffort(body []byte, model string) error {
-	if !openai.IsGPT61SolModelSpelling(model) && !openai.IsGPT61TerraModelSpelling(model) && openai.GPT62ModelID(model) == "" {
+	if !openai.IsGPT61SolModelSpelling(model) && !openai.IsGPT61TerraModelSpelling(model) && openai.GPT62ModelID(model) == "" && openai.GPT63ModelID(model) == "" {
 		return nil
 	}
 	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {

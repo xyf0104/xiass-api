@@ -56,6 +56,32 @@ func gpt62PlanIncludesUltrafast(account *Account, base string) bool {
 	}
 }
 
+func accountCodexModelSupportsAudioInput(account *Account, modelID string, modalities []string) bool {
+	if account == nil || !account.IsOpenAI() {
+		return false
+	}
+	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
+		return false
+	}
+	if len(modalities) > 0 {
+		return stringSliceContains(modalities, "audio")
+	}
+	// Bundled Codex subscription manifests declare audio for GPT-6.2 Sol
+	// (subscription-only) and GPT-6.3 Astra. Official OpenAI Responses API also
+	// supports native audio input for GPT-6.3 Astra.
+	if openai.GPT63ModelID(modelID) == "gpt-6.3-astra" {
+		if account.IsOpenAIOAuthLike() {
+			return true
+		}
+		baseURL := strings.TrimSpace(account.GetCredential("base_url"))
+		if baseURL == "" {
+			baseURL = account.GetOpenAIBaseURL()
+		}
+		return account.IsOpenAIApiKey() && isOfficialOpenAIModelsBaseURL(baseURL)
+	}
+	return account.IsOpenAIOAuthLike() && openai.GPT62ModelID(modelID) == "gpt-6.2-sol"
+}
+
 func accountCodexToolCapabilities(account *Account, modelID string) map[string]json.RawMessage {
 	capabilities := make(map[string]json.RawMessage)
 	if account == nil {
@@ -77,7 +103,7 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 	parsed, err := url.Parse(baseURL)
 	official := err == nil && (strings.EqualFold(parsed.Hostname(), "api.openai.com") ||
 		(account.IsOpenAIOAuth() && strings.EqualFold(parsed.Hostname(), "chatgpt.com")))
-	if account.IsOpenAI() && (openai.GPT62ModelID(modelID) != "" || isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID)) && official {
+	if account.IsOpenAI() && (openai.GPT63ModelID(modelID) != "" || openai.GPT62ModelID(modelID) != "" || isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID)) && official {
 		defaults := map[string]json.RawMessage{
 			"supports_search_tool":  json.RawMessage("true"),
 			"apply_patch_tool_type": json.RawMessage(`"freeform"`),
@@ -93,13 +119,15 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 	}
 	if account.IsOpenAIApiKey() {
 		target := modelID
-		if base := openai.GPT62ModelID(target); base != "" {
+		if base := openai.GPT63ModelID(target); base != "" {
+			target = base
+		} else if base := openai.GPT62ModelID(target); base != "" {
 			target = base
 		} else if isOpenAIGPT6AstraModel(target) {
 			target = "gpt-6-astra"
 		}
 		_, disabled := apiKeyCodexModelsWithoutResponsesLite[target]
-		if disabled && (openai.GPT62ModelID(target) != "" || bytes.Equal(capabilities["use_responses_lite"], []byte("true"))) {
+		if disabled && (openai.GPT63ModelID(target) != "" || openai.GPT62ModelID(target) != "" || bytes.Equal(capabilities["use_responses_lite"], []byte("true"))) {
 			capabilities["use_responses_lite"] = json.RawMessage("false")
 		}
 	}
@@ -197,6 +225,7 @@ func groupCodexModelMetadata(
 	publicAlias := upstreamModel != modelID
 	candidates := make([]UpstreamModelMetadata, 0)
 	missingMetadata := false
+	audioInput := true
 	for i := range accounts {
 		account := &accounts[i]
 		if account.Platform != platform {
@@ -230,6 +259,7 @@ func groupCodexModelMetadata(
 			}
 			missingMetadata = true
 		}
+		audioInput = audioInput && accountCodexModelSupportsAudioInput(account, lookupModel, metadata.InputModalities)
 		metadata.CodexToolCapabilities = accountCodexToolCapabilities(account, lookupModel)
 		candidates = append(candidates, metadata)
 	}
@@ -242,6 +272,7 @@ func groupCodexModelMetadata(
 			CodexToolCapabilities: metadata.CodexToolCapabilities,
 		}}
 	}
+	metadata.audioInput = audioInput
 	if publicAlias {
 		metadata.DisplayName = modelID
 		metadata.Description = configuredCodexCustomDescription
@@ -481,6 +512,8 @@ func configuredCodexReasoningLevelDescription(level string) string {
 		return "Maximum reasoning depth for complex tasks"
 	case "ultra":
 		return "Maximum reasoning with automatic task delegation"
+	case "persistent":
+		return "Keep working on long-running tasks"
 	default:
 		return "Reasoning effort supported by the upstream model"
 	}

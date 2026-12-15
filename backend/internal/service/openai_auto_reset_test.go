@@ -137,7 +137,7 @@ func resetFixture(t *testing.T, enabled bool) (*OpenAIAutoResetService, *resetTe
 	quota := &resetTestQuota{accounts: accounts}
 	s := &OpenAIAutoResetService{accounts: accounts, settings: &resetTestSettings{values: make(map[string]string)}, ledger: newInMemoryIdempotencyRepo(), quota: quota, recoverer: quota}
 	if enabled {
-		_, err := s.SetConfig(context.Background(), 42, true, 1, 1)
+		_, err := s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: true, Threshold5h: 1, Threshold7d: 1})
 		require.NoError(t, err)
 	}
 	return s, quota
@@ -158,9 +158,9 @@ func TestOpenAIAutoResetDefaultOffIgnoresImportedExtra(t *testing.T) {
 
 func TestOpenAIAutoResetExplicitConfigScopeAndValidation(t *testing.T) {
 	s, q := resetFixture(t, false)
-	_, err := s.SetConfig(context.Background(), 42, true, 0, 1)
+	_, err := s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: true, Threshold5h: 0, Threshold7d: 1})
 	require.Error(t, err)
-	c, err := s.SetConfig(context.Background(), 42, true, .9, .95)
+	c, err := s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: true, Threshold5h: .9, Threshold7d: .95})
 	require.NoError(t, err)
 	require.True(t, c.Enabled)
 	require.NotEmpty(t, c.Revision)
@@ -175,7 +175,7 @@ func TestOpenAIAutoResetExplicitConfigScopeAndValidation(t *testing.T) {
 		q.accounts.mu.Lock()
 		q.accounts.a.Type = kind
 		q.accounts.mu.Unlock()
-		_, err = s.SetConfig(context.Background(), 42, true, 1, 1)
+		_, err = s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: true, Threshold5h: 1, Threshold7d: 1})
 		require.Error(t, err)
 	}
 	_, err = s.reset(context.Background(), 42, false)
@@ -209,9 +209,9 @@ func TestOpenAIAutoResetAmbiguousResultBlocksManualAutomaticAndRestart(t *testin
 			}
 			_, err := s.reset(context.Background(), 42, true)
 			require.ErrorIs(t, err, ErrOpenAIResetPending)
-			_, err = s.SetConfig(context.Background(), 42, false, 1, 1)
+			_, err = s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: false, Threshold5h: 1, Threshold7d: 1})
 			require.NoError(t, err)
-			_, err = s.SetConfig(context.Background(), 42, true, .9, .9)
+			_, err = s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: true, Threshold5h: .9, Threshold7d: .9})
 			require.NoError(t, err)
 			fresh := &OpenAIAutoResetService{accounts: s.accounts, settings: s.settings, ledger: s.ledger, quota: q, recoverer: q}
 			for _, auto := range []bool{false, true} {
@@ -249,7 +249,7 @@ func TestOpenAIAutoResetChecksBeforeSendAndFencesPostProcessing(t *testing.T) {
 				mutate := func() {
 					switch change {
 					case "switch":
-						_, _ = s.SetConfig(context.Background(), 42, false, 1, 1)
+						_, _ = s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: false, Threshold5h: 1, Threshold7d: 1})
 					default:
 						q.accounts.mu.Lock()
 						defer q.accounts.mu.Unlock()
@@ -337,7 +337,9 @@ func TestOpenAIAutoResetMissingPostWindowNeverReleasesClaim(t *testing.T) {
 
 func TestOpenAIAutoResetPreSendCancellationDoesNotLatch(t *testing.T) {
 	s, q := resetFixture(t, true)
-	q.beforeSend = func() { _, _ = s.SetConfig(context.Background(), 42, false, 1, 1) }
+	q.beforeSend = func() {
+		_, _ = s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: false, Threshold5h: 1, Threshold7d: 1})
+	}
 	_, err := s.reset(context.Background(), 42, true)
 	require.ErrorIs(t, err, ErrOpenAIResetChanged)
 	require.Zero(t, q.consumes.Load())
@@ -422,7 +424,7 @@ func TestOpenAIAutoResetManualIgnoresOnlyAgentTaskRenewal(t *testing.T) {
 func TestOpenAIAutoResetOffDuringSendWaitsWithoutPolling(t *testing.T) {
 	s, q := resetFixture(t, true)
 	q.onConsume = func(ctx context.Context) error {
-		_, err := s.SetConfig(context.Background(), 42, false, 1, 1)
+		_, err := s.SetConfig(context.Background(), 42, OpenAIAutoResetConfig{Enabled: false, Threshold5h: 1, Threshold7d: 1})
 		require.NoError(t, err)
 		reads := q.accounts.reads.Load()
 		select {
@@ -525,4 +527,24 @@ func TestOpenAIAutoResetReconcilePendingNeverConsumesAgain(t *testing.T) {
 
 	_, err = s.reset(context.Background(), 42, false)
 	require.ErrorIs(t, err, ErrOpenAIResetCooldown)
+}
+
+func TestOpenAIAutoResetWindowSelection(t *testing.T) {
+	c := OpenAIAutoResetConfig{Enabled: true, Threshold5h: .9, Threshold7d: .95}
+	weekly := &OpenAIRateLimitWindow{LimitWindowSeconds: 604800, UsedPercent: 95}
+	hourly := &OpenAIRateLimitWindow{LimitWindowSeconds: 18000, UsedPercent: 90}
+	usage := &OpenAIQuotaUsage{RateLimit: &OpenAIRateLimit{PrimaryWindow: weekly}}
+	require.True(t, openAIResetThresholdReached(usage, c))
+	c.Disabled7d = true
+	require.False(t, openAIResetThresholdReached(usage, c))
+	usage.RateLimit.SecondaryWindow = hourly
+	require.True(t, openAIResetThresholdReached(usage, c))
+	c.Disabled5h = true
+	require.Error(t, validateOpenAIResetThresholds(c))
+	require.False(t, openAIResetThresholdReached(usage, c))
+	c.Disabled7d = false
+	weekly.UsedPercent = 94
+	require.False(t, openAIResetThresholdReached(usage, c))
+	weekly.UsedPercent = 95
+	require.True(t, openAIResetThresholdReached(usage, c))
 }

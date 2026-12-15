@@ -529,11 +529,11 @@ func (s *OpenAIQuotaService) GetAutoResetConfig(ctx context.Context, id int64) (
 	return s.autoReset.GetConfig(ctx, id)
 }
 
-func (s *OpenAIQuotaService) SetAutoResetConfig(ctx context.Context, id int64, enabled bool, fiveHour, sevenDay float64) (OpenAIAutoResetConfig, error) {
+func (s *OpenAIQuotaService) SetAutoResetConfig(ctx context.Context, id int64, config OpenAIAutoResetConfig) (OpenAIAutoResetConfig, error) {
 	if s == nil || s.autoReset == nil {
 		return OpenAIAutoResetConfig{}, ErrOpenAIResetUnavailable
 	}
-	return s.autoReset.SetConfig(ctx, id, enabled, fiveHour, sevenDay)
+	return s.autoReset.SetConfig(ctx, id, config)
 }
 
 func (s *OpenAIQuotaService) Stop() {

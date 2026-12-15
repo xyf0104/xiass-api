@@ -1174,7 +1174,7 @@ func (s *PricingService) GetModelPricingAt(modelName string, pricingAt time.Time
 	if normalizeModelNameForPricing(modelLower) == "gemini-4-hydrogen" {
 		return gemini4HydrogenFallbackPricing
 	}
-	if openai.GPT62ModelID(modelLower) != "" {
+	if openai.GPT62ModelID(modelLower) != "" || openai.GPT63ModelID(modelLower) != "" {
 		return s.matchOpenAIModel(modelLower)
 	}
 
@@ -1258,7 +1258,7 @@ func (s *PricingService) GetIdentifiedModelPricing(modelName string) *LiteLLMMod
 	if normalizeModelNameForPricing(modelLower) == "gemini-4-hydrogen" {
 		return gemini4HydrogenFallbackPricing
 	}
-	if openai.GPT62ModelID(modelLower) != "" {
+	if openai.GPT62ModelID(modelLower) != "" || openai.GPT63ModelID(modelLower) != "" {
 		return s.matchOpenAIModel(modelLower)
 	}
 	return carbonFallbackPricingAt(modelLower, time.Now())
@@ -1543,6 +1543,12 @@ func (s *PricingService) matchByModelFamily(model string) *LiteLLMModelPricing {
 // 5. gpt-5.4* -> 业务静态兜底价
 // 6. 最终回退到 DefaultTestModel (gpt-5.1-codex)
 func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
+	if base := openai.GPT63ModelID(model); base != "" {
+		if pricing, ok := s.pricingData[base]; ok {
+			return pricing
+		}
+		return openAIGPT62AstraFallbackPricing // Same published token rates ($8/$40 per 1M).
+	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {
 			return pricing

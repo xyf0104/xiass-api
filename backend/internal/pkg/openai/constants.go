@@ -22,6 +22,7 @@ type Model struct {
 var DefaultModels = []Model{
 	{ID: "gpt-5.6-sol", Object: "model", Created: 1780876800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.6 Sol"},
 	{ID: "gpt-6.1-sol", Object: "model", Created: 1790640000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Sol"},
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1796947200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: "gpt-6.2-sol", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol"},
 	{ID: "gpt-6.2-astra", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra"},
 	{ID: "gpt-6-sol", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Sol"},
@@ -47,6 +48,7 @@ var DefaultModels = []Model{
 var defaultAccountTestModelIDs = []string{
 	"gpt-5.6-sol",
 	"gpt-6.1-sol",
+	"gpt-6.3-astra",
 	"gpt-6.2-sol",
 	"gpt-6.2-astra",
 	"gpt-6-sol",
@@ -119,6 +121,12 @@ var instructionsGPT55 string
 //go:embed instructions_gpt6_astra.txt
 var instructionsGPT6Astra string
 
+// CodexGPT63AstraMetadata is the official descriptor synced from openai/codex
+// rust-v0.177.3, codex-rs/models-manager/models.json.
+//
+//go:embed codex_gpt63_astra.json
+var CodexGPT63AstraMetadata []byte
+
 //go:embed codex_gpt62_sol.json
 var CodexGPT62SolMetadata []byte
 
@@ -164,6 +172,8 @@ func codexInstructionsTemplate(descriptor []byte) string {
 func CodexBaseInstructionsForModel(model string) string {
 	m := CanonicalizeOpenAIModelAliasSpelling(model)
 	switch {
+	case GPT63ModelID(m) != "":
+		return codexInstructionsTemplate(CodexGPT63AstraMetadata)
 	case GPT62ModelID(m) == "gpt-6.2-sol":
 		return codexInstructionsTemplate(CodexGPT62SolMetadata)
 	case GPT62ModelID(m) == "gpt-6.2-astra":
@@ -250,6 +260,44 @@ func IsGPT61SolModelSpelling(model string) bool {
 	default:
 		return false
 	}
+}
+
+// GPT63ModelID returns the published model ID for dated snapshots and local
+// effort/compact spellings. Keep disabled effort suffixes identifiable for
+// request validation. Codex CLI UI aliases ("ultra", "persistent") are
+// intentionally excluded from raw API model/effort spellings because Codex
+// resolves them client-side.
+func GPT63ModelID(model string) string {
+	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
+	if canonical == "gpt-6.3-astra" {
+		return "gpt-6.3-astra"
+	}
+	suffix, ok := strings.CutPrefix(canonical, "gpt-6.3-astra-")
+	if ok {
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+			return "gpt-6.3-astra"
+		}
+		if isGPT6DateSuffix(suffix) {
+			return "gpt-6.3-astra"
+		}
+	}
+	return ""
+}
+
+func isGPT6DateSuffix(suffix string) bool {
+	if len(suffix) != 10 || suffix[4] != '-' || suffix[7] != '-' {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func GPT62ModelID(model string) string {

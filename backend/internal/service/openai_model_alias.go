@@ -38,6 +38,8 @@ func normalizeKnownOpenAICodexModel(model string) string {
 	}
 
 	switch {
+	case openai.GPT63ModelID(normalized) != "":
+		return openai.GPT63ModelID(normalized)
 	case openai.GPT62ModelID(normalized) != "":
 		return openai.GPT62ModelID(normalized)
 	case isOpenAIGPT6AstraModel(normalized):
@@ -107,7 +109,7 @@ func isOpenAIGPT6LunaModel(model string) bool {
 }
 
 func isOpenAIGPT6Model(model string) bool {
-	return openai.GPT62ModelID(model) != "" || isOpenAIGPT6AstraModel(model) || isOpenAIGPT6SolModel(model) || isOpenAIGPT6LunaModel(model) || openai.IsGPT61SolModelSpelling(model)
+	return openai.GPT63ModelID(model) != "" || openai.GPT62ModelID(model) != "" || isOpenAIGPT6AstraModel(model) || isOpenAIGPT6SolModel(model) || isOpenAIGPT6LunaModel(model) || openai.IsGPT61SolModelSpelling(model)
 }
 
 // isOpenAIGPT56Model 判断是否 GPT-5.6 系列模型；入参可为原始模型名

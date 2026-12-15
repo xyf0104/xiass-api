@@ -78,6 +78,16 @@ func openAIReasoningEffortPolicyForRequest(c *gin.Context, apiKey *service.APIKe
 	return maxEffort, mappings, apiKey.Group.MaxReasoningEffortOverLimit, true
 }
 
+func openAIWSReasoningEffortPolicyForAccount(c *gin.Context, apiKey *service.APIKey, account *service.Account) (string, []service.ReasoningEffortMapping, string, bool) {
+	if apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite && account != nil {
+		if account.Platform != service.PlatformOpenAI {
+			return "", nil, "", false
+		}
+		return apiKey.Group.MaxReasoningEffort, apiKey.Group.ReasoningEffortMappings, apiKey.Group.MaxReasoningEffortOverLimit, true
+	}
+	return openAIReasoningEffortPolicyForRequest(c, apiKey)
+}
+
 func anthropicReasoningEffortPolicyForRequest(c *gin.Context, apiKey *service.APIKey) (string, []service.ReasoningEffortMapping, string, bool) {
 	if apiKey == nil || apiKey.Group == nil {
 		return "", nil, "", false

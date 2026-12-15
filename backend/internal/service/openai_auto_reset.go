@@ -35,6 +35,8 @@ func (e *openAIResetRejectedError) Unwrap() error { return e.error }
 // permission to spend its credits. A changed ChatGPT identity needs new consent.
 type OpenAIAutoResetConfig struct {
 	Enabled     bool    `json:"enabled"`
+	Disabled5h  bool    `json:"disabled_5h"`
+	Disabled7d  bool    `json:"disabled_7d"`
 	Threshold5h float64 `json:"threshold_5h"`
 	Threshold7d float64 `json:"threshold_7d"`
 	Revision    string  `json:"revision"`
@@ -113,6 +115,9 @@ func (s *OpenAIAutoResetService) readConfig(ctx context.Context, a *Account) (Op
 }
 
 func validateOpenAIResetThresholds(c OpenAIAutoResetConfig) error {
+	if c.Enabled && c.Disabled5h && c.Disabled7d {
+		return infraerrors.BadRequest("OPENAI_RESET_TRIGGER_REQUIRED", "select at least one reset window")
+	}
 	for _, v := range []float64{c.Threshold5h, c.Threshold7d} {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < .001 || v > 1 {
 			return infraerrors.BadRequest("OPENAI_RESET_THRESHOLD_INVALID", "reset thresholds must be between 0.001 and 1")
@@ -153,12 +158,12 @@ func (s *OpenAIAutoResetService) GetConfig(ctx context.Context, id int64) (OpenA
 	return c, nil
 }
 
-func (s *OpenAIAutoResetService) SetConfig(ctx context.Context, id int64, enabled bool, fiveHour, sevenDay float64) (OpenAIAutoResetConfig, error) {
+func (s *OpenAIAutoResetService) SetConfig(ctx context.Context, id int64, input OpenAIAutoResetConfig) (OpenAIAutoResetConfig, error) {
 	a, err := s.account(ctx, id)
 	if err != nil {
 		return OpenAIAutoResetConfig{}, err
 	}
-	c := OpenAIAutoResetConfig{Enabled: enabled, Threshold5h: fiveHour, Threshold7d: sevenDay, Principal: openAIResetPrincipal(a)}
+	c := OpenAIAutoResetConfig{Enabled: input.Enabled, Threshold5h: input.Threshold5h, Threshold7d: input.Threshold7d, Disabled5h: input.Disabled5h, Disabled7d: input.Disabled7d, Principal: openAIResetPrincipal(a)}
 	if err := validateOpenAIResetThresholds(c); err != nil {
 		return c, err
 	}
@@ -327,9 +332,13 @@ func openAIResetThresholdReached(usage *OpenAIQuotaUsage, c OpenAIAutoResetConfi
 		threshold := 0.0
 		switch w.LimitWindowSeconds {
 		case 5 * 60 * 60:
-			threshold = c.Threshold5h
+			if !c.Disabled5h {
+				threshold = c.Threshold5h
+			}
 		case 7 * 24 * 60 * 60:
-			threshold = c.Threshold7d
+			if !c.Disabled7d {
+				threshold = c.Threshold7d
+			}
 		}
 		if threshold > 0 && w.UsedPercent/100 >= threshold {
 			return true

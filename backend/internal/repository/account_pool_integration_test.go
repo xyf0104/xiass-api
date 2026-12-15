@@ -22,6 +22,16 @@ func accountPoolPGService() service.AccountPoolService {
 		integrationEntClient, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
+func cleanupWorkbenchPoolAccount(t *testing.T, email string) {
+	t.Helper()
+	t.Cleanup(func() {
+		_, err := integrationDB.Exec(`WITH removed AS (DELETE FROM accounts WHERE name=$1 RETURNING id)
+ DELETE FROM scheduler_outbox o USING removed r
+ WHERE o.account_id = r.id OR o.payload->'account_ids' @> jsonb_build_array(r.id)`, email)
+		require.NoError(t, err)
+	})
+}
+
 func TestAccountPoolPGAdminWorkbenchGroupReadback(t *testing.T) {
 	ctx := context.Background()
 	pools := accountPoolPGService()
@@ -40,7 +50,7 @@ func TestAccountPoolPGAdminWorkbenchGroupReadback(t *testing.T) {
 		AllowOpenAIReauthorizationCredentials: true, OAuthPool: &service.OAuthPoolTarget{OwnerID: owner.ID, PoolID: pool.ID},
 		GroupIDs: []int64{second.ID, first.ID, second.ID},
 	}
-	t.Cleanup(func() { _, _ = integrationDB.Exec(`DELETE FROM accounts WHERE name=$1`, email) })
+	cleanupWorkbenchPoolAccount(t, email)
 	a, err := admin.CreateAccount(ctx, input)
 	require.NoError(t, err)
 	want := []int64{second.ID, first.ID}
@@ -75,7 +85,7 @@ func TestAccountPoolPGOAuthAtomicAdmission(t *testing.T) {
 	require.NoError(t, err)
 	email := fmt.Sprintf("pool-%d@fixture.invalid", user.ID)
 	input := &service.CreateAccountInput{Name: email, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, Credentials: map[string]any{"email": email}, ProxyID: &proxy, Concurrency: 1, Priority: 2, SkipDefaultGroupBind: true, SkipMixedChannelCheck: true, PreserveOAuthWorkflowProxy: true, AllowOpenAIReauthorizationCredentials: true, OAuthPool: &service.OAuthPoolTarget{OwnerID: user.ID, PoolID: pool.ID}}
-	t.Cleanup(func() { _, _ = integrationDB.Exec(`DELETE FROM accounts WHERE name=$1`, email) })
+	cleanupWorkbenchPoolAccount(t, email)
 	noAccount := func() {
 		t.Helper()
 		a, err := creator.CreateAccount(ctx, input)

@@ -9,6 +9,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpenAICooldownMatchesForwardedModel(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, tc := range []struct {
+		name, kind, requested, mapped, limited string
+		passthrough, chat, blocked             bool
+	}{
+		{"OAuth normalized", AccountTypeOAuth, "alias", "openai/" + model, model, false, false, true},
+		{"legacy mapping", AccountTypeOAuth, "alias", "openai/" + model, "openai/" + model, false, false, true},
+		{"passthrough", AccountTypeAPIKey, model, "gpt-6.2-sol", model, true, false, true},
+		{"chat fallback uses mapping", AccountTypeAPIKey, model, "gpt-6.2-sol", model, true, true, false},
+		{"other model", AccountTypeOAuth, "alias", "openai/" + model, "gpt-6.2-sol", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := &Account{Platform: PlatformOpenAI, Type: tc.kind, Credentials: map[string]any{"model_mapping": map[string]any{tc.requested: tc.mapped}}, Extra: map[string]any{
+				"openai_passthrough": tc.passthrough, "openai_responses_supported": !tc.chat,
+				modelRateLimitsKey: map[string]any{tc.limited: map[string]any{"rate_limit_reset_at": time.Now().Add(time.Minute).Format(time.RFC3339)}},
+			}}
+			require.Equal(t, tc.blocked, account.isModelRateLimitedWithContext(context.Background(), tc.requested))
+			require.Equal(t, tc.blocked, account.GetModelRateLimitRemainingTime(tc.requested) > 0)
+		})
+	}
+}
+
 func TestIsModelRateLimited(t *testing.T) {
 	now := time.Now()
 	future := now.Add(10 * time.Minute).Format(time.RFC3339)

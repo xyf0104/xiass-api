@@ -62,7 +62,7 @@ func TestGPT62RoutingOfficialDescriptor(t *testing.T) {
 	for _, tc := range []struct {
 		model            string
 		window, priority int
-	}{{"gpt-6.2-sol", 500000, 1}, {"gpt-6.2-astra", 272000, 2}} {
+	}{{"gpt-6.2-sol", 500000, 2}, {"gpt-6.2-astra", 272000, 3}} {
 		t.Run(tc.model, func(t *testing.T) {
 			descriptor := newConfiguredCodexModelDescriptor(tc.model)
 			body, err := json.Marshal(descriptor)
@@ -81,6 +81,9 @@ func TestGPT62RoutingOfficialDescriptor(t *testing.T) {
 			var official map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(descriptor.officialMetadata, &official))
 			for field, value := range official {
+				if field == "priority" { // The merged catalog order is asserted above.
+					continue
+				}
 				require.JSONEq(t, string(value), gjson.GetBytes(body, field).Raw, field)
 			}
 		})

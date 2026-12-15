@@ -1239,7 +1239,6 @@ func (h *OpenAIOAuthHandler) saveAuthorizedAccount(c *gin.Context, ctx context.C
 	account, err := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{Name: name, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, OAuthPool: poolTarget,
 		Credentials: credentials, AllowOpenAIReauthorizationCredentials: true, AllowOpenAIAdsPowerBinding: pendingAdsPowerBinding != nil, PreserveOAuthWorkflowProxy: true, Extra: extra,
 		GroupIDs: t.config.GroupIDs, ProxyID: t.config.ProxyID, Concurrency: t.config.Concurrency, Priority: t.config.Priority, SkipDefaultGroupBind: true, Schedulable: &schedulable})
-	token = nil
 	if errors.Is(err, service.ErrOpenAIOAuthEmailExists) {
 		if existing, lookupErr := h.existingBatchOAuthAccount(ctx, t.Email); lookupErr == nil && existing != nil {
 			t.Status, t.Stage, t.Reason, t.AccountID = "completed", "completed", batchOAuthAlreadyExistsReason, existing.ID

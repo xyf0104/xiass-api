@@ -1763,6 +1763,8 @@ export interface CreateAccountRequest {
 
 export interface OpenAIAutoResetConfig {
   enabled: boolean
+  disabled_5h?: boolean
+  disabled_7d?: boolean
   threshold_5h: number
   threshold_7d: number
   revision: string

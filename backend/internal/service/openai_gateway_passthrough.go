@@ -256,6 +256,14 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	if policyModel == "" {
 		policyModel = reqModel
 	}
+	if capped, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, policyModel, body); policyErr != nil {
+		if IsReasoningEffortPolicyDenied(policyErr) {
+			writeOpenAIReasoningEffortPolicyDeniedResponse(c, policyErr)
+		}
+		return nil, policyErr
+	} else if changed {
+		body = capped
+	}
 	if err := validateOpenAIResponsesFinalReasoning(reasoningValidationBody, body, policyModel); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err

@@ -881,6 +881,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   }
   const openaiModels = {
     'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
+    'gpt-6.3-astra': { name: 'GPT-6.3 Astra', ...solAstraOptions },
     'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },
     'gpt-6': {
       name: 'GPT-6 (Astra)',
