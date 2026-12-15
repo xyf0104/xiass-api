@@ -692,6 +692,7 @@ export default {
       totalRecharged: 'Total Recharged',
       roles: {
         admin: 'Admin',
+        workbench_admin: 'Workbench admin',
         user: 'User'
       },
       // Settings Dropdowns

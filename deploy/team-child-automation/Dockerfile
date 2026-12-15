@@ -6,6 +6,7 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.mjs ./server.mjs
+COPY registration.mjs ./registration.mjs
 COPY totp.mjs ./totp.mjs
 COPY batch-oauth.mjs ./batch-oauth.mjs
 COPY email-code.mjs ./email-code.mjs

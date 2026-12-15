@@ -154,6 +154,32 @@ func TestUserGroupAccountConcurrencySnapshotIsScopedAndRejectsMalformedMembers(t
 	require.Equal(t, map[int64]map[int64]int{11: {101: 2}, 12: {202: 1}}, partial)
 }
 
+func TestPoolViewerConcurrencyFiltersExpiredAndUnrelatedRequests(t *testing.T) {
+	server := miniredis.RunT(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	server.SetTime(now)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	cache := NewConcurrencyCache(client, 15, 900).(*concurrencyCache)
+	ctx := context.Background()
+	require.NoError(t, cache.TrackUserGroupAccountSlot(ctx, 11, 10, 101, "a"))
+	require.NoError(t, cache.TrackUserGroupAccountSlot(ctx, 11, 20, 101, "b"))
+	require.NoError(t, cache.TrackUserGroupAccountSlot(ctx, 12, 10, 101, "c"))
+	require.NoError(t, client.ZAdd(ctx, userGroupAccountSlotKey(11, 10), redis.Z{Score: float64(now.Unix() - groupSlotTTLSeconds), Member: "expired"}).Err())
+	require.NoError(t, client.ZAdd(ctx, userGroupAccountSlotKey(12, 10), redis.Z{Score: float64(now.Unix()), Member: "invalid"}).Err())
+	counts, err := cache.GetPoolViewerConcurrency(ctx, 11, []int64{10, 10, 20})
+	require.NoError(t, err)
+	require.Equal(t, map[int64]int{101: 2}, counts)
+	counts, err = cache.GetPoolViewerConcurrency(ctx, 11, []int64{10})
+	require.NoError(t, err)
+	require.Equal(t, map[int64]int{101: 1}, counts)
+	counts, err = cache.GetPoolViewerConcurrency(ctx, 12, []int64{10})
+	require.ErrorIs(t, err, service.ErrUserGroupAccountConcurrencySnapshotIncomplete)
+	require.Nil(t, counts)
+	_, err = cache.GetPoolViewerConcurrency(ctx, 0, []int64{10})
+	require.ErrorIs(t, err, service.ErrUserGroupAccountConcurrencySnapshotUnavailable)
+}
+
 func TestUserGroupAccountSlotReleaseUsesUserGroupAndAccountScopedMember(t *testing.T) {
 	redisServer := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})

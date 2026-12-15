@@ -13,6 +13,7 @@ export interface AccountPool {
 export type AccountPoolLookup = Record<string, AccountPool>
 
 export interface PoolViewer {
+  role?: string
   id: number
   user_id: number
   email: string

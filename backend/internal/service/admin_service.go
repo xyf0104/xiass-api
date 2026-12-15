@@ -444,6 +444,7 @@ type CreateAccountInput struct {
 	// PreserveOAuthWorkflowProxy keeps the proxy already verified by a trusted
 	// OpenAI OAuth workflow. It is not exposed by generic creation/import APIs.
 	PreserveOAuthWorkflowProxy bool
+	OAuthPool                  *OAuthPoolTarget `json:"-"`
 	// SkipDefaultGroupBind prevents auto-binding to platform default group when GroupIDs is empty.
 	SkipDefaultGroupBind bool
 	// SkipMixedChannelCheck skips the mixed channel risk check when binding groups.

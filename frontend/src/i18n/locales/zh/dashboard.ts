@@ -574,10 +574,22 @@ export default {
   // Channel Status (user-facing read-only view)
   poolStatus: {
     weeklyOnly: '仅周限额',
-    available: '可用 {count} / {total}', account: '账号', status: '状态',
-    remaining: '{window} 剩余', reset: '重置时间', updated: '额度更新', resetShort: '重置', updatedShort: '更新',
-    denied: '暂无获授权的号池', empty: '该范围内暂无账号', failed: '号池情况加载失败',
-    states: { active: '可用', quota: '额度暂停', limited: '限流', paused: '暂停', expired: '已到期', disabled: '停用', error: '异常' }
+    available: '可调度 {count} / {total}', account: '编号', name: '账号名称', status: '状态',
+    refresh: '刷新当前号池全部账号的实时额度', refreshing: '正在查询实时额度…',
+    refreshed: '已更新 {count}', recent: '刚刚刷新 {count}', refreshFailures: '失败 {count}', pendingCount: '待刷新 {count}',
+    refreshFailed: '刷新失败', retained: '刷新失败，显示上次记录', notReported: '上游未提供 5h / 7d 额度',
+    resetPassed: '重置时间已过', pending: '待刷新', missing: '暂无数据', quota: '额度', email: '邮箱',
+    used: '{window} 已用', reset: '重置时间', updated: '额度更新', updatedShort: '更新',
+    denied: '暂无可查看的号池', empty: '该范围内暂无账号', failed: '号池管理加载失败',
+    capacity: '并发', capacityHint: '当前并发 / 账号并发上限',
+    scheduling: '调度', toggle: '账号 #{id} 的调度开关，适用于该账号所在的所有分组',
+    toggleFailed: '账号 #{id} 调度修改失败，请刷新后重试',
+    suspectedCount: '其中疑似限流 {count}',
+    hints: {
+      suspected: '最近连续 10 次首字耗时均达到 10 秒，仍可调度',
+      quota: '5h 或 7d 已用额度达到自动暂停阈值', limited: '仍在限流或过载冷却期内'
+    },
+    states: { active: '可调度', suspected: '疑似限流', quota: '额度暂停', limited: '限流', paused: '暂停', expired: '已到期', disabled: '停用', error: '异常' }
   },
   channelStatus: {
     title: '渠道状态',

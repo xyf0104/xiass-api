@@ -53,6 +53,18 @@ func TestUpdateUserPromoteToAdminRequiresStepUp(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
+func TestWorkbenchAdminGrantRequiresStepUp(t *testing.T) {
+	router, svc := setupRoleStepUpRouter(t)
+	role := map[string]any{"role": service.RoleWorkbenchAdmin}
+	require.Equal(t, http.StatusUnauthorized, doJSON(t, router, http.MethodPut, "/api/v1/admin/users/1", role).Code)
+	require.Equal(t, http.StatusUnauthorized, doJSON(t, router, http.MethodPost, "/api/v1/admin/users", map[string]any{
+		"email": "workbench@example.org", "password": "example-only", "role": service.RoleWorkbenchAdmin,
+	}).Code)
+	svc.users[0].Role = service.RoleWorkbenchAdmin
+	require.Equal(t, http.StatusOK, doJSON(t, router, http.MethodPut, "/api/v1/admin/users/1", role).Code)
+	require.Equal(t, http.StatusUnauthorized, doJSON(t, router, http.MethodPut, "/api/v1/admin/users/1", map[string]any{"role": service.RoleAdmin}).Code)
+}
+
 func TestUpdateUserKeepAdminRoleSkipsStepUp(t *testing.T) {
 	router, _ := setupRoleStepUpRouter(t)
 

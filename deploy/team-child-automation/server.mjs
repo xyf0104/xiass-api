@@ -7,6 +7,7 @@ import path from 'node:path'
 import { chromium } from '@playwright/test'
 import { generateTOTP, normalizeTOTPSecret, isAuthenticatorChallenge } from './totp.mjs'
 import { BatchOAuthRunner, profileFormInputs } from './batch-oauth.mjs'
+import { RegistrationConflict, RegistrationRunner } from './registration.mjs'
 import { createProxyContext, createManualProxyContext } from './browser-proxy.mjs'
 
 const port = Number(process.env.PORT || 8090)
@@ -2507,9 +2508,16 @@ function beginWorkflowEmailChallenge(workflow, purpose, nodeKey, message) {
   persistWorkflowState()
 }
 
-async function waitForPrivateRegistrationComplete(current) {
+function requireRegistrationOrigin(page) {
+  if (!['https://chatgpt.com', 'https://auth.openai.com', 'https://chat.openai.com'].includes(new URL(page.url()).origin)) {
+    throw new Error('注册页面已离开官方站点')
+  }
+}
+
+async function waitForPrivateRegistrationComplete(current, onManual) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const result = await waitForOAuthPage('ChatGPT 邮箱验证码已提交，但账号注册尚未完成', async () => {
+      if (onManual && current.isClosed()) return { kind: 'closed' }
       const body = await oauthBody(current)
       const rejection = await signupAccountCreationRejection(current)
       if (rejection) return { kind: 'rejected', message: rejection }
@@ -2519,6 +2527,10 @@ async function waitForPrivateRegistrationComplete(current) {
       const verification = await verificationInputs(current)
       const emailInput = await firstVisibleInput(current, isEmailInputMetadata)
       if (await profileFormInputs(current)) {
+        if (onManual) {
+          onManual()
+          return null
+        }
         return { kind: 'profile' }
       }
       const hostname = oauthPageHostname(current)
@@ -2527,9 +2539,18 @@ async function waitForPrivateRegistrationComplete(current) {
         && verification.length === 0
         && !emailInput
         && !/welcome back|log in|sign in|登录/i.test(body)
-      ) return { kind: 'registered' }
+      ) {
+        // A blank redirect or a loading shell isn't confirmation of signup.
+        if (onManual) {
+          requireRegistrationOrigin(current)
+          const accountMenu = current.locator('[data-testid="accounts-profile-button"], [data-testid="profile-button"], [aria-label="Open profile menu"], [aria-label="打开个人资料菜单"]')
+          if (!await firstVisible(accountMenu)) return null
+        }
+        return { kind: 'registered' }
+      }
       return null
-    })
+    }, onManual ? 5 * 60 * 1000 : oauthPageTimeout)
+    if (result.kind === 'closed') throw new Error('注册页面已关闭')
     if (result.kind === 'registered') return
     if (result.kind === 'rejected') throw new Error(`OpenAI 无法创建当前临时邮箱账号：${result.message}`)
     if (result.kind === 'external_provider') throw new Error(`ChatGPT 注册已转至${result.provider}登录，无法继续临时邮箱流程`)
@@ -2541,13 +2562,18 @@ async function waitForPrivateRegistrationComplete(current) {
   throw new Error('ChatGPT 注册资料已提交，但没有返回可用的登录会话')
 }
 
-async function runPrivateRegistrationUntilMailbox(workflow) {
+async function runPrivateRegistrationUntilMailbox(workflow, registrationPage) {
   setWorkflowNode(workflow, 'signup', 'running', '正在新建隐私浏览器并打开 ChatGPT')
-  const current = await navigatePrivateWorkflowPage(workflow, chatGPTHomeURL, { create: true })
+  const current = registrationPage || await navigatePrivateWorkflowPage(workflow, chatGPTHomeURL, { create: true })
+  if (registrationPage) {
+    await current.goto(chatGPTHomeURL, { waitUntil: 'domcontentloaded', timeout: operationTimeout })
+    await activateBrowserPage(current)
+  }
   const emailInput = await selectPrivateRegistrationEntry(current)
   completeWorkflowNode(workflow, 'signup', '已在独立隐私会话进入 ChatGPT 邮箱登录/注册')
 
   setWorkflowNode(workflow, 'email', 'running', '正在填入本次新邮箱')
+  if (registrationPage) requireRegistrationOrigin(current)
   await emailInput.fill(workflow.inviteEmail)
   await clickOAuthContinue(current)
   completeWorkflowNode(workflow, 'email', '新邮箱已提交给 ChatGPT')
@@ -2555,6 +2581,10 @@ async function runPrivateRegistrationUntilMailbox(workflow) {
   setWorkflowNode(workflow, 'mail', 'running', '正在等待 ChatGPT 发送注册验证码')
   await waitForEmailVerificationChallenge(current, 'ChatGPT 未进入邮箱验证码页面')
   completeWorkflowNode(workflow, 'mail', 'ChatGPT 已发送注册邮箱验证码')
+  if (workflow.mode === 'registration_only') {
+    setWorkflowNode(workflow, 'mailbox', 'waiting', '正在等待本次注册验证邮件')
+    return
+  }
   beginWorkflowEmailChallenge(workflow, 'registration', 'mailbox', '正在轮询新邮箱中的注册验证码')
 }
 
@@ -3172,7 +3202,7 @@ function setWorkflowNode(workflow, key, status, message = '') {
   node.status = status
   node.message = message
   if (['running', 'waiting', 'failed'].includes(status)) workflow.currentNodeKey = key
-  persistWorkflowState()
+  if (workflow.mode !== 'registration_only') persistWorkflowState()
 }
 
 function completeWorkflowNode(workflow, key, message) {
@@ -3770,6 +3800,66 @@ async function readBody(req) {
   }
 }
 
+function registrationStore(stateFile) {
+  const fileFor = owner => `${stateFile}.registrations-${owner}.enc`
+  return {
+    load(owner) {
+      const file = fileFor(owner)
+      if (!stateFile || !fs.existsSync(file)) return []
+      const data = JSON.parse(decryptWorkflowState(fs.readFileSync(file, 'utf8')))
+      if (data.owner !== owner || !Array.isArray(data.accounts)) throw new Error('注册记录异常')
+      return data.accounts.map(({ email, registered_at }) => ({ email, registered_at }))
+    },
+    save(owner, accounts) {
+      if (!stateFile) throw new Error('未配置注册记录存储')
+      const file = fileFor(owner)
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+      const temp = `${file}.${process.pid}.tmp`
+      fs.writeFileSync(temp, encryptWorkflowState(JSON.stringify({ owner, accounts })), { mode: 0o600 })
+      fs.renameSync(temp, file)
+    }
+  }
+}
+
+const registrations = new RegistrationRunner({
+  steps: workflowNodeDefinitions,
+  ...registrationStore(workflowStateFile),
+  ttl: workflowTTL,
+  token: serviceToken,
+  busy: () => Boolean(activeWorkflow()),
+  open: async () => createPrivateBrowserSession(await browser()),
+  requestCode: runPrivateRegistrationUntilMailbox,
+  verify: async (page, code, onManual) => {
+    const inputs = await verificationInputs(page)
+    if (!isReauthorizationEmailCodePage(await oauthBody(page), inputs)) throw new Error('注册页不再等待邮箱验证码')
+    requireRegistrationOrigin(page)
+    await fillVerificationCode(page, code)
+    await waitForPrivateRegistrationComplete(page, onManual)
+  }
+})
+
+async function handleRegistration(req, res, path) {
+  const match = path.match(/^\/registrations\/([1-9]\d{0,18})(?:\/([A-Za-z0-9_-]{16,128})(\/email-code)?)?$/)
+  if (!match) return json(res, 404, { error: 'not found' })
+  const [, owner, id, action] = match
+  try {
+    if (req.method === 'GET' && !id) return json(res, 200, registrations.state(owner))
+    if (req.method === 'DELETE' && id && !action) {
+      registrations.stop(registrations.current(owner, id))
+      return json(res, 200, registrations.state(owner))
+    }
+    if (req.method !== 'POST' || (id && !action)) return json(res, 405, { error: 'method not allowed' })
+    const body = await readBody(req)
+    const email = validateWorkflowEmail(body.email, '注册邮箱')
+    if (protectedMemberEmails.has(email)) return json(res, 403, { error: '不能使用受保护的邮箱' })
+    if (id) return json(res, 200, registrations.submit(owner, id, email, validateWorkflowCode(body.code)))
+    return json(res, 200, registrations.start(owner, email, body))
+  } catch (error) {
+    if (error instanceof RegistrationConflict) return json(res, 409, { error: error.message })
+    return json(res, 503, { error: '注册服务不可用，请检查配置或记录存储' })
+  }
+}
+
 async function handle(req, res) {
   const path = normalizedPath(req)
   if (req.method === 'GET' && path === '/healthz') {
@@ -3787,6 +3877,8 @@ async function handle(req, res) {
     }
   }
   if (!authorized(req)) return json(res, 401, { error: 'automation service authentication required' })
+
+  if (path.startsWith('/registrations/')) return handleRegistration(req, res, path)
 
   if (path === '/manual-browser/sessions' || path.startsWith('/manual-browser/sessions/')) {
     try { return await handleManualBrowser(req, res, path) } catch {
@@ -3886,10 +3978,12 @@ async function handle(req, res) {
       }
       if (req.method === 'POST' && path === '/workflows') {
         const body = await readBody(req)
+        if (registrations.active) throw new Error('账号注册正在进行，请先完成或停止注册')
         return startWorkflow(body)
       }
       if (req.method === 'POST' && path === '/workflows/reauthorize') {
         const body = await readBody(req)
+        if (registrations.active) throw new Error('账号注册正在进行，请先完成或停止注册')
         return startReauthorizationWorkflow(body)
       }
       if (workflowSecretMatch && req.method === 'GET') return workflowSecret(workflowSecretMatch[1])
@@ -3957,6 +4051,8 @@ if (process.env.NODE_ENV !== 'test') {
 
 export {
   handle,
+  registrations,
+  registrationStore,
   closeManualBrowserSession,
   createManualBrowserSession,
   getManualBrowserSession,

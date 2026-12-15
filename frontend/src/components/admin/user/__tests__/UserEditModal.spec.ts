@@ -45,7 +45,11 @@ const mountModal = (concurrency: number) => mount(UserEditModal, {
         props: ['show', 'title'],
         template: '<div v-if="show"><slot /><slot name="footer" /></div>'
       },
-      Select: true,
+      Select: {
+        props: ['modelValue', 'options'],
+        emits: ['update:modelValue'],
+        template: '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="o in options" :value="o.value">{{ o.label }}</option></select>'
+      },
       Icon: true,
       UserAttributeForm: true,
       TotpStepUpDialog: true
@@ -60,6 +64,15 @@ describe('UserEditModal concurrency', () => {
     showSuccess.mockReset()
     showError.mockReset()
     update.mockResolvedValue({})
+  })
+
+  it('assigns the dedicated workbench role from the role selector', async () => {
+    const wrapper = mountModal(1)
+    await wrapper.get('select').setValue('workbench_admin')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ role: 'workbench_admin' }))
+    wrapper.unmount()
   })
 
   // Regression coverage for issue #5977: the gateway treats concurrency <= 0 as

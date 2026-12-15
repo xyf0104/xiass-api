@@ -796,7 +796,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/token-converter', label: t('nav.tokenConverter'), icon: TokenConverterIcon },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
-    { path: '/pool-status', label: t('nav.poolStatus'), icon: ServerIcon, featureFlag: () => poolStatus.scopes.length > 0 },
+    { path: '/pool-status', label: t('nav.poolStatus'), icon: ServerIcon, featureFlag: () => !isAdmin.value && poolStatus.scopes.length > 0 },
     { path: '/pricing', label: t('nav.modelPricing'), icon: PriceTagIcon, featureFlag: flagModelPricing },
     { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor },
     { path: '/purchase', label: t('nav.buySubscription'), icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
@@ -861,6 +861,7 @@ const adminNavItems = computed((): NavItem[] => {
     },
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
+    { path: '/pool-status', label: t('nav.poolStatus'), icon: ServerIcon },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
     { path: '/admin/proxies', label: t('nav.proxies'), icon: ServerIcon },
@@ -1109,6 +1110,7 @@ function recheckPoolScope() {
 
 onMounted(() => {
   document.addEventListener('visibilitychange', recheckPoolScope)
+  window.addEventListener('focus', recheckPoolScope)
   void refreshBatchImageAccess()
   // Restore sidebar scroll position after route change re-mounts the component
   if (appStore.sidebarScrollTop > 0 && sidebarNavRef.value) {
@@ -1122,6 +1124,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', recheckPoolScope)
+  window.removeEventListener('focus', recheckPoolScope)
   if (sidebarNavRef.value) {
     appStore.sidebarScrollTop = sidebarNavRef.value.scrollTop
   }

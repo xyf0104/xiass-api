@@ -2,7 +2,7 @@
   <DarkVideoBackground blurred />
   <div class="app-layout openai-account-workbench mx-auto w-full min-w-0 space-y-4 p-3 sm:p-4 md:p-6" data-testid="openai-reauthorization-view">
     <header class="oauth-workbench-heading">
-      <button type="button" class="oauth-icon-button oauth-workbench-back" title="返回账号管理" aria-label="返回账号管理" @click="backToAccounts">
+      <button type="button" class="oauth-icon-button oauth-workbench-back" :title="backLabel" :aria-label="backLabel" @click="backToAccounts">
         <Icon name="arrowLeft" size="sm" :stroke-width="2" />
       </button>
       <h1 class="text-2xl font-semibold text-gray-950 dark:text-white">XIASS工作台</h1>
@@ -22,6 +22,18 @@
         >
           <Icon name="userPlus" size="sm" :stroke-width="2" />
           <span>批量添加</span>
+        </button>
+        <button type="button" role="tab" :aria-selected="activeWorkspace === 'oauth'" class="workbench-tab"
+          :class="activeWorkspace === 'oauth' ? 'workbench-tab-active' : 'workbench-tab-idle'"
+          data-testid="oauth-workspace-tab" @click="activeWorkspace = 'oauth'">
+          <Icon name="key" size="sm" :stroke-width="2" />
+          <span>OAuth 添加</span>
+        </button>
+        <button v-if="canRegister" type="button" role="tab" :aria-selected="activeWorkspace === 'registration'" class="workbench-tab"
+          :class="activeWorkspace === 'registration' ? 'workbench-tab-active' : 'workbench-tab-idle'"
+          data-testid="registration-workspace-tab" @click="activeWorkspace = 'registration'">
+          <Icon name="mail" size="sm" :stroke-width="2" />
+          <span>账号注册</span>
         </button>
         <button
           type="button"
@@ -66,7 +78,7 @@
           </button>
         </div>
       </div>
-      <div class="oauth-workbench-actions">
+      <div v-if="!delegated && activeWorkspace !== 'oauth' && activeWorkspace !== 'registration'" class="oauth-workbench-actions">
         <div class="authorization-mode-selector" role="radiogroup" aria-label="当前授权浏览器">
           <span class="authorization-mode-label">授权方式</span>
           <button
@@ -101,7 +113,7 @@
           <span>Ads 设置</span>
         </button>
       </div>
-      <div class="team-child-entry">
+      <div v-if="!delegated" class="team-child-entry">
         <button type="button" class="team-child-entry-button" data-testid="team-child-creation-entry" @click="openTeamChildCreation">
           <span class="team-child-entry-icon"><Icon name="users" size="sm" :stroke-width="2" /></span>
           <span>创建 Team 子号</span>
@@ -141,11 +153,15 @@
       </button>
     </section>
 
-    <section v-show="activeWorkspace === 'batch'" class="oauth-workbench-surface min-w-0 overflow-hidden">
+    <WorkbenchRegistration v-if="canRegister && activeWorkspace === 'registration'" class="oauth-workbench-surface" />
+
+    <section v-show="activeWorkspace === 'batch' || activeWorkspace === 'oauth'" class="oauth-workbench-surface min-w-0 overflow-hidden">
         <header class="oauth-module-header">
           <div class="flex items-center gap-2">
             <span class="oauth-module-icon"><Icon name="userPlus" size="sm" :stroke-width="2" /></span>
-            <h2 class="text-base font-semibold text-gray-950 dark:text-white">批量添加账号</h2>
+            <h2 class="text-base font-semibold text-gray-950 dark:text-white">{{ activeWorkspace === 'oauth' ? 'OAuth 添加' : '批量添加账号' }}</h2>
+            <span v-if="activeWorkspace === 'oauth'" class="text-xs text-gray-500 dark:text-gray-300">本机浏览器</span>
+            <span v-else-if="delegated" class="text-xs text-gray-500 dark:text-gray-300">内置浏览器</span>
           </div>
         </header>
         <div v-if="batchOptionsError" class="border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/25 dark:text-red-300" role="alert">{{ batchOptionsError }}</div>
@@ -153,12 +169,16 @@
           <Icon name="refresh" size="sm" class="animate-spin" />
           正在读取账号配置
         </div>
-        <div v-else class="px-4 py-5 sm:px-5">
+        <div v-else-if="!batchOptionsError" class="px-4 py-5 sm:px-5">
           <BatchOpenAIOAuthModal
             embedded
             :groups="groups"
             :proxies="proxies"
-            :browser-mode="authorizationBrowserMode"
+            :workbench-pools="accountPools"
+            :grant-id="grantId"
+            :bound-group-id="boundGroupId"
+            :manual-oauth="activeWorkspace === 'oauth'"
+            :browser-mode="delegated ? 'server' : authorizationBrowserMode"
             :show-browser-mode-selector="false"
             @created="handleBatchAccountCreated"
           />
@@ -338,6 +358,8 @@
 
     <section v-show="activeWorkspace === 'credentials'" class="oauth-workbench-surface min-w-0 overflow-hidden">
       <OpenAIOAuthCredentialLibraryPanel
+        :delegated="delegated"
+        :grant-id="grantId"
         :active="activeWorkspace === 'credentials'"
         @updated="handleCredentialLibraryUpdated"
       />
@@ -373,7 +395,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@/components/icons'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -384,9 +406,11 @@ import BatchOpenAIOAuthModal from '@/components/account/BatchOpenAIOAuthModal.vu
 import AdsPowerHelperSetupDialog from '@/components/admin/account/AdsPowerHelperSetupDialog.vue'
 import OpenAIOAuthCredentialLibraryPanel from '@/components/admin/account/OpenAIOAuthCredentialLibraryPanel.vue'
 import { accountsAPI, groupsAPI, proxiesAPI } from '@/api/admin'
+import { useAuthStore } from '@/stores/auth'
+import { createWorkbenchAPI, workbenchAPI as defaultWorkbenchAPI } from '@/api/admin/workbench'
 import { accountPoolsAPI, buildAccountPoolLookup, type AccountPool } from '@/api/admin/accountPools'
 import {
-  openAIReauthorizationAPI,
+  createOpenAIReauthorizationAPI, openAIReauthorizationAPI as adminReauthorizationAPI,
   type OpenAIReauthorizationAccountStatus,
   type OpenAIReauthorizationTask,
 } from '@/api/admin/openaiReauthorization'
@@ -401,6 +425,20 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const WorkbenchRegistration = defineAsyncComponent(() => import('@/components/admin/account/WorkbenchRegistration.vue'))
+const props = defineProps<{ grantId?: number }>()
+const workbenchAPI = props.grantId ? createWorkbenchAPI(props.grantId) : defaultWorkbenchAPI
+const openAIReauthorizationAPI = props.grantId ? createOpenAIReauthorizationAPI(props.grantId) : adminReauthorizationAPI
+const boundGroupId = ref<number | null>(null)
+const delegated = computed(() => props.grantId !== undefined)
+const canRegister = computed(() => !delegated.value && auth.isAdmin)
+watch(() => auth.user?.role, (role, previous) => {
+  if (previous && role !== previous && !auth.isAdmin) {
+    void router.replace(role ? '/dashboard' : '/login')
+  }
+})
+const backLabel = computed(() => delegated.value ? '返回号池管理' : '返回账号管理')
 const accounts = ref<Account[]>([])
 const accountStatuses = ref<OpenAIReauthorizationAccountStatus[]>([])
 const tasks = ref<OpenAIReauthorizationTask[]>([])
@@ -432,9 +470,12 @@ type AuthorizationBrowserMode = 'server' | 'adspower'
 const authorizationBrowserMode = ref<AuthorizationBrowserMode>('server')
 const queuedAuthorizationBrowserMode = ref<AuthorizationBrowserMode>('server')
 const pendingAuthorization = ref<{ accounts: Account[]; batch: boolean; browserMode: AuthorizationBrowserMode } | null>(null)
-type WorkbenchWorkspace = 'batch' | 'reauthorization' | 'history' | 'credentials'
+type WorkbenchWorkspace = 'batch' | 'oauth' | 'registration' | 'reauthorization' | 'history' | 'credentials'
 type HistoryFilter = 'all' | 'unauthorized' | 'first' | 'second'
 const activeWorkspace = ref<WorkbenchWorkspace>(initialWorkspace())
+watch(canRegister, allowed => {
+  if (!allowed && activeWorkspace.value === 'registration') activeWorkspace.value = 'batch'
+})
 const historyFilter = ref<HistoryFilter>('all')
 const historyFilterOptions: Array<{ value: HistoryFilter; label: string }> = [
   { value: 'all', label: '全部' },
@@ -446,6 +487,7 @@ const completingTaskIDs = new Set<string>()
 const smsTaskIDs = new Set<string>()
 const historyRefreshedTaskEvents = new Set<string>()
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let lastStatusRead = 0
 let disposed = false
 
 const activeStatuses = new Set(['queued', 'running', 'ready'])
@@ -454,7 +496,9 @@ const restrictionReasons = new Set(['account_banned', 'account_deleted_or_disabl
 
 function initialWorkspace(): WorkbenchWorkspace {
   const raw = Array.isArray(route.query.workspace) ? route.query.workspace[0] : route.query.workspace
-  if (raw === 'batch' || raw === 'reauthorization' || raw === 'history' || raw === 'credentials') return raw
+  if (raw === 'registration' && canRegister.value) return raw
+  if (raw === 'batch' || raw === 'oauth' || raw === 'reauthorization' || raw === 'history' || raw === 'credentials') return raw
+  if (delegated.value) return 'batch'
   return 'reauthorization'
 }
 
@@ -476,7 +520,16 @@ const taskByAccountID = computed(() => {
 })
 
 const statusByAccountID = computed(() => new Map(accountStatuses.value.map(item => [item.account.id, item])))
-const accountPoolLookup = computed(() => buildAccountPoolLookup(accountPools.value))
+const accountPoolLookup = computed(() => {
+  if (!delegated.value) return buildAccountPoolLookup(accountPools.value)
+  const pools = new Map(accountPools.value.map(pool => [pool.id, pool]))
+  const lookup: Record<string, AccountPool> = {}
+  for (const account of accounts.value) {
+    const pool = pools.get(Number(account.extra?.xiass_account_pool))
+    if (pool) lookup[String(account.id)] = pool
+  }
+  return lookup
+})
 const workbenchPoolOptions = computed(() => [
   { value: '', label: '全部号池' },
   { value: '__none__', label: '未加入号池' },
@@ -511,7 +564,7 @@ const filterMatchedHistoryAccounts = computed(() => historyAccounts.value.filter
 const filteredHistoryAccounts = computed(() => historyFilter.value === 'all'
   ? filterMatchedHistoryAccounts.value
   : filterMatchedHistoryAccounts.value.filter(account => historyAuthorizationBucket(account) === historyFilter.value))
-const visibleActiveCount = computed(() => filteredReauthorizationAccounts.value.filter(account => activeStatuses.has(taskFor(account)?.status || '')).length)
+const visibleActiveCount = computed(() => filteredReauthorizationAccounts.value.filter(account => isActive(account) || automaticResult(account) === 'running').length)
 const pendingCount = computed(() =>
   filteredReauthorizationAccounts.value.filter(account => {
     const risk = statusFor(account)?.risk_level
@@ -523,7 +576,7 @@ const batchStartableAccounts = computed(() => filteredReauthorizationAccounts.va
 const deleteConfirmationMessage = computed(() => {
   const account = pendingDeleteAccount.value
   if (!account) return ''
-  return `#${account.id} ${account.name} 将从账号管理中完整删除。所属分组、账号登录资料中的邮箱、密码、2FA 和邮箱验证码 Token 会同时删除，此操作不可撤销。`
+  return `#${account.id} ${account.name} 将从账号管理中完整删除，所有分组都将失去该账号。账号登录资料中的邮箱、密码、2FA 和邮箱验证码 Token 会同时删除，此操作不可撤销。`
 })
 
 const authorizationConfirmationDanger = computed(() => {
@@ -538,6 +591,7 @@ const authorizationConfirmationTitle = computed(() => {
   const status = statusFor(pending.accounts[0])
   if (status?.risk_level === 'cooldown') return '高风险：冷静期内再次授权'
   if (status?.risk_level === 'blocked') return '账号已停用或封禁'
+  if (!status?.requires_risk_confirmation && automaticResult(pending.accounts[0]) === 'failed') return '确认手动重试授权'
   return status?.requires_risk_confirmation ? '高风险：再次 401 重新授权' : '确认首次 401 重新授权'
 })
 
@@ -564,6 +618,7 @@ const authorizationConfirmationMessage = computed(() => {
   if (status?.requires_risk_confirmation) {
     return `#${account.id} ${account.name} 已经成功进行过 401 重新授权，现在是第 ${status.current_authorization_number} 次掉授权。建议不要再授权，继续可能导致封号。仅在你已确认风险时继续。${browserNote}`
   }
+  if (automaticResult(account) === 'failed') return `#${account.id} ${account.name} 上次自动授权未完成。${failureText(account)} 本次将手动重试。${browserNote}`
   return `#${account.id} ${account.name} 将开始第一次 401 重新授权。授权结果、失败原因和是否封号都会保存在本工作台。${browserNote}`
 })
 
@@ -580,6 +635,7 @@ function queryAccountIDs(): number[] {
 
 async function loadAccounts() {
   const result = await openAIReauthorizationAPI.accounts(queryAccountIDs())
+  lastStatusRead = Date.now()
   accountStatuses.value = result.items.map(normalizeUntrackedAuthorizationStatus)
   accounts.value = accountStatuses.value.map(item => item.account)
 }
@@ -604,6 +660,15 @@ async function loadBatchOptions() {
   batchOptionsLoading.value = true
   batchOptionsError.value = ''
   try {
+    if (delegated.value) {
+      const options = await workbenchAPI.options()
+      if (!props.grantId || options.pools.length !== 1) throw new Error('请从号池管理重新进入工作台。')
+      boundGroupId.value = options.group_id
+      groups.value = options.groups
+      proxies.value = options.proxies
+      accountPools.value = options.pools.map(pool => ({ ...pool, account_ids: [] }))
+      return
+    }
     const [availableGroups, availableProxies, availablePools] = await Promise.all([
       groupsAPI.getAll('openai'),
       proxiesAPI.getAll(),
@@ -658,6 +723,13 @@ function statusFor(account: Account): OpenAIReauthorizationAccountStatus | undef
   return statusByAccountID.value.get(account.id)
 }
 
+// Server jobs belong to the worker, not the operator's list of controllable tasks.
+function automaticResult(account: Account) {
+  const status = statusFor(account)
+  if (!status?.current_needs_reauthorization || status.last_initiator !== 'automatic' || taskFor(account)) return
+  return status.last_result
+}
+
 function accountEmail(account: Account): string {
   const email = typeof account.credentials?.email === 'string' ? account.credentials.email.trim() : ''
   return email || account.name
@@ -700,7 +772,7 @@ function loginMethodClass(account: Account): string {
 }
 
 function canStart(account: Account): boolean {
-  if (busyAccountIDs.value.has(account.id)) return false
+  if (busyAccountIDs.value.has(account.id) || automaticResult(account) === 'running') return false
   if (!accountLoginMethod(account)) return false
   const status = statusFor(account)
   if (!status) return false
@@ -714,7 +786,7 @@ function canStart(account: Account): boolean {
 }
 
 function canRecoverAccountState(account: Account): boolean {
-  if (busyAccountIDs.value.has(account.id) || isActive(account)) return false
+  if (busyAccountIDs.value.has(account.id) || isActive(account) || automaticResult(account) === 'running') return false
   const status = statusFor(account)
   if (!status || status.risk_level === 'blocked') return false
   const task = taskFor(account)
@@ -725,7 +797,7 @@ async function recoverAccountState(account: Account) {
   if (!canRecoverAccountState(account)) return
   setBusy(account.id, true)
   try {
-    await accountsAPI.clearError(account.id)
+    await (delegated.value ? workbenchAPI : accountsAPI).clearError(account.id)
     operationNotice.value = `#${account.id} ${account.name} 的可恢复错误状态已清理。`
     const next = new Map(localErrors.value)
     next.delete(account.id)
@@ -750,6 +822,7 @@ function retryLabel(account: Account): string {
   if (busyAccountIDs.value.has(account.id)) return '正在启动'
   if (task?.reason === 'account_state_recovery_failed') return '重试恢复状态'
   if (statusFor(account)?.risk_level === 'cooldown' || statusFor(account)?.risk_level === 'blocked' || statusFor(account)?.requires_risk_confirmation) return '继续授权'
+  if (automaticResult(account) === 'failed') return '手动重试'
   return task && terminalFailureStatuses.has(task.status) ? '重试本次授权' : '开始授权'
 }
 
@@ -816,6 +889,8 @@ const reasonLabels: Record<string, string> = {
 
 function statusLabel(account: Account): string {
   if (localErrors.value.has(account.id)) return '启动失败'
+  if (automaticResult(account) === 'running') return '自动授权中'
+  if (automaticResult(account) === 'failed') return '自动授权未完成'
   const task = taskFor(account)
   if (!task) return '等待授权'
   if (task.status === 'completed') return '授权成功'
@@ -825,6 +900,8 @@ function statusLabel(account: Account): string {
 }
 
 function stepLabel(account: Account): string {
+  if (automaticResult(account) === 'running') return '后台处理中'
+  if (automaticResult(account) === 'failed') return '自动任务已停止'
   const task = taskFor(account)
   if (!task) return '尚未启动'
   if (task.status === 'failed' && ['adspower_profile_limit', 'adspower_profile_busy', 'automation_start_failed'].includes(task.reason || '')) return '启动阶段失败 · 尚未进入登录'
@@ -835,6 +912,10 @@ function stepLabel(account: Account): string {
 function failureText(account: Account): string {
   const local = localErrors.value.get(account.id)
   if (local) return local
+  if (automaticResult(account) === 'failed') {
+    const reason = statusFor(account)?.last_reason || ''
+    return reasonLabels[reason] || '后台授权未完成，请核对账号状态。'
+  }
   const task = taskFor(account)
   if (!task || !terminalFailureStatuses.has(task.status)) return ''
   return reasonLabels[task.reason || ''] || 'OpenAI OAuth 重新授权未完成。'
@@ -858,7 +939,7 @@ function progressClass(account: Account): string {
 
 function statusClass(account: Account): string {
   const task = taskFor(account)
-  if (localErrors.value.has(account.id) || (task && terminalFailureStatuses.has(task.status))) return 'text-red-600 dark:text-red-400'
+  if (localErrors.value.has(account.id) || automaticResult(account) === 'failed' || (task && terminalFailureStatuses.has(task.status))) return 'text-red-600 dark:text-red-400'
   if (task?.status === 'completed') return 'text-green-600 dark:text-green-400'
   if (task && activeStatuses.has(task.status)) return 'text-primary-600 dark:text-primary-400'
   return 'text-gray-800 dark:text-gray-200'
@@ -866,6 +947,12 @@ function statusClass(account: Account): string {
 
 function elapsedText(account: Account): string {
   const task = taskFor(account)
+  if (!task && automaticResult(account)) {
+    const status = statusFor(account)
+    const start = Date.parse(status?.last_attempt_at || '')
+    const end = status?.last_result === 'running' ? now.value : Date.parse(status?.last_result_at || '')
+    return end >= start ? `${Math.round((end - start) / 1000)} 秒` : ''
+  }
   if (!task?.created_at) return '0 秒'
   const end = task.finished_at ? Date.parse(task.finished_at) : now.value
   const start = Date.parse(task.created_at)
@@ -1092,7 +1179,7 @@ async function confirmDeleteAccount() {
     if (task && activeStatuses.has(task.status)) {
       mergeTask(await openAIReauthorizationAPI.cancel(task.task_id))
     }
-    await accountsAPI.delete(account.id)
+    await (delegated.value ? workbenchAPI : accountsAPI).delete(account.id)
     accounts.value = accounts.value.filter(candidate => candidate.id !== account.id)
     accountStatuses.value = accountStatuses.value.filter(candidate => candidate.account.id !== account.id)
     queuedAccountIDs.value = queuedAccountIDs.value.filter(id => id !== account.id)
@@ -1125,7 +1212,7 @@ async function startAccount(account: Account, acknowledgeRisk = false, browserMo
 			tasks.value = tasks.value.filter(candidate => candidate.task_id !== current?.task_id)
 			current = undefined
 		}
-    const requestedBrowserMode = browserMode === 'adspower' ? 'adspower' : undefined
+    const requestedBrowserMode = delegated.value ? 'server' : browserMode === 'adspower' ? 'adspower' : undefined
     const restartCurrent = (taskID: string) => requestedBrowserMode
       ? openAIReauthorizationAPI.restart(taskID, acknowledgeRisk, requestedBrowserMode)
       : openAIReauthorizationAPI.restart(taskID, acknowledgeRisk)
@@ -1194,13 +1281,13 @@ function setAuthorizationBrowserMode(browserMode: AuthorizationBrowserMode) {
 
 function requestStartAccount(account: Account) {
   if (!canStart(account)) return
-  pendingAuthorization.value = { accounts: [account], batch: false, browserMode: authorizationBrowserMode.value }
+  pendingAuthorization.value = { accounts: [account], batch: false, browserMode: delegated.value ? 'server' : authorizationBrowserMode.value }
 }
 
 function requestStartAll() {
   const candidates = batchStartableAccounts.value
   if (!candidates.length) return
-  pendingAuthorization.value = { accounts: [...candidates], batch: true, browserMode: authorizationBrowserMode.value }
+  pendingAuthorization.value = { accounts: [...candidates], batch: true, browserMode: delegated.value ? 'server' : authorizationBrowserMode.value }
 }
 
 function confirmAuthorization() {
@@ -1272,6 +1359,11 @@ async function syncTasks(showError = true) {
     if (terminalEvents.some(event => !historyRefreshedTaskEvents.has(event))) {
       terminalEvents.forEach(event => historyRefreshedTaskEvents.add(event))
       await loadAccounts()
+    } else if (!document.hidden && Date.now() - lastStatusRead >= 5000 && reauthorizationAccounts.value.some(account =>
+      !taskFor(account) && (automaticResult(account) === 'running' || (statusFor(account)?.risk_level === 'first' && !statusFor(account)?.last_result && accountLoginMethod(account)))
+    )) {
+      lastStatusRead = Date.now()
+      await loadAccounts()
     }
     void pumpQueue()
   } catch (error) {
@@ -1309,7 +1401,7 @@ function schedulePoll() {
 }
 
 function backToAccounts() {
-  void router.push({ name: 'AdminAccounts' })
+  void router.push(delegated.value ? '/pool-status' : { name: 'AdminAccounts' })
 }
 
 function openTeamChildCreation() {
@@ -1409,7 +1501,7 @@ onBeforeUnmount(() => {
 
 .oauth-workbench-nav {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
   min-width: 0;
   align-items: stretch;
   column-gap: 0.75rem;
@@ -2082,7 +2174,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
 }
 
-@media (max-width: 1199px) {
+@media (max-width: 1399px) {
   .oauth-workbench-nav {
     grid-template-columns: minmax(0, 1fr) max-content;
     row-gap: 0.4rem;
@@ -2104,6 +2196,9 @@ onBeforeUnmount(() => {
     border-color: rgb(123 178 199 / 0.2);
   }
 
+}
+
+@media (max-width: 1199px) {
   .oauth-account-row,
   .oauth-history-row {
     grid-template-columns: minmax(0, 1fr);

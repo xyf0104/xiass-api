@@ -169,6 +169,7 @@
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
 import { accountsAPI } from '@/api/admin'
+import { createWorkbenchAPI } from '@/api/admin/workbench'
 import { saveOpenAIAccountReauthorizationCredentials } from '@/api/admin/teamChild'
 import type { OpenAIAccountReauthorizationCredentialsRequest } from '@/api/admin/teamChild'
 import { parseAccountCredentials } from '@/features/token-converter/accountCredentials'
@@ -177,7 +178,7 @@ import { normalizeBase32Secret } from '@/features/token-converter/totp'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account } from '@/types'
 
-const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
+const props = withDefaults(defineProps<{ active?: boolean; delegated?: boolean; grantId?: number }>(), { active: true })
 const emit = defineEmits<{ updated: [] }>()
 
 type LoginMode = 'password' | 'email_code'
@@ -469,6 +470,11 @@ async function loadAccounts() {
   loading.value = true
   loadError.value = ''
   try {
+    if (props.delegated) {
+      accounts.value = await createWorkbenchAPI(props.grantId).accounts()
+      loaded.value = true
+      return
+    }
     const found: Account[] = []
     let page = 1
     while (true) {
@@ -506,7 +512,8 @@ async function saveTarget(target: CredentialTarget): Promise<Account> {
       ...(status?.has_xiass_openai_oauth_reauth_totp_secret_encrypted === true ? {} : { totp_secret: target.credential.totpSecret }),
     }
   }
-  return saveOpenAIAccountReauthorizationCredentials(target.account.id, payload)
+  return props.grantId ? saveOpenAIAccountReauthorizationCredentials(target.account.id, payload, props.grantId)
+    : saveOpenAIAccountReauthorizationCredentials(target.account.id, payload)
 }
 
 async function saveAll() {

@@ -64,6 +64,21 @@ func TestAdminService_UpdateUser_PromoteToAdmin(t *testing.T) {
 	require.Equal(t, []int64{42}, invalidator.userIDs, "角色变更应失效认证缓存")
 }
 
+func TestWorkbenchAdminGrantAndRevoke(t *testing.T) {
+	base := &userRepoStub{user: &User{ID: 42, Email: "u@example.com", Role: RoleUser}}
+	repo := &rpmUserRepoStub{userRepoStub: base}
+	invalidator := &authCacheInvalidatorStub{}
+	svc := &adminServiceImpl{userRepo: repo, redeemCodeRepo: &redeemRepoStub{}, authCacheInvalidator: invalidator}
+	for _, role := range []string{RoleWorkbenchAdmin, RoleUser} {
+		updated, err := svc.UpdateUser(context.Background(), 42, &UpdateUserInput{Role: role})
+		require.NoError(t, err)
+		require.Equal(t, role, updated.Role)
+		require.False(t, updated.IsAdmin())
+		base.user = updated
+	}
+	require.Equal(t, []int64{42, 42}, invalidator.userIDs)
+}
+
 func TestAdminService_UpdateUser_RoleOmittedKeepsExisting(t *testing.T) {
 	base := &userRepoStub{user: &User{ID: 42, Email: "u@example.com", Role: RoleAdmin}}
 	repo := &rpmUserRepoStub{userRepoStub: base}
@@ -108,6 +123,9 @@ func TestAdminService_UpdateUser_DemoteLastAdminRejected(t *testing.T) {
 	require.Contains(t, err.Error(), "last admin")
 	require.Nil(t, repo.lastUpdated, "最后一个管理员不应被降级持久化")
 	require.Equal(t, 1, repo.listCalls, "降级路径应触发管理员计数")
+	_, err = svc.UpdateUser(context.Background(), 42, &UpdateUserInput{Role: RoleWorkbenchAdmin})
+	require.ErrorContains(t, err, "last admin")
+	require.Nil(t, repo.lastUpdated)
 }
 
 func TestAdminService_UpdateUser_DemoteAdminAllowedWhenOthersExist(t *testing.T) {

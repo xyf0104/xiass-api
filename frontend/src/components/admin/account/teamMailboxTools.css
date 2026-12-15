@@ -1,0 +1,185 @@
+.team-oauth-mailbox-actions :deep(.btn) {
+  border-radius: 11px;
+}
+
+.team-oauth-side-module {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.65rem;
+  border: 1px solid rgb(229 231 235);
+  border-radius: 14px;
+  background: rgb(249 250 251);
+  padding: 0.8rem;
+}
+
+:global(.dark .team-oauth-side-module) {
+  border-color: rgb(75 85 99);
+  background: rgb(20 34 53 / 0.72);
+}
+
+.team-oauth-side-module-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgb(17 24 39);
+}
+
+.team-oauth-side-module-heading h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.team-oauth-side-module-icon {
+  display: inline-flex;
+  height: 1.75rem;
+  width: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: rgb(14 165 233 / 0.12);
+  color: rgb(2 132 199);
+}
+
+:global(.dark .team-oauth-side-module-heading) {
+  color: rgb(243 244 246);
+}
+
+:global(.dark .team-oauth-side-module-icon) {
+  background: rgb(8 145 178 / 0.2);
+  color: rgb(103 232 249);
+}
+
+.team-oauth-side-label {
+  display: block;
+  color: rgb(107 114 128);
+  font-size: 0.68rem;
+  line-height: 1rem;
+}
+
+:global(.dark .team-oauth-side-label) {
+  color: rgb(156 163 175);
+}
+
+.team-oauth-mailbox-value,
+.team-oauth-password-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid rgb(229 231 235);
+  border-radius: 11px;
+  background: rgb(249 250 251);
+  padding: 0.55rem 0.6rem;
+}
+
+.team-oauth-mailbox-value > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.team-oauth-mailbox-value code {
+  min-width: 0;
+  color: rgb(17 24 39);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.1rem;
+}
+
+.team-oauth-password-row {
+  background: rgb(243 244 246);
+}
+
+:global(.dark .team-oauth-mailbox-value),
+:global(.dark .team-oauth-password-row) {
+  border-color: rgb(55 65 81);
+  background: rgb(31 41 55 / 0.68);
+}
+
+:global(.dark .team-oauth-mailbox-value code) {
+  color: rgb(229 231 235);
+}
+
+.team-oauth-icon-button {
+  display: inline-flex;
+  height: 1.8rem;
+  width: 1.8rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(209 213 219);
+  border-radius: 10px;
+  color: rgb(75 85 99);
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.team-oauth-icon-button:hover:not(:disabled) {
+  border-color: rgb(14 165 233);
+  background: rgb(224 242 254);
+  color: rgb(3 105 161);
+}
+
+.team-oauth-icon-button:focus-visible {
+  outline: 2px solid rgb(14 165 233);
+  outline-offset: 2px;
+}
+
+.team-oauth-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+:global(.dark .team-oauth-icon-button) {
+  border-color: rgb(75 85 99);
+  color: rgb(209 213 219);
+}
+
+:global(.dark .team-oauth-icon-button:hover:not(:disabled)) {
+  border-color: rgb(34 211 238);
+  background: rgb(8 145 178 / 0.2);
+  color: rgb(165 243 252);
+}
+
+.team-oauth-mailbox-actions {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.team-oauth-history-link {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: rgb(2 132 199);
+  font-size: 0.7rem;
+  text-align: left;
+  transition: color 160ms ease;
+}
+
+.team-oauth-history-link:hover {
+  color: rgb(3 105 161);
+}
+
+.team-oauth-history-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.dark .team-oauth-history-link) {
+  color: rgb(103 232 249);
+}
+
+:global(.dark .team-oauth-history-link:hover) {
+  color: rgb(165 243 252);
+}

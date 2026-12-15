@@ -157,7 +157,11 @@ func (s *adminServiceImpl) ApplyOpenAIReauthorizationAutoCredentials(ctx context
 	if !ok {
 		return false, errors.New("OpenAI automatic reauthorization storage is unavailable")
 	}
-	return repo.ApplyOpenAIReauthorizationAutoCredentials(ctx, expected, claim, credentials, next)
+	applied, err := repo.ApplyOpenAIReauthorizationAutoCredentials(ctx, expected, claim, credentials, next)
+	if err == nil && applied && s.runtimeBlocker != nil {
+		s.runtimeBlocker.ClearAccountSchedulingBlock(expected.ID)
+	}
+	return applied, err
 }
 
 func OpenAIReauthorizationStateFromAccount(account *Account) OpenAIReauthorizationState {

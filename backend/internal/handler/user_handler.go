@@ -22,6 +22,9 @@ type UserHandler struct {
 	emailCache            service.EmailCache
 	affiliateService      *service.AffiliateService
 	userPlatformQuotaRepo service.UserPlatformQuotaRepository
+	poolQuota             *service.PoolQuotaRefresher
+	poolConcurrency       *service.ConcurrencyService
+	poolScheduling        service.PoolSchedulingService
 }
 
 // NewUserHandler creates a new UserHandler

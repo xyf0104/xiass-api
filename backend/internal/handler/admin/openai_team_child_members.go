@@ -128,6 +128,10 @@ func (h *OpenAIOAuthHandler) teamChildMemberAutomationRequest(c *gin.Context, me
 		return
 	}
 	if result.StatusCode < http.StatusOK || result.StatusCode >= http.StatusMultipleChoices {
+		if strings.HasPrefix(path, "/registrations/") && result.StatusCode == http.StatusNotFound {
+			response.Error(c, http.StatusBadGateway, "注册组件不可用，请检查自动化服务版本")
+			return
+		}
 		message := teamChildAutomationErrorMessage(resultBody)
 		response.Error(c, result.StatusCode, message)
 		return

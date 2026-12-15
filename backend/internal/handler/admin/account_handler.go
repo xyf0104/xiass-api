@@ -2157,6 +2157,10 @@ func (h *AccountHandler) ClearError(c *gin.Context) {
 		}
 	}
 
+	if isWorkbenchAdmin(c) {
+		response.Success(c, gin.H{"id": account.ID, "status": account.Status})
+		return
+	}
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
 }
 

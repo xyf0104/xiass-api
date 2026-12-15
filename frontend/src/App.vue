@@ -4,6 +4,7 @@ import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import AdminComplianceDialog from '@/components/admin/AdminComplianceDialog.vue'
+import { usePoolStatusStore } from '@/stores/poolStatus'
 import { resolveRouteDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/common/AnnouncementPopup.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -149,6 +150,13 @@ function onAdminComplianceRequired(event: Event) {
   adminComplianceStore.requireAcknowledgement(detail)
 }
 
+function onWorkbenchScopeChanged(event: Event) {
+  const grantId = (event as CustomEvent<number>).detail
+  if (route.name !== 'PoolWorkbench' || Number(route.params.grantID) !== grantId) return
+  void usePoolStatusStore().refresh()
+  void router.replace({ name: 'PoolStatus' })
+}
+
 watch(
   () => authStore.isAuthenticated,
   (isAuthenticated, oldValue) => {
@@ -198,10 +206,12 @@ onBeforeUnmount(() => {
   themeObserver?.disconnect()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('admin-compliance-required', onAdminComplianceRequired)
+  window.removeEventListener('workbench-scope-changed', onWorkbenchScopeChanged)
 })
 
 onMounted(async () => {
   window.addEventListener('admin-compliance-required', onAdminComplianceRequired)
+  window.addEventListener('workbench-scope-changed', onWorkbenchScopeChanged)
   themeObserver = new MutationObserver(() => updateSiteIcons(appStore.siteLogo))
   themeObserver.observe(document.documentElement, {
     attributes: true,
@@ -235,9 +245,14 @@ onMounted(async () => {
     <AppLayout v-if="usesPersistentAppLayout">
       <component :is="Component" />
     </AppLayout>
-    <component :is="Component" v-else />
+    <component
+      :is="Component"
+      v-else-if="(route.name !== 'AdminOpenAIReauthorization' && route.name !== 'PoolWorkbench') || !adminComplianceStore.shouldShow"
+      :key="route.name === 'PoolWorkbench' ? route.path : undefined"
+    />
   </RouterView>
   <Toast v-if="!isStandaloneTeamMailboxPage" />
   <AnnouncementPopup v-if="!isStandaloneSMSHost && !isStandaloneTeamMailboxPage" />
-  <AdminComplianceDialog v-if="!isStandaloneSMSHost && !isStandaloneTeamMailboxPage" />
+  <AdminComplianceDialog v-if="!isStandaloneSMSHost && !isStandaloneTeamMailboxPage"
+    :grant-id="route.name === 'PoolWorkbench' ? Number(route.params.grantID) : undefined" />
 </template>

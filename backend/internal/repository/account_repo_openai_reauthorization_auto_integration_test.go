@@ -76,6 +76,60 @@ func automaticReauthorizationPGOutboxCount(t *testing.T, accountID int64) int {
 	return count
 }
 
+func TestAutomaticReauthorizationPGSchedulingOnSuccess(t *testing.T) {
+	ctx := context.Background()
+	repo := newAccountRepositoryWithSQL(integrationEntClient, integrationDB, nil)
+	for _, tc := range []struct {
+		name, initial, current              string
+		wasOn, expired, fail, applied, want bool
+	}{
+		{"paused active", "active", "active", false, false, false, true, true},
+		{"paused error", "error", "error", false, false, false, true, true},
+		{"disabled while running", "active", "disabled", false, false, false, false, false},
+		{"manually paused while running", "active", "active", true, false, false, true, false},
+		{"expired", "active", "active", false, true, false, true, false},
+		{"failed", "active", "active", false, false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := automaticReauthorizationPGAccount(t, map[string]any{"codex_7d_used_percent": 96})
+			_, err := integrationDB.Exec(`UPDATE accounts SET schedulable=$2, status=$3, rate_limit_reset_at=now()+interval '15 minutes' WHERE id=$1`, a.ID, tc.wasOn, tc.initial)
+			require.NoError(t, err)
+			claim, state := automaticReauthorizationPGClaim(a.ID, "schedule")
+			claim.RestoreSchedulable, state.AutoRestoreSchedulable = !tc.wasOn, !tc.wasOn
+			claimed, err := repo.ClaimOpenAIReauthorizationAutoAttempt(ctx, a, claim, state)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			_, err = integrationDB.Exec(`UPDATE accounts SET schedulable=false, status=$2, auto_pause_on_expired=true,
+				expires_at=CASE WHEN $3 THEN now()-interval '1 minute' ELSE NULL END WHERE id=$1`, a.ID, tc.current, tc.expired)
+			require.NoError(t, err)
+			state.LastResult = service.OpenAIReauthorizationResultSuccess
+			if tc.fail {
+				state.LastResult = service.OpenAIReauthorizationResultFailed
+			}
+			applied, err := repo.ApplyOpenAIReauthorizationAutoCredentials(ctx, a, claim, map[string]any{"_token_version": 5}, state)
+			if tc.fail {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.applied, applied)
+			var on, limited, cleared bool
+			var status string
+			require.NoError(t, integrationDB.QueryRow(`SELECT schedulable, status, rate_limit_reset_at>now() AND extra->>'codex_7d_used_percent'='96', temp_unschedulable_reason IS NULL FROM accounts WHERE id=$1`, a.ID).Scan(&on, &status, &limited, &cleared))
+			require.Equal(t, tc.want, on)
+			require.True(t, limited)
+			require.Equal(t, tc.applied, cleared)
+			if tc.applied {
+				require.Equal(t, "active", status)
+				require.Equal(t, 2, automaticReauthorizationPGOutboxCount(t, a.ID))
+			} else {
+				require.Equal(t, tc.current, status)
+				require.Equal(t, 1, automaticReauthorizationPGOutboxCount(t, a.ID))
+			}
+		})
+	}
+}
+
 func TestClaimOpenAIReauthorizationAutoPGClaimsMissingAndLegacyStateOnce(t *testing.T) {
 	stateKey := service.OpenAIReauthorizationStateExtraKey
 	tests := []struct {

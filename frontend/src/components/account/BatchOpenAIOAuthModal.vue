@@ -18,7 +18,8 @@
           <a class="btn btn-secondary btn-sm" :href="adsPowerHelperWindowsDownloadURL"><Icon name="download" size="sm" />Windows 安装包</a>
         </div>
       </div>
-      <fieldset v-if="!started" :disabled="loading || hasWork" class="space-y-4">
+      <fieldset v-if="manualOauth || !started" :disabled="manualBusy || (!manualOauth && (loading || hasWork))" class="space-y-4">
+        <template v-if="!manualOauth">
         <div class="inline-flex max-w-full overflow-x-auto rounded-md border border-gray-200 p-1 dark:border-dark-600" role="tablist" aria-label="批量登录方式">
           <button type="button" role="tab" class="batch-mode-tab" :class="loginMode === 'password' ? 'batch-mode-tab-active' : 'batch-mode-tab-idle'" :aria-selected="loginMode === 'password'" data-testid="batch-mode-password" @click="loginMode = 'password'">
             <Icon name="key" size="sm" />密码 + 2FA
@@ -42,7 +43,7 @@
           <span v-if="duplicates">已忽略 {{ duplicates }} 个重复邮箱</span>
           <span v-if="invalidLines.length" role="alert" class="text-red-600 dark:text-red-300">格式错误：第 {{ invalidLines.join('、') }} 行</span>
         </div>
-        <div v-if="showBrowserModeSelector">
+        <div v-if="showBrowserModeSelector && !grantId">
           <label class="input-label">授权浏览器</label>
           <div class="inline-flex max-w-full overflow-x-auto rounded-md border border-gray-200 p-1 dark:border-dark-600" role="group" aria-label="授权浏览器模式">
             <button type="button" class="batch-mode-tab" :class="settings.browser_mode === 'server' ? 'batch-mode-tab-active' : 'batch-mode-tab-idle'" :aria-pressed="settings.browser_mode === 'server'" data-testid="batch-browser-server" @click="settings.browser_mode = 'server'">
@@ -62,26 +63,42 @@
             <span class="shrink-0 text-emerald-700 dark:text-emerald-300">{{ loginMode === 'email_code' ? '邮箱 Token 已识别' : '密码与 2FA 已识别' }}</span>
           </div>
         </div>
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        </template>
+        <div class="grid gap-4" :class="grantId ? 'grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2 xl:grid-cols-3'">
           <div>
             <label class="input-label">号池</label>
-            <Select v-model="settings.pool_id" :options="poolOptions" :disabled="loading || hasWork" />
+            <div v-if="grantId" class="input truncate" data-testid="bound-pool">{{ pools[0]?.name || '号池不可用' }}</div>
+            <Select v-else v-model="settings.pool_id" :options="poolOptions" :disabled="manualBusy || loading || hasWork" />
           </div>
           <div>
-            <label class="input-label">出口代理</label>
-            <ProxySelector :model-value="effectiveProxy" :proxies="proxies" :disabled="settings.pool_id !== null || loading || hasWork" @update:model-value="settings.proxy_id = $event" />
+            <label class="input-label">{{ manualOauth ? '账号出口代理' : '出口代理' }}</label>
+            <div v-if="grantId" class="input truncate" data-testid="bound-proxy">{{ boundProxy?.name || '无可用代理' }}</div>
+            <ProxySelector v-else :model-value="effectiveProxy" :proxies="proxies" :test-proxy="testProxy" :disabled="manualBusy || settings.pool_id !== null || loading || hasWork" @update:model-value="settings.proxy_id = $event" />
           </div>
-          <div>
-            <label class="input-label">指纹收敛</label>
-            <Select v-model="settings.codex_fingerprint_mode" :options="fingerprintOptions" :disabled="loading || hasWork" />
-          </div>
-          <label class="block"><span class="input-label">并发数</span><input v-model.number="settings.concurrency" class="input" type="number" min="1" max="1000" step="1" /></label>
-          <label class="block"><span class="input-label">优先级</span><input v-model.number="settings.priority" class="input" type="number" min="0" max="1000" step="1" /></label>
+          <template v-if="grantId">
+            <div><span class="input-label">并发数</span><div data-testid="bound-concurrency" class="input">{{ settings.concurrency }}</div></div>
+            <div><span class="input-label">优先级</span><div data-testid="bound-priority" class="input">{{ settings.priority }}</div></div>
+          </template>
+          <template v-else>
+            <div>
+              <label class="input-label">指纹收敛</label>
+              <Select v-model="settings.codex_fingerprint_mode" :options="fingerprintOptions" :disabled="manualBusy || loading || hasWork" />
+            </div>
+            <label class="block"><span class="input-label">并发数</span><input v-model.number="settings.concurrency" class="input" type="number" min="1" max="1000" step="1" /></label>
+            <label class="block"><span class="input-label">优先级</span><input v-model.number="settings.priority" class="input" type="number" min="0" max="1000" step="1" /></label>
+          </template>
         </div>
-        <GroupSelector v-model="settings.group_ids" :groups="groups.filter(group => group.platform === 'openai')" platform="openai" :searchable="true" />
+        <GroupSelector v-if="!boundGroupId && !manualBusy" v-model="settings.group_ids" :groups="groups.filter(group => group.platform === 'openai')" platform="openai" :searchable="true" />
+        <p v-if="bindingError" role="alert" class="text-sm text-red-600 dark:text-red-300">{{ bindingError }}</p>
+        <p v-if="settings.pool_id !== null || settings.group_ids.length" data-testid="batch-target-groups" role="status"
+          class="break-words text-sm font-medium" :class="settings.group_ids.length ? 'text-primary-700 dark:text-primary-300' : 'text-amber-700 dark:text-amber-300'">
+          {{ manualOauth ? '所属分组' : '本批分组' }}：{{ settings.group_ids.length ? groupLabels(settings.group_ids) : '未分组（仅加入号池）' }}
+        </p>
       </fieldset>
 
-      <section v-if="rows.length" class="border-t border-gray-200 dark:border-dark-700">
+      <WorkbenchOAuthAdd v-if="manualOauth" :grant-id="grantId" :config="{ ...settings, proxy_id: effectiveProxy, browser_mode: undefined }"
+        :disabled="!configReady" @busy="manualBusy = $event" @created="emit('created')" />
+      <section v-if="!manualOauth && rows.length" class="border-t border-gray-200 dark:border-dark-700">
         <header class="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
             <h3 class="text-sm font-semibold">授权任务</h3>
@@ -123,7 +140,10 @@
             <div class="min-w-0">
               <div class="break-all text-sm font-medium">{{ row.email }}</div>
               <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ row.task?.login_method === 'email_code' ? '邮箱验证码登录' : '密码 + 2FA 登录' }}</div>
-              <div v-if="row.task?.account_id" class="mt-1 text-xs text-gray-500">账号 #{{ row.task.account_id }}</div>
+              <div v-if="row.task?.account_id" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                账号 #{{ row.task.account_id }}
+                <span class="block break-words">{{ savedGroupText(row.task) }}</span>
+              </div>
               <div v-if="row.number" class="mt-1 text-xs tabular-nums text-gray-600 dark:text-gray-300">{{ row.number }}</div>
             </div>
             <div class="col-span-2 min-w-0 text-sm sm:col-span-1" :class="row.task?.status === 'completed' ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-600 dark:text-gray-300'">
@@ -153,7 +173,7 @@
         </div>
       </section>
     </div>
-    <div class="mt-4 flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-4 dark:border-dark-700">
+    <div v-if="!manualOauth" class="mt-4 flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-4 dark:border-dark-700">
       <button class="btn btn-secondary" :disabled="loading" @click="refresh"><Icon name="refresh" size="sm" />刷新状态</button>
       <button v-if="hasWork" class="btn btn-secondary text-red-600 dark:text-red-300" :disabled="busyKeys.size > 0" @click="ask('stopAll')">停止全部</button>
       <button v-if="!started" class="btn btn-primary" :disabled="!canStart" data-testid="batch-start" @click="begin"><Icon name="play" size="sm" />开始授权</button>
@@ -171,6 +191,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import WorkbenchOAuthAdd from '@/components/admin/account/WorkbenchOAuthAdd.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { apiClient } from '@/api/client'
 import type { AdminGroup, Proxy } from '@/types'
@@ -179,30 +200,45 @@ import { parseAccountCredentials } from '@/features/token-converter/accountCrede
 import { OPENAI_EMAIL_CODE_PROVIDER, parseOpenAIEmailCodeCredentials } from '@/features/token-converter/openAIEmailCodeCredentials'
 import { normalizeBase32Secret } from '@/features/token-converter/totp'
 import { useClipboard } from '@/composables/useClipboard'
-import { useBatchOpenAIOAuth, batchTaskActive, batchTaskSkipped, batchTaskWillAutoRestart, type BatchOAuthQueueCredential, type OAuthQueueRow } from '@/composables/useBatchOpenAIOAuth'
+import { useBatchOpenAIOAuth, batchTaskActive, batchTaskSkipped, type BatchOAuthQueueCredential, type OAuthQueueRow } from '@/composables/useBatchOpenAIOAuth'
 import { adsPowerHelperMacDownloadURL, adsPowerHelperWindowsDownloadURL } from '@/utils/adspowerHelper'
 
 type AuthorizationBrowserMode = 'server' | 'adspower'
 
-const props = withDefaults(defineProps<{ show?: boolean; embedded?: boolean; groups: AdminGroup[]; proxies: Proxy[]; browserMode?: AuthorizationBrowserMode; showBrowserModeSelector?: boolean }>(), {
+type PoolOption = { id: number; name: string; proxy_id: number | null }
+const props = withDefaults(defineProps<{
+  show?: boolean; embedded?: boolean; groups: AdminGroup[]; proxies: Proxy[]
+  browserMode?: AuthorizationBrowserMode; showBrowserModeSelector?: boolean
+  workbenchPools?: PoolOption[]
+  grantId?: number; boundGroupId?: number | null; manualOauth?: boolean
+  testProxy?: (id: number) => Promise<{ success: boolean; country?: string; latency_ms?: number }>
+}>(), {
   show: true,
   embedded: false,
   browserMode: 'server',
   showBrowserModeSelector: true,
 })
 const emit = defineEmits<{ close: []; created: [] }>()
-const { rows, error, adsPowerHelperMissing, loading, started, busyKeys, activeCount, pendingCount, hasWork, start, sms, cancel, cancelAll, retry, complete, remove, prepareNextBatch, launchAdsPower, hasSecret, emailCodeToken, refresh } = useBatchOpenAIOAuth(() => emit('created'))
+const { rows, error, adsPowerHelperMissing, loading, started, busyKeys, activeCount, pendingCount, hasWork, start, sms, cancel, cancelAll, retry, complete, remove, prepareNextBatch, launchAdsPower, hasSecret, willAutoRestart, emailCodeToken, refresh } = useBatchOpenAIOAuth(() => emit('created'), props.grantId)
+const manualBusy = ref(false)
+watch(() => props.manualOauth, () => { manualBusy.value = false })
 const { copied: failedCredentialsCopied, copyToClipboard } = useClipboard()
 const loginMode = ref<'password' | 'email_code'>('password')
 const passwordInput = ref('')
 const emailCodeInput = ref('')
 const emailCodeProvider = OPENAI_EMAIL_CODE_PROVIDER
 const localError = ref('')
-const pools = ref<{ id: number; name: string; proxy_id: number | null }[]>([])
+const standalonePools = ref<PoolOption[]>([])
+const pools = computed(() => props.workbenchPools ?? standalonePools.value)
 const poolsReady = ref(false)
-const settings = reactive<BatchOAuthConfig>({ group_ids: [], proxy_id: null, pool_id: null, concurrency: 1, priority: 2, codex_fingerprint_mode: 'off', browser_mode: props.browserMode })
+const settings = reactive<BatchOAuthConfig>({
+  group_ids: props.boundGroupId ? [props.boundGroupId] : [], proxy_id: null,
+  pool_id: props.grantId ? pools.value[0]?.id ?? null : null,
+  concurrency: props.grantId ? 2 : 1, priority: props.grantId ? 1 : 2,
+  codex_fingerprint_mode: 'off', browser_mode: props.grantId ? 'server' : props.browserMode,
+})
 watch(() => props.browserMode, (browserMode) => {
-  if (!started.value && !hasWork.value) settings.browser_mode = browserMode
+  if (!started.value && !hasWork.value && !props.grantId) settings.browser_mode = browserMode
 }, { immediate: true })
 const passwordParsed = computed(() => parseAccountCredentials(passwordInput.value))
 const emailCodeParsed = computed(() => parseOpenAIEmailCodeCredentials(emailCodeInput.value))
@@ -249,16 +285,32 @@ const invalidLines = computed(() => {
   }
   return [...new Set(invalid)].sort((a, b) => a - b)
 })
-const canStart = computed(() => !loading.value && poolsReady.value && !error.value && !hasWork.value && credentials.value.length > 0 && !invalidLines.value.length
+const boundProxy = computed(() => props.proxies.find(p => p.id === effectiveProxy.value))
+const bindingError = computed(() => {
+  if (!props.grantId) return ''
+  if (!settings.pool_id || settings.pool_id !== pools.value[0]?.id || !boundProxy.value) return '当前号池没有可用的绑定代理，请联系管理员。'
+  if (props.boundGroupId && !props.groups.some(g => g.id === props.boundGroupId)) return '授权分组已不可用，请联系管理员。'
+  return ''
+})
+const canStart = computed(() => configReady.value && !manualBusy.value && !loading.value && !error.value && !hasWork.value && credentials.value.length > 0 && !invalidLines.value.length)
+const configReady = computed(() => poolsReady.value && !bindingError.value
   && Number.isInteger(settings.concurrency) && settings.concurrency >= 1 && settings.concurrency <= 1000
   && Number.isInteger(settings.priority) && settings.priority >= 0 && settings.priority <= 1000)
 const poolOptions = computed(() => [{ value: null, label: '不加入号池' }, ...pools.value.map(pool => ({ value: pool.id, label: pool.name }))])
 const effectiveProxy = computed(() => settings.pool_id === null ? settings.proxy_id : pools.value.find(p => p.id === settings.pool_id)?.proxy_id ?? null)
 const fingerprintOptions = [{ value: 'off', label: '关闭' }, { value: 'device', label: '设备' }, { value: 'session', label: '会话' }, { value: 'full', label: '指纹 + 会话' }]
 const isSkipped = (row: OAuthQueueRow) => batchTaskSkipped(row.task)
+const groupNames = computed(() => new Map(props.groups.map(group => [group.id, group.name])))
+function groupLabels(ids: number[]) {
+  return ids.map(id => groupNames.value.get(id) || `#${id}`).join('、')
+}
+function savedGroupText(task: BatchOAuthTask) {
+  const ids = task.account_config?.group_ids
+  if (task.status !== 'completed' || batchTaskSkipped(task) || ids === undefined) return ''
+  return `分组：${ids?.length ? groupLabels(ids) : '未分组'}`
+}
 const completedCount = computed(() => rows.value.filter(row => row.task?.status === 'completed' && !isSkipped(row)).length)
 const skippedCount = computed(() => rows.value.filter(isSkipped).length)
-const willAutoRestart = (row: OAuthQueueRow) => hasSecret(row) && batchTaskWillAutoRestart(row.task)
 const failedRows = computed(() => rows.value.filter(row => row.task && ['failed', 'blocked'].includes(row.task.status) && !willAutoRestart(row) && !row.retryPending))
 const failedCount = computed(() => failedRows.value.length)
 const failedEmails = computed(() => failedRows.value.map(row => row.email))
@@ -356,10 +408,7 @@ function statusText(row: OAuthQueueRow) {
   if (row.localStatus) return { pending: '待开始', starting: '正在启动', uncertain: '启动结果待核验', canceled: '已停止' }[row.localStatus]
   const task = row.task
   if (!task) return ''
-  if (willAutoRestart(row)) {
-    const seconds = Math.max(0, Math.ceil(((row.automaticAfter || now.value) - now.value) / 1000))
-    return seconds > 0 ? `将在 ${seconds} 秒后自动重新授权` : '正在重新启动授权'
-  }
+  if (willAutoRestart(row) || (row.autoRetryAttempted && busyKeys.value.has(row.key) && task.status === 'failed')) return '正在重新启动授权'
   if (isSkipped(row)) return '已存在，已跳过'
   if (task.status !== 'running') return { queued: '正在启动', ready: '正在核验并添加', completed: '已添加成功', failed: '授权失败', blocked: '授权失败', canceled: '已停止' }[task.status] || task.status
   if (task.browser_mode !== 'adspower' && task.stage === 'phone_required') return needsPhoneReplacement(row) ? '等待确认更换号码' : '等待确认领取号码'
@@ -412,7 +461,12 @@ function beforeUnload(event: BeforeUnloadEvent) { if (hasWork.value) { event.pre
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
   elapsedTimer = setInterval(() => { now.value = Date.now() }, 1000)
-  try { pools.value = (await apiClient.get<{ items: typeof pools.value }>('/admin/account-pools')).data.items; poolsReady.value = true } catch { localError.value = '号池列表加载失败，请关闭后重新打开。' }
+  try {
+    if (!props.workbenchPools) {
+      standalonePools.value = (await apiClient.get<{ items: PoolOption[] }>('/admin/account-pools')).data.items
+    }
+    poolsReady.value = true
+  } catch { localError.value = '号池列表加载失败，请关闭后重新打开。' }
 })
 onUnmounted(() => { passwordInput.value = ''; emailCodeInput.value = ''; if (elapsedTimer) clearInterval(elapsedTimer); window.removeEventListener('beforeunload', beforeUnload) })
 </script>

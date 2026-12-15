@@ -22,17 +22,15 @@ func RegisterAdminRoutes(
 	// 插件 UI 使用短时能力 URL，仅提供经过安装校验的静态资源。
 	v1.GET("/plugin-ui/:token/*path", h.Admin.Plugin.ServeUIAsset)
 
-	admin := v1.Group("/admin")
-	admin.Use(gin.HandlerFunc(adminAuth))
-	// 面板全局按用户限流（默认管理员豁免，可在系统设置中关闭豁免）
-	admin.Use(panelRateLimiter.Global())
-	// 审计中间件挂在认证之后：所有管理面变更类操作 + 敏感读取入审计日志
-	admin.Use(gin.HandlerFunc(auditLog))
-	admin.Use(middleware.AdminComplianceGuard(settingService))
-	{
-		// 部署与运营合规确认
-		registerAdminComplianceRoutes(admin, h)
+	protected := func(auth ...gin.HandlerFunc) *gin.RouterGroup {
+		return v1.Group("/admin", auth...).Group("", panelRateLimiter.Global(), gin.HandlerFunc(auditLog), middleware.AdminComplianceGuard(settingService))
+	}
+	workbench := protected(middleware.WorkbenchAuth(adminAuth, h.Admin.OpenAIOAuth.RequireWorkbenchScope)...)
+	registerAdminComplianceRoutes(workbench, h)
+	registerBatchOAuthRoutes(workbench, h)
 
+	admin := protected(gin.HandlerFunc(adminAuth))
+	{
 		// 仪表盘
 		registerDashboardRoutes(admin, h)
 
@@ -52,7 +50,6 @@ func RegisterAdminRoutes(
 
 		// OpenAI OAuth
 		registerOpenAIOAuthRoutes(admin, h, stepUpAuth)
-		registerBatchOAuthRoutes(admin, h)
 
 		// Gemini OAuth
 		registerGeminiOAuthRoutes(admin, h)
@@ -484,13 +481,12 @@ func registerOpenAIOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers, step
 		openai.POST("/accounts/:id/refresh", h.Admin.OpenAIOAuth.RefreshAccountToken)
 		openai.POST("/adspower/launch-tickets", h.Admin.OpenAIOAuth.CreateOpenAIAdsPowerLaunchTicket)
 		openai.POST("/adspower/helpers/pairing-tickets", h.Admin.OpenAIOAuth.CreateOpenAIAdsPowerHelperPairing)
+		openai.POST("/batch-oauth/tasks/:task_id/adspower-launch", h.Admin.OpenAIOAuth.LaunchBatchOAuthTaskInAdsPower)
 		openai.DELETE("/accounts/:id/adspower-binding", h.Admin.OpenAIOAuth.DeleteOpenAIAdsPowerBinding)
 		openai.POST("/accounts/:id/adspower-binding/claim", h.Admin.OpenAIOAuth.ClaimOpenAIAdsPowerBinding)
-		openai.POST("/accounts/:id/reauthorization-credentials", h.Admin.OpenAIOAuth.SaveOpenAIAccountReauthorizationCredentials)
 		openai.POST("/accounts/:id/reauthorize", h.Admin.OpenAIOAuth.ReauthorizeOpenAIAccount)
 		openai.POST("/create-from-oauth", h.Admin.OpenAIOAuth.CreateAccountFromOAuth)
 		openai.POST("/create-from-codex-pat", h.Admin.OpenAIOAuth.CreateAccountFromCodexPAT)
-		openai.POST("/batch-oauth/tasks/:task_id/adspower-launch", h.Admin.OpenAIOAuth.LaunchBatchOAuthTaskInAdsPower)
 		openai.POST("/reauthorization/tasks/:task_id/adspower-launch", h.Admin.OpenAIOAuth.LaunchOpenAIReauthorizationTaskInAdsPower)
 		openai.GET("/team-child/mailbox-status", h.Admin.OpenAIOAuth.TeamChildMailboxStatus)
 		openai.POST("/team-child/mailbox-config", h.Admin.OpenAIOAuth.ImportTeamChildMailboxConfig)
@@ -511,6 +507,10 @@ func registerOpenAIOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers, step
 		openai.PATCH("/team-child/members", h.Admin.OpenAIOAuth.UpdateTeamChildMember)
 		openai.DELETE("/team-child/members", h.Admin.OpenAIOAuth.RemoveTeamChildMember)
 		openai.POST("/team-child/workflows", h.Admin.OpenAIOAuth.StartTeamChildWorkflow)
+		openai.GET("/team-child/registrations", h.Admin.OpenAIOAuth.MailboxRegistration)
+		openai.POST("/team-child/registrations", h.Admin.OpenAIOAuth.MailboxRegistration)
+		openai.POST("/team-child/registrations/:workflow_id/email-code", h.Admin.OpenAIOAuth.MailboxRegistration)
+		openai.DELETE("/team-child/registrations/:workflow_id", h.Admin.OpenAIOAuth.MailboxRegistration)
 		openai.POST("/team-child/accounts/:account_id/reauthorize", h.Admin.OpenAIOAuth.ReauthorizeTeamChildAccount)
 		openai.GET("/team-child/mailbox-share", h.Admin.OpenAIOAuth.GetPendingTeamChildMailboxShare)
 		openai.POST("/team-child/mailbox-share", h.Admin.OpenAIOAuth.CreatePendingTeamChildMailboxShare)

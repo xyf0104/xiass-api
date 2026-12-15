@@ -1,4 +1,4 @@
-import { apiClient } from '../client'
+import { workbenchClient } from './workbenchClient'
 
 export interface BatchOAuthConfig {
   group_ids: number[]
@@ -18,6 +18,7 @@ export interface BatchOAuthTask {
   stage: string
   reason?: string
   account_id?: number
+  account_config?: { group_ids?: number[] | null }
   restart_count: number
   browser_mode?: 'server' | 'adspower'
   requires_sms_confirmation: boolean
@@ -48,7 +49,9 @@ export interface BatchOAuthSMS {
 }
 
 const path = '/admin/openai/batch-oauth/tasks'
-export const batchOAuthAPI = {
+export function createBatchOAuthAPI(grantId?: number) {
+  const apiClient = workbenchClient(grantId)
+  return {
   async list() {
     return (await apiClient.get<{ items: BatchOAuthTask[]; max_concurrency: number; max_restarts: number }>(path)).data
   },
@@ -81,4 +84,6 @@ export const batchOAuthAPI = {
       ? (await apiClient.get<BatchOAuthSMS>(url)).data
       : (await apiClient.post<BatchOAuthSMS>(`${url}/${action}`, { confirmed })).data
   }
+  }
 }
+export const batchOAuthAPI = createBatchOAuthAPI()

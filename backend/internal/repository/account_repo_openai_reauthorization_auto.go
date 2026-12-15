@@ -23,6 +23,7 @@ WITH updated AS (
 		updated_at = NOW()
 	WHERE a.id = $4
 		AND a.deleted_at IS NULL
+		AND a.status IN ('active', 'error')
 		AND a.platform = $5
 		AND a.type = $6
 		AND a.credentials = $7::jsonb
@@ -74,11 +75,15 @@ WITH updated AS (
 		extra = COALESCE(a.extra, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
 		temp_unschedulable_until = NULL,
 		temp_unschedulable_reason = NULL,
-		schedulable = CASE WHEN $9 THEN TRUE ELSE a.schedulable END,
-		status = CASE WHEN $9 THEN $10 ELSE a.status END,
+		schedulable = CASE WHEN $9 AND NOT (a.auto_pause_on_expired AND a.expires_at <= NOW() AND a.expires_at IS NOT NULL)
+			THEN TRUE ELSE a.schedulable END,
+		status = $10, error_message = '',
 		updated_at = NOW()
 	WHERE a.id = $5
 		AND a.deleted_at IS NULL
+		AND a.status IN ($10, 'error')
+		AND (COALESCE(BTRIM(a.temp_unschedulable_reason), '') = '' OR
+			BTRIM(a.temp_unschedulable_reason) ~* '^(oauth_401(:|$)|oauth 401:|authentication failed [(]401[)])')
 		AND a.platform = $6
 		AND a.type = $7
 		AND a.credentials = $8::jsonb
@@ -185,6 +190,9 @@ func (r *accountRepository) FinishOpenAIReauthorizationAutoAttempt(ctx context.C
 }
 
 func (r *accountRepository) ApplyOpenAIReauthorizationAutoCredentials(ctx context.Context, expected *service.Account, claim service.OpenAIReauthorizationAutoClaim, credentials map[string]any, next service.OpenAIReauthorizationState) (bool, error) {
+	if next.LastResult != service.OpenAIReauthorizationResultSuccess {
+		return false, errors.New("automatic reauthorization did not succeed")
+	}
 	oldCredentials, platform, accountType, proxyID, err := openAIReauthorizationAutoIdentity(expected)
 	if err != nil {
 		return false, err

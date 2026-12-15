@@ -121,7 +121,7 @@
                   </span>
                 </template>
               </div>
-              <div class="truncate text-xs text-gray-500 dark:text-gray-400">
+              <div v-if="proxy.host" class="truncate text-xs text-gray-500 dark:text-gray-400">
                 {{ proxy.protocol }}://{{ proxy.host }}:{{ proxy.port }}
               </div>
             </div>
@@ -188,7 +188,7 @@ const { t } = useI18n()
 
 interface ProxyTestResult {
   success: boolean
-  message: string
+  message?: string
   latency_ms?: number
   ip_address?: string
   city?: string
@@ -199,6 +199,7 @@ interface ProxyTestResult {
 interface Props {
   modelValue: number | null
   proxies: Proxy[]
+  testProxy?: (id: number) => Promise<ProxyTestResult>
   disabled?: boolean
 }
 
@@ -237,6 +238,7 @@ const selectedLabel = computed(() => {
     return t('admin.accounts.noProxy')
   }
   const proxy = selectedProxy.value
+  if (!proxy.host) return formatProxyDisplayName(proxy.name)
   return `${formatProxyDisplayName(proxy.name)} (${proxy.protocol}://${proxy.host}:${proxy.port})`
 })
 
@@ -247,7 +249,7 @@ const filteredProxies = computed(() => {
   const query = searchQuery.value.toLowerCase()
   return props.proxies.filter((proxy) => {
     const name = proxy.name.toLowerCase()
-    const host = proxy.host.toLowerCase()
+    const host = proxy.host?.toLowerCase() ?? ''
     return name.includes(query) || host.includes(query)
   })
 })
@@ -338,7 +340,7 @@ const handleTestProxy = async (proxy: Proxy) => {
 
   testingProxyIds.add(proxy.id)
   try {
-    const result = await adminAPI.proxies.testProxy(proxy.id)
+    const result = await (props.testProxy ?? adminAPI.proxies.testProxy)(proxy.id)
     testResults[proxy.id] = result
   } catch (error: any) {
     testResults[proxy.id] = {

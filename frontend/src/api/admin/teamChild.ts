@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import { workbenchClient } from './workbenchClient'
 import type { Account } from '@/types'
 
 export interface TeamChildMailboxStatus {
@@ -202,6 +203,50 @@ const currentWorkflowNodeOrder: TeamChildWorkflowNodeKey[] = [
   'workspace', 'callback', 'import'
 ]
 
+export interface MailboxRegistrationState {
+  workflow: {
+    id: string
+    email: string
+    status: 'running' | 'waiting' | 'manual_required' | 'completed' | 'failed' | 'cancelled'
+    current_node: TeamChildWorkflowNodeKey
+    nodes: TeamChildWorkflowNode[]
+    error?: string
+    expires_at: string
+  } | null
+  accounts: { email: string; registered_at: string }[]
+}
+
+const registrationURL = '/admin/openai/team-child/registrations'
+
+function registrationState(data: MailboxRegistrationState): MailboxRegistrationState {
+  const job = data?.workflow
+  if (!Array.isArray(data?.accounts) || (job !== null && (!Array.isArray(job?.nodes) || job.nodes.length !== 5 ||
+    job.nodes.some((node, index) => node.key !== currentWorkflowNodeOrder[index])))) {
+    throw new Error('账号注册组件版本不匹配')
+  }
+  return data
+}
+
+export async function getRegistration(): Promise<MailboxRegistrationState> {
+  return registrationState((await apiClient.get<MailboxRegistrationState>(registrationURL)).data)
+}
+
+export async function startRegistration(sessionId: string): Promise<MailboxRegistrationState> {
+  const { data } = await apiClient.post<MailboxRegistrationState>(registrationURL, { session_id: sessionId, confirmed: true })
+  return registrationState(data)
+}
+
+export async function checkRegistrationEmail(id: string, sessionId: string): Promise<MailboxRegistrationState | null> {
+  const { data } = await apiClient.post<MailboxRegistrationState | { waiting: true }>(
+    `${registrationURL}/${encodeURIComponent(id)}/email-code`, { session_id: sessionId }
+  )
+  return 'waiting' in data ? null : registrationState(data)
+}
+
+export async function stopRegistration(id: string): Promise<MailboxRegistrationState> {
+  return registrationState((await apiClient.delete<MailboxRegistrationState>(`${registrationURL}/${encodeURIComponent(id)}`)).data)
+}
+
 function requireCurrentTeamChildWorkflow(workflow: TeamChildWorkflow): TeamChildWorkflow {
   const nodes = Array.isArray(workflow?.nodes) ? workflow.nodes : []
   const current = workflow?.schema_version === 4
@@ -384,9 +429,10 @@ export async function reauthorizeTeamChildAccount(accountID: number, authURL: st
 
 export async function saveOpenAIAccountReauthorizationCredentials(
   accountID: number,
-  payload: OpenAIAccountReauthorizationCredentialsRequest
+  payload: OpenAIAccountReauthorizationCredentialsRequest,
+  grantId?: number
 ): Promise<Account> {
-  const { data } = await apiClient.post<Account>(
+  const { data } = await workbenchClient(grantId).post<Account>(
     `/admin/openai/accounts/${encodeURIComponent(String(accountID))}/reauthorization-credentials`,
     payload
   )
@@ -515,6 +561,10 @@ export async function createOpenAIAccountFromOAuth(payload: TeamChildCreateAccou
 }
 
 export const teamChildAPI = {
+  getRegistration,
+  startRegistration,
+  checkRegistrationEmail,
+  stopRegistration,
   getMailboxStatus,
   createBrowserSession,
   createManualBrowserSession,

@@ -24,14 +24,15 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
     return status.value?.ack_phrase_en || FALLBACK_EN_PHRASE
   })
 
-  async function fetchStatus(): Promise<AdminComplianceStatus> {
+  async function fetchStatus(grantId?: number): Promise<AdminComplianceStatus> {
     if (statusRequest) {
       return statusRequest
     }
 
     loading.value = true
-    const request = adminComplianceAPI.getStatus()
+    const request = adminComplianceAPI.getStatus(grantId)
       .then((nextStatus) => {
+        if (statusRequest !== request) return nextStatus
         status.value = nextStatus
         initialized.value = true
         forceVisible.value = nextStatus.required
@@ -48,13 +49,13 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
     return request
   }
 
-  async function accept(phrase: string): Promise<AdminComplianceStatus> {
+  async function accept(phrase: string, grantId?: number): Promise<AdminComplianceStatus> {
     submitting.value = true
     try {
       const nextStatus = await adminComplianceAPI.accept({
         phrase,
         language: currentLocale.value
-      })
+      }, grantId)
       status.value = nextStatus
       forceVisible.value = nextStatus.required
       return nextStatus

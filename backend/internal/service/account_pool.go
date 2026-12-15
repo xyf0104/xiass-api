@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,9 +14,55 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-// AccountPoolExtraKey is administrative organization. Membership only affects
-// scheduling when a group explicitly references the pool in model routing or call order.
 const AccountPoolExtraKey = "xiass_account_pool"
+
+// Bind the stronger reset rule to the admitting pool, never to a name or plan.
+const AccountQuotaPoolExtraKey = "xiass_quota_pool_id"
+
+func hasPoolQuotaPolicy(extra map[string]any) bool {
+	id, _ := extra[AccountQuotaPoolExtraKey].(string)
+	return id != "" && extra[AccountPoolExtraKey] == id
+}
+
+// Set only by the authenticated OAuth workflow, never from an account DTO.
+type OAuthPoolTarget struct {
+	PoolID, OwnerID, GrantID int64
+}
+
+func (s *adminServiceImpl) createOAuthPoolAccount(ctx context.Context, target *OAuthPoolTarget, a *Account, groups []int64, save func(context.Context, AccountRepository) error) error {
+	return s.withAccountPoolTransaction(ctx, func(ctx context.Context, txs *adminServiceImpl, r AccountPoolRepository) error {
+		pool, err := r.GetAccountPool(ctx, target.PoolID)
+		if err != nil {
+			return err
+		}
+		if pool == nil || pool.ID != target.PoolID {
+			return ErrAccountPoolNotFound
+		}
+		if (pool.ProxyID == nil) != (a.ProxyID == nil) || (pool.ProxyID != nil && *pool.ProxyID != *a.ProxyID) {
+			return infraerrors.Conflict("ACCOUNT_POOL_PROXY_CHANGED", "pool proxy changed; restart OAuth")
+		}
+		if err := txs.validateAccountPoolProxy(ctx, r, pool.ProxyID); err != nil {
+			return err
+		}
+		if target.GrantID != 0 {
+			scope, err := txs.ResolveWorkbenchScope(ctx, target.OwnerID, target.GrantID)
+			if err != nil {
+				return err
+			}
+			if scope == nil || scope.GrantID != target.GrantID || scope.PoolID != pool.ID || scope.ProxyID == nil || pool.ProxyID == nil || *scope.ProxyID != *pool.ProxyID || !scope.AllowsGroups(groups) {
+				return ErrAccountPoolNotFound
+			}
+		}
+		if a.Extra == nil {
+			a.Extra = make(map[string]any)
+		}
+		maps.Copy(a.Extra, pool.memberDefaults(a.IsOpenAIOAuth()))
+		if err := save(ctx, r); err != nil {
+			return err
+		}
+		return r.UpdateAccountPool(ctx, pool.ID, pool.Name, pool.ProxyID)
+	})
+}
 
 var (
 	ErrAccountPoolNotFound    = infraerrors.NotFound("ACCOUNT_POOL_NOT_FOUND", "account pool not found")
@@ -24,13 +71,28 @@ var (
 )
 
 type AccountPool struct {
-	ID           int64     `json:"id"`
-	Name         string    `json:"name"`
-	ProxyID      *int64    `json:"proxy_id"`
-	AccountIDs   []int64   `json:"account_ids"`
-	AccountCount int       `json:"account_count"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID                     int64     `json:"id"`
+	Name                   string    `json:"name"`
+	ProxyID                *int64    `json:"proxy_id"`
+	AccountIDs             []int64   `json:"account_ids"`
+	AccountCount           int       `json:"account_count"`
+	OpenAIAutoPausePercent int       `json:"openai_auto_pause_percent,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+func (p *AccountPool) memberDefaults(openAIOAuth bool) map[string]any {
+	id := strconv.FormatInt(p.ID, 10)
+	extra := map[string]any{AccountPoolExtraKey: id}
+	if openAIOAuth && p.OpenAIAutoPausePercent > 0 && p.OpenAIAutoPausePercent <= 100 {
+		threshold := float64(p.OpenAIAutoPausePercent) / 100
+		extra[AccountQuotaPoolExtraKey] = id
+		extra["auto_pause_5h_threshold"] = threshold
+		extra["auto_pause_7d_threshold"] = threshold
+		extra["auto_pause_5h_disabled"] = false
+		extra["auto_pause_7d_disabled"] = false
+	}
+	return extra
 }
 
 // AccountPoolService is an optional admin capability to avoid expanding the shared
@@ -63,6 +125,7 @@ type AccountPoolRepository interface {
 	UpdateAccountPool(context.Context, int64, string, *int64) error
 	DeleteAccountPool(context.Context, int64) error
 	LockAccountPoolAccounts(context.Context, []int64) ([]*Account, error)
+	LockPoolSchedulingTarget(ctx context.Context, userID int64, role string, scopeID, accountID int64) (bool, error)
 	ValidateAccountPoolProxy(context.Context, int64) error
 }
 
@@ -267,6 +330,23 @@ func (s *adminServiceImpl) assignAccountPool(ctx context.Context, id int64, ids 
 			proxyID := int64(0)
 			if pool.ProxyID != nil {
 				proxyID = *pool.ProxyID
+			}
+			// Only new OAuth members inherit defaults. Re-selecting an existing
+			// member must not undo subsequent edits made by the administrator.
+			if pool.OpenAIAutoPausePercent > 0 {
+				var inherit, keep []int64
+				membership := strconv.FormatInt(pool.ID, 10)
+				for _, a := range accounts {
+					if a.IsOpenAIOAuth() && a.GetExtraString(AccountPoolExtraKey) != membership {
+						inherit = append(inherit, a.ID)
+					} else {
+						keep = append(keep, a.ID)
+					}
+				}
+				if err := txs.applyAccountPoolMemberUpdates(ctx, inherit, pool.memberDefaults(true), &proxyID); err != nil {
+					return err
+				}
+				ids = keep
 			}
 			if err := txs.updateAccountPoolMembers(ctx, ids, strconv.FormatInt(pool.ID, 10), &proxyID); err != nil {
 				return err

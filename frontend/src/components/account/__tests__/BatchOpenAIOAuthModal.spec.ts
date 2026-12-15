@@ -2,23 +2,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createPinia } from 'pinia'
+import { createI18n } from 'vue-i18n'
 import BatchOpenAIOAuthModal from '../BatchOpenAIOAuthModal.vue'
 import { batchOAuthAPI, type BatchOAuthTask } from '@/api/admin/openaiBatchOAuth'
 import { isAdsPowerHelperAvailable } from '@/utils/adspowerHelper'
+import { apiClient } from '@/api/client'
 
-vi.mock('@/api/admin/openaiBatchOAuth', () => ({ batchOAuthAPI: { list: vi.fn(), create: vi.fn(), remove: vi.fn(), sms: vi.fn(), cancel: vi.fn(), complete: vi.fn(), restart: vi.fn(), launchAdsPower: vi.fn() } }))
+vi.mock('@/api/admin/openaiBatchOAuth', () => ({ createBatchOAuthAPI: () => batchOAuthAPI, batchOAuthAPI: { list: vi.fn(), create: vi.fn(), remove: vi.fn(), sms: vi.fn(), cancel: vi.fn(), complete: vi.fn(), restart: vi.fn(), launchAdsPower: vi.fn() } }))
 vi.mock('@/utils/adspowerHelper', async importOriginal => ({
   ...(await importOriginal<typeof import('@/utils/adspowerHelper')>()),
   isAdsPowerHelperAvailable: vi.fn(),
 }))
-vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(async () => ({ data: { items: [{ id: 4, name: '号池分组1', proxy_id: 9 }] } })) } }))
+vi.mock('@/api/client', () => ({ apiClient: { post: vi.fn(), delete: vi.fn(), get: vi.fn(async () => ({ data: { items: [{ id: 4, name: '号池分组1', proxy_id: 9 }] } })) } }))
 const SelectStub = defineComponent({ props: ['modelValue', 'options'], emits: ['update:modelValue'], template: `<select :value="modelValue ?? ''" @change="$emit('update:modelValue', $event.target.value === '' ? null : Number.isNaN(Number($event.target.value)) ? $event.target.value : Number($event.target.value))"><option v-for="o in options" :value="o.value ?? ''">{{ o.label }}</option></select>` })
 const base = { props: ['show'], template: '<div v-if="show"><slot/><slot name="footer"/></div>' }
 const confirm = { props: ['show', 'title', 'message'], emits: ['cancel', 'confirm'], template: '<div v-if="show" data-testid="confirmation"><h3>{{title}}</h3><p>{{message}}</p><slot/><button data-testid="confirm" @click="$emit(\'confirm\')">确认</button><button data-testid="dismiss" @click="$emit(\'cancel\')">取消</button></div>' }
 let wrapper: VueWrapper
 function task(stage = 'login'): BatchOAuthTask { return { task_id: 'task-00000000000001', email: 'person@example.test', login_method: 'password', status: 'running', stage, restart_count: 0, requires_sms_confirmation: stage === 'phone_required', created_at: '', expires_at: '' } }
 async function render(props: Record<string, unknown> = {}) {
-  wrapper = mount(BatchOpenAIOAuthModal, { props: { show: true, groups: [], proxies: [], ...props }, global: { plugins: [createPinia()], stubs: { BaseDialog: base, ConfirmDialog: confirm, Select: SelectStub, ProxySelector: { props: ['modelValue'], template: '<span data-testid="proxy">{{modelValue}}</span>' }, GroupSelector: true, Icon: true } } })
+  wrapper = mount(BatchOpenAIOAuthModal, { props: { show: true, groups: [], proxies: [], ...props }, global: {
+    plugins: [createPinia(), createI18n({ legacy: false, missingWarn: false, fallbackWarn: false })],
+    stubs: { BaseDialog: base, ConfirmDialog: confirm, Select: SelectStub, ProxySelector: { props: ['modelValue'], template: '<span data-testid="proxy">{{modelValue}}</span>' }, GroupBadge: true, Icon: true },
+  } })
   await flushPromises()
   return wrapper
 }
@@ -31,6 +36,100 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers() })
 describe('batch OAuth modal', () => {
+  const scoped = { embedded: true, grantId: 8, boundGroupId: 22, groups: [{ id: 22, platform: 'openai', name: 'Group A' }],
+    workbenchPools: [{ id: 4, name: 'Pool A', proxy_id: 9 }], proxies: [{ id: 9, name: 'Proxy A' }] }
+  it('uses the same batch queue with the pool proxy and keeps form data across tabs', async () => {
+    await render(scoped)
+    expect(wrapper.get('[data-testid="bound-pool"]').text()).toBe('Pool A')
+    expect(wrapper.get('[data-testid="bound-proxy"]').text()).toBe('Proxy A')
+    expect(wrapper.get('[data-testid="bound-concurrency"]').text()).toBe('2')
+    expect(wrapper.get('[data-testid="bound-priority"]').text()).toBe('1')
+    expect(wrapper.find('input[type=number]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="batch-browser-adspower"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="batch-credentials-password"]').setValue('person@example.test----fixture----JBSWY3DPEHPK3PXP')
+    await wrapper.setProps({ manualOauth: true })
+    expect(wrapper.find('[data-testid="batch-credentials-password"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="oauth-start"]').attributes('disabled')).toBeUndefined()
+    await wrapper.setProps({ manualOauth: false })
+    await wrapper.get('[data-testid="batch-start"]').trigger('click')
+    await flushPromises()
+    expect(batchOAuthAPI.create).toHaveBeenCalledWith(expect.objectContaining({ group_ids: [22], proxy_id: 9, pool_id: 4, browser_mode: 'server', concurrency: 2, priority: 1 }))
+  })
+  it('opens the local authorization link and only submits an explicit callback to the same grant', async () => {
+    const path = '/admin/openai/workbench/oauth'
+    const link = { task_id: 'local-only', auth_url: 'https://auth.openai.com/oauth/authorize?state=test-only', expires_at: new Date(Date.now() + 60000).toISOString() }
+    const callback = 'http://localhost:1455/auth/callback?code=test-only&state=test-only'
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ data: link }).mockRejectedValueOnce({ status: 400 })
+      .mockResolvedValueOnce({ data: { status: 'completed', email: 'sample@example.test' } })
+    await render({ ...scoped, manualOauth: true })
+    await wrapper.get('[data-testid="oauth-start"]').trigger('click')
+    await flushPromises()
+    expect(apiClient.post).toHaveBeenCalledWith(path, expect.objectContaining({ group_ids: [22], pool_id: 4, proxy_id: 9, concurrency: 2, priority: 1, browser_mode: undefined }), { params: { pool_grant_id: 8 } })
+    expect(wrapper.get('[data-testid="oauth-open"]').attributes()).toMatchObject({ href: link.auth_url, target: '_blank', rel: 'noopener noreferrer' })
+    expect(wrapper.find('[data-testid="manual-browser-frame"]').exists()).toBe(false)
+    const save = wrapper.get('[data-testid="oauth-save"]')
+    expect(save.attributes('disabled')).toBeDefined()
+    await wrapper.get('textarea').setValue('invalid')
+    await save.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('回调链接无效')
+    await wrapper.get('textarea').setValue(callback)
+    await save.trigger('click')
+    await flushPromises()
+    expect(apiClient.post).toHaveBeenLastCalledWith(`${path}/local-only/complete`, { callback_url: callback }, expect.objectContaining({ params: { pool_grant_id: 8 } }))
+    expect(wrapper.text()).toContain('sample@example.test 已添加')
+    expect(wrapper.html()).not.toContain('test-only')
+    expect(wrapper.emitted('created')).toHaveLength(1)
+    expect(batchOAuthAPI.create).not.toHaveBeenCalled()
+  })
+  it('disables both modes when the pool proxy is missing', async () => {
+    await render({ ...scoped, proxies: [] })
+    expect(wrapper.get('[data-testid="batch-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ manualOauth: true })
+    expect(wrapper.get('[data-testid="oauth-start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('没有可用的绑定代理')
+  })
+  it('submits checked group IDs across searches and shows the persisted groups from the task', async () => {
+    const groups = [
+      { id: 14, name: 'North', platform: 'openai' },
+      { id: 22, name: 'South', platform: 'openai' },
+      { id: 41, name: 'Other', platform: 'anthropic' },
+    ]
+    const completed = { ...task('completed'), status: 'completed' as const, account_id: 83, account_config: { group_ids: [14, 22] } }
+    vi.mocked(batchOAuthAPI.create).mockResolvedValue(completed)
+    await render({ embedded: true, groups, workbenchPools: scoped.workbenchPools, proxies: scoped.proxies })
+    expect(wrapper.find('input[value="41"]').exists()).toBe(false)
+    await wrapper.findAll('select')[0].setValue(4)
+    await wrapper.get('input[value="22"]').setValue(true)
+    const search = wrapper.get('fieldset input[type="text"]')
+    await search.setValue('North')
+    expect(wrapper.find('input[value="22"]').exists()).toBe(false)
+    await wrapper.get('input[value="14"]').setValue(true)
+    expect(wrapper.get('[data-testid="batch-target-groups"]').text()).toContain('South、North')
+    await search.setValue('')
+    await wrapper.setProps({ manualOauth: true })
+    await wrapper.setProps({ manualOauth: false, groups: groups.map(group => ({ ...group })) })
+    expect(wrapper.get<HTMLInputElement>('input[value="22"]').element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('input[value="14"]').element.checked).toBe(true)
+    await wrapper.get('[data-testid="batch-credentials-password"]').setValue('person@example.test----MyPrivatePassword----JBSWY3DPEHPK3PXP')
+    await wrapper.get('[data-testid="batch-start"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(batchOAuthAPI.create).mock.calls[0][0]).toMatchObject({ group_ids: [22, 14], pool_id: 4, proxy_id: 9 })
+    expect(wrapper.get('article').text()).toContain('分组：North、South')
+  })
+  it('distinguishes empty, unknown and skipped group readbacks from saved selections', async () => {
+    const result = { ...task('completed'), status: 'completed' as const, account_id: 83 }
+    const items = [
+      { ...result, account_config: { group_ids: null } },
+      { ...result, task_id: 'unknown', email: 'unknown@example.test', account_id: 84, account_config: { group_ids: [999] } },
+      { ...result, task_id: 'skipped', email: 'skipped@example.test', account_id: 85, reason: 'account_already_exists' },
+    ]
+    vi.mocked(batchOAuthAPI.list).mockResolvedValue({ items, max_concurrency: 3, max_restarts: 2 })
+    await render({ embedded: true })
+    expect(wrapper.get('[data-testid="oauth-row-person@example.test"]').text()).toContain('分组：未分组')
+    expect(wrapper.get('[data-testid="oauth-row-unknown@example.test"]').text()).toContain('分组：#999')
+    expect(wrapper.get('[data-testid="oauth-row-skipped@example.test"]').text()).not.toContain('分组：')
+  })
   it('parses privately, snapshots pool proxy and clears pasted credentials after starting', async () => {
     await render()
     await wrapper.get('[data-testid="batch-credentials-password"]').setValue('person@example.test----MyPrivatePassword----JBSWY3DPEHPK3PXP')

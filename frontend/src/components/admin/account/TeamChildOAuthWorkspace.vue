@@ -187,113 +187,26 @@
       </div>
 
       <aside data-testid="team-oauth-side-actions" class="team-oauth-side-column" aria-label="授权与接码操作">
-        <section class="team-oauth-side-module" aria-labelledby="team-mailbox-tools-title">
-          <div class="team-oauth-side-module-heading">
-            <span class="team-oauth-side-module-icon" aria-hidden="true">
-              <Icon name="mail" size="sm" :stroke-width="2" />
-            </span>
-            <h3 id="team-mailbox-tools-title">邮箱与验证码</h3>
-            <button
-              type="button"
-              data-testid="team-open-mailbox-share"
-              class="btn btn-secondary ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap !px-2 !py-1 text-xs"
-              :disabled="!mailboxActionEmail || mailboxSelecting"
-              title="生成或管理当前邮箱的接码链接"
-              @click="mailboxActionEmail && emit('open-mailbox-share', mailboxActionEmail)"
-            >
-              <Icon name="link" size="xs" :stroke-width="2" />
-              <span>接码链接</span>
-            </button>
-          </div>
-
-          <label class="team-oauth-side-label" for="team-history-mailbox">历史邮箱</label>
-          <Select
-            id="team-history-mailbox"
-            data-testid="team-history-mailbox-select"
-            class="team-oauth-mailbox-select"
-            :model-value="selectedMailboxValue"
-            :options="historyMailboxOptions"
-            :disabled="mailboxSelecting || historyMailboxes.length === 0"
-            placeholder="请选择历史邮箱"
-            placement="bottom"
-            searchable
-            search-placeholder="搜索邮箱..."
-            empty-text="暂无历史邮箱"
-            aria-label="历史邮箱"
-            @update:model-value="emit('select-mailbox', String($event ?? ''))"
-          />
-
-          <button
-            type="button"
-            class="team-oauth-mailbox-value w-full text-left"
-            :disabled="!mailboxActionEmail"
-            :title="mailboxActionEmail ? '点击邮箱框复制' : '尚未创建邮箱'"
-            @click="mailboxActionEmail && emit('copy-mailbox', mailboxActionEmail)"
-          >
-            <span class="min-w-0 flex-1">
-              <span class="team-oauth-side-label">当前邮箱</span>
-              <code class="mt-1 block truncate">{{ mailboxActionEmail || '尚未创建' }}</code>
-            </span>
-            <Icon name="copy" size="xs" class="shrink-0 opacity-60" :stroke-width="2" aria-hidden="true" />
-          </button>
-
-          <div
-            data-testid="team-sidebar-mailbox-code"
-            class="team-oauth-mailbox-value"
-            :class="mailboxCode ? 'cursor-copy' : ''"
-            :title="mailboxCode ? '点击验证码框复制' : undefined"
-            role="button"
-            :tabindex="mailboxCode ? 0 : -1"
-            @click="mailboxCode && emit('copy-mailbox-code', mailboxCode)"
-            @keydown.enter.prevent="mailboxCode && emit('copy-mailbox-code', mailboxCode)"
-            @keydown.space.prevent="mailboxCode && emit('copy-mailbox-code', mailboxCode)"
-          >
-            <div class="min-w-0 flex-1">
-              <span class="team-oauth-side-label">邮箱验证码</span>
-              <code data-testid="team-sidebar-mailbox-code-value" class="mt-1 block truncate">{{ mailboxCode || (mailboxCodePolling ? '轮询中' : '等待邮件') }}</code>
-            </div>
-            <button
-              type="button"
-              class="team-oauth-icon-button"
-              title="立即检查邮箱"
-              aria-label="立即检查邮箱"
-              :disabled="!mailboxEmail || mailboxCodeLoading"
-              @click.stop="emit('poll-mailbox')"
-            >
-              <Icon name="refresh" size="xs" :class="mailboxCodePolling || mailboxCodeLoading ? 'animate-spin' : ''" :stroke-width="2" />
-            </button>
-          </div>
-
-          <div class="team-oauth-mailbox-actions">
-            <button
-              type="button"
-              data-testid="team-create-mailbox"
-              class="btn btn-secondary flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap !px-2 !py-1.5 text-xs"
-              :disabled="createMailboxDisabled || !mailboxConfigured"
-              title="创建新的 Team 临时邮箱并开始轮询"
-              @click="emit('create-mailbox')"
-            >
-              <Icon name="mail" size="xs" :stroke-width="2" />
-              <span>新建邮箱</span>
-            </button>
-            <button
-              type="button"
-              data-testid="team-open-mailbox"
-              class="btn btn-secondary flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap !px-2 !py-1.5 text-xs"
-              :disabled="mailboxActionsDisabled || mailboxSelecting || !mailboxActionEmail"
-              title="打开选中的历史邮箱并重新轮询验证码"
-              @click="mailboxActionEmail && emit('open-mailbox', mailboxActionEmail)"
-            >
-              <Icon name="refresh" size="xs" :class="mailboxSelecting ? 'animate-spin' : ''" :stroke-width="2" />
-              <span>{{ mailboxSelecting ? '打开中' : '接收验证码' }}</span>
-            </button>
-          </div>
-
-          <button type="button" data-testid="team-open-history" class="team-oauth-history-link" @click="emit('open-history')">
-            <span>历史账号、状态与额度</span>
-            <Icon name="arrowRight" size="xs" :stroke-width="2" />
-          </button>
-        </section>
+        <TeamMailboxTools
+          :mailbox-email="mailboxEmail"
+          :history-mailboxes="historyMailboxes"
+          :selected-mailbox-email="selectedMailboxEmail"
+          :mailbox-code="mailboxCode"
+          :mailbox-code-loading="mailboxCodeLoading"
+          :mailbox-code-polling="mailboxCodePolling"
+          :mailbox-selecting="mailboxSelecting"
+          :mailbox-configured="mailboxConfigured"
+          :mailbox-actions-disabled="mailboxActionsDisabled"
+          :create-mailbox-disabled="createMailboxDisabled"
+          @select-mailbox="emit('select-mailbox', $event)"
+          @create-mailbox="emit('create-mailbox')"
+          @open-mailbox="emit('open-mailbox', $event)"
+          @poll-mailbox="emit('poll-mailbox')"
+          @open-mailbox-share="emit('open-mailbox-share', $event)"
+          @copy-mailbox="emit('copy-mailbox', $event)"
+          @copy-mailbox-code="emit('copy-mailbox-code', $event)"
+          @open-history="emit('open-history')"
+        />
 
         <template v-if="workflow.password_available">
           <section data-testid="team-child-password-panel" class="team-oauth-side-module" aria-labelledby="team-password-tools-title">
@@ -337,7 +250,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Icon } from '@/components/icons'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
+import TeamMailboxTools from './TeamMailboxTools.vue'
 import TeamChildBrowserWorkspace from '@/components/admin/account/TeamChildBrowserWorkspace.vue'
 import PixlabSMSReceiver from '@/components/account/PixlabSMSReceiver.vue'
 import type { TeamChildWorkflow, TeamChildWorkflowNode } from '@/api/admin/teamChild'
@@ -438,9 +351,6 @@ const receiverActive = computed(() => props.automationEnabled
 const replacementRequired = computed(() => props.workflow.status === 'failed'
   && props.workflow.current_node === 'phone_submit'
   && /未进入短信验证码页面|手机号.*(?:不可用|次数过多)|phone.*(?:invalid|unavailable|too many)|verification.*page/i.test(props.workflow.error || ''))
-const selectedMailboxValue = computed(() => props.selectedMailboxEmail || props.mailboxEmail || props.historyMailboxes[0] || '')
-const mailboxActionEmail = computed(() => selectedMailboxValue.value || props.mailboxEmail)
-const historyMailboxOptions = computed<SelectOption[]>(() => props.historyMailboxes.map((email) => ({ value: email, label: email })))
 
 const workflowNodes = computed<TeamChildWorkflowNode[]>(() => props.workflow.nodes)
 const currentNode = computed(() => {
@@ -521,6 +431,7 @@ function displayNodeLabel(node: { key: string; label: string }) {
 
 </script>
 
+<style scoped src="./teamMailboxTools.css"></style>
 <style scoped>
 .team-oauth-workspace {
   box-sizing: border-box;
@@ -639,191 +550,6 @@ function displayNodeLabel(node: { key: string; label: string }) {
   border-radius: 18px !important;
 }
 
-.team-oauth-mailbox-actions :deep(.btn) {
-  border-radius: 11px;
-}
-
-.team-oauth-side-module {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.65rem;
-  border: 1px solid rgb(229 231 235);
-  border-radius: 14px;
-  background: rgb(249 250 251);
-  padding: 0.8rem;
-}
-
-:global(.dark .team-oauth-side-module) {
-  border-color: rgb(75 85 99);
-  background: rgb(20 34 53 / 0.72);
-}
-
-.team-oauth-side-module-heading {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  color: rgb(17 24 39);
-}
-
-.team-oauth-side-module-heading h3 {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.team-oauth-side-module-icon {
-  display: inline-flex;
-  height: 1.75rem;
-  width: 1.75rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  background: rgb(14 165 233 / 0.12);
-  color: rgb(2 132 199);
-}
-
-:global(.dark .team-oauth-side-module-heading) {
-  color: rgb(243 244 246);
-}
-
-:global(.dark .team-oauth-side-module-icon) {
-  background: rgb(8 145 178 / 0.2);
-  color: rgb(103 232 249);
-}
-
-.team-oauth-side-label {
-  display: block;
-  color: rgb(107 114 128);
-  font-size: 0.68rem;
-  line-height: 1rem;
-}
-
-:global(.dark .team-oauth-side-label) {
-  color: rgb(156 163 175);
-}
-
-.team-oauth-mailbox-value,
-.team-oauth-password-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  border: 1px solid rgb(229 231 235);
-  border-radius: 11px;
-  background: rgb(249 250 251);
-  padding: 0.55rem 0.6rem;
-}
-
-.team-oauth-mailbox-value > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.team-oauth-mailbox-value code {
-  min-width: 0;
-  color: rgb(17 24 39);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.72rem;
-  line-height: 1.1rem;
-}
-
-.team-oauth-password-row {
-  background: rgb(243 244 246);
-}
-
-:global(.dark .team-oauth-mailbox-value),
-:global(.dark .team-oauth-password-row) {
-  border-color: rgb(55 65 81);
-  background: rgb(31 41 55 / 0.68);
-}
-
-:global(.dark .team-oauth-mailbox-value code) {
-  color: rgb(229 231 235);
-}
-
-.team-oauth-icon-button {
-  display: inline-flex;
-  height: 1.8rem;
-  width: 1.8rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgb(209 213 219);
-  border-radius: 10px;
-  color: rgb(75 85 99);
-  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
-}
-
-.team-oauth-icon-button:hover:not(:disabled) {
-  border-color: rgb(14 165 233);
-  background: rgb(224 242 254);
-  color: rgb(3 105 161);
-}
-
-.team-oauth-icon-button:focus-visible {
-  outline: 2px solid rgb(14 165 233);
-  outline-offset: 2px;
-}
-
-.team-oauth-icon-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-:global(.dark .team-oauth-icon-button) {
-  border-color: rgb(75 85 99);
-  color: rgb(209 213 219);
-}
-
-:global(.dark .team-oauth-icon-button:hover:not(:disabled)) {
-  border-color: rgb(34 211 238);
-  background: rgb(8 145 178 / 0.2);
-  color: rgb(165 243 252);
-}
-
-.team-oauth-mailbox-actions {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
-.team-oauth-history-link {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  color: rgb(2 132 199);
-  font-size: 0.7rem;
-  text-align: left;
-  transition: color 160ms ease;
-}
-
-.team-oauth-history-link:hover {
-  color: rgb(3 105 161);
-}
-
-.team-oauth-history-link span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:global(.dark .team-oauth-history-link) {
-  color: rgb(103 232 249);
-}
-
-:global(.dark .team-oauth-history-link:hover) {
-  color: rgb(165 243 252);
-}
 
 .team-oauth-sms-module {
   display: flex;

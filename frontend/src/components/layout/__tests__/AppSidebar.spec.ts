@@ -9,6 +9,11 @@ const componentSource = readFileSync(componentPath, 'utf8')
 const stylePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../style.css')
 const styleSource = readFileSync(stylePath, 'utf8')
 
+it('keeps pool management in the sidebar without a separate workbench entry', () => {
+  expect(componentSource).toContain("path: '/pool-status'")
+  expect(componentSource).not.toContain('/admin/openai-reauthorization')
+})
+
 describe('AppSidebar custom SVG styles', () => {
   it('does not override uploaded SVG fill or stroke colors', () => {
     expect(componentSource).toContain('.sidebar-svg-icon {')

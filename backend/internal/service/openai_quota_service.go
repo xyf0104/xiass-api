@@ -203,16 +203,20 @@ func (s *OpenAIQuotaService) SetOpenAIUnauthorizedHandler(handler OpenAIUnauthor
 // OAuth account. Returns infraerrors so the handler layer can map them to
 // stable error codes / HTTP statuses.
 func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*OpenAIQuotaUsage, error) {
-	return s.queryUsage(ctx, accountID, false)
+	return s.queryUsage(ctx, accountID, quotaQueryOptions{creditDetails: true})
 }
 
 // RefreshUsage records confirmed upstream authentication failures for the
 // workbench and reauthorization selector without changing quota or credentials.
 func (s *OpenAIQuotaService) RefreshUsage(ctx context.Context, accountID int64) (*OpenAIQuotaUsage, error) {
-	return s.queryUsage(ctx, accountID, true)
+	return s.queryUsage(ctx, accountID, quotaQueryOptions{recordAuth: true, creditDetails: true})
 }
 
-func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, recordAuth bool) (*OpenAIQuotaUsage, error) {
+type quotaQueryOptions struct {
+	recordAuth, creditDetails bool
+}
+
+func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, opts quotaQueryOptions) (*OpenAIQuotaUsage, error) {
 	identity := &openAIQuotaRequestIdentity{}
 	accessToken, chatGPTAccountID, proxyURL, fedRAMP, err := s.prepareUpstreamCall(ctx, accountID, identity)
 	if err != nil {
@@ -266,7 +270,7 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, re
 				continue
 			}
 			status := resp.StatusCode
-			if recordAuth && status == http.StatusUnauthorized {
+			if opts.recordAuth && status == http.StatusUnauthorized {
 				updateOpenAIUsageAuthAndNotify(ctx, s.accountRepo, identity.credential, true, s.openAIUnauthorized)
 			}
 			body := truncate(s.redactQuotaErrorBody(ctx, accountID, resp.String()), 240)
@@ -276,12 +280,15 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, re
 		break
 	}
 
-	if recordAuth {
+	if opts.recordAuth {
 		updateOpenAIUsageAuth(ctx, s.accountRepo, identity.credential, false)
 	}
 	identity.observedAt = time.Now().UTC().Truncate(time.Microsecond)
 	payload.FetchedAt = identity.observedAt.Unix()
 	payload.requestIdentity = identity
+	if !opts.creditDetails {
+		return &payload, nil
+	}
 	details := s.queryResetCreditDetails(callCtx, client, quotaHeaders, accountID)
 	if details != nil {
 		payload.resetCandidates = details.Candidates

@@ -322,6 +322,25 @@ describe('EditAccountModal', () => {
     syncUpstreamModelsMock.mockReset().mockResolvedValue({ models: ['gemini-2.5-flash'] })
   })
 
+  it.each([
+    { source: 'explicit IDs', ids: [22, 14], expected: [22, 14] },
+    { source: 'only preloaded groups', ids: undefined, expected: [14, 22] },
+    { source: 'explicitly empty IDs', ids: [], expected: [] },
+  ])('preserves ordinary groups on edit with $source', async ({ ids, expected }) => {
+    authIsSimpleMode.value = false
+    const account = {
+      ...buildAccount(), type: 'oauth', credentials: {}, group_ids: ids,
+      groups: [{ id: 14, name: 'North', platform: 'openai' }, { id: 22, name: 'South', platform: 'openai' }],
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect.soft(wrapper.getComponent(GroupSelectorStub).props('modelValue')).toEqual(expected)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1].group_ids).toEqual(expected)
+    wrapper.unmount()
+  })
+
   it('exposes auto Reset only while editing an OpenAI OAuth parent', async () => {
     for (const account of [buildAccount(), buildOpenAISetupTokenAccount(), buildOpenAISparkShadowAccount(), buildAntigravityAccount()]) {
       const wrapper = mountModal(account)

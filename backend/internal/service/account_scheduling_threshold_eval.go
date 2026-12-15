@@ -230,7 +230,7 @@ func openAIThresholdCandidate(extra map[string]any, window string, now time.Time
 		return nil
 	}
 	used, ok := extra[usedKey]
-	if !ok || openAIQuotaWindowReset(extra, window, now) || openAICodexSnapshotStaleForPause(extra, now) {
+	if !ok || !openAIQuotaWindowUsableForPause(extra, window, now) {
 		return nil
 	}
 	return &accountSchedulingThresholdCandidate{

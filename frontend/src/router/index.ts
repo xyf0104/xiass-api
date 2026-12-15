@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
 import { useAdminComplianceStore } from '@/stores/adminCompliance'
+import { usePoolStatusStore } from '@/stores/poolStatus'
 import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { getSetupStatus } from '@/api/setup'
@@ -296,7 +297,15 @@ const routes: RouteRecordRaw[] = [
     path: '/pool-status',
     name: 'PoolStatus',
     component: () => import('@/views/user/PoolStatusView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: false, title: 'Pool Status', titleKey: 'nav.poolStatus' }
+    props: route => ({ initialScope: Number(route.query.scope) || undefined }),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Pool Management', titleKey: 'nav.poolStatus' }
+  },
+  {
+    path: '/pool-status/:grantID(\\d+)/workbench',
+    name: 'PoolWorkbench',
+    component: () => import('@/views/admin/OpenAIReauthorizationView.vue'),
+    props: route => ({ grantId: Number(route.params.grantID) }),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'XIASS工作台' }
   },
   {
     path: '/redeem',
@@ -968,6 +977,10 @@ router.beforeEach(async (to, _from, next) => {
       }
       // In backend mode, non-admin users should NOT be redirected away from login
       // (they are blocked from all protected routes, so redirecting would cause a loop)
+      if (authStore.isWorkbenchAdmin) {
+        next({ name: 'PoolStatus' })
+        return
+      }
       if (appStore.backendModeEnabled && !authStore.isAdmin) {
         next()
         return
@@ -999,18 +1012,24 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   // Check admin requirement
-  if (requiresAdmin && !authStore.isAdmin) {
+  const grantId = to.name === 'PoolWorkbench' ? Number(to.params.grantID) : undefined
+  const delegatedWorkbench = grantId !== undefined && !authStore.isAdmin && await usePoolStatusStore().hasGrant(grantId)
+  if (to.name === 'PoolWorkbench' && !delegatedWorkbench) {
+    next({ name: 'PoolStatus' })
+    return
+  }
+  if (requiresAdmin && !authStore.isAdmin && !delegatedWorkbench) {
     // User is authenticated but not admin, redirect to user dashboard
-    next('/dashboard')
+    next(authStore.isWorkbenchAdmin ? '/pool-status' : '/dashboard')
     return
   }
 
-  if (requiresAdmin && authStore.isAdmin) {
+  if (requiresAdmin && (authStore.isAdmin || delegatedWorkbench)) {
     const adminComplianceStore = useAdminComplianceStore()
     if (!adminComplianceStore.initialized && !adminComplianceStore.loading) {
       // Compliance acknowledgement remains enforced by the API and dialog, but
       // a status refresh must never hold every admin navigation on the network.
-      void adminComplianceStore.fetchStatus().catch((error) => {
+      void adminComplianceStore.fetchStatus(grantId).catch((error) => {
         const err = error as { status?: number; code?: string; metadata?: Record<string, string> }
         if (err.status === 423 && err.code === 'ADMIN_COMPLIANCE_ACK_REQUIRED') {
           adminComplianceStore.requireAcknowledgement(err.metadata)
@@ -1091,8 +1110,12 @@ router.beforeEach(async (to, _from, next) => {
 
   // Backend mode: admin gets full access, non-admin blocked
   if (appStore.backendModeEnabled) {
-    if (authStore.isAuthenticated && authStore.isAdmin) {
+    if (authStore.isAuthenticated && (authStore.isAdmin || delegatedWorkbench || (authStore.isWorkbenchAdmin && to.name === 'PoolStatus'))) {
       next()
+      return
+    }
+    if (authStore.isWorkbenchAdmin) {
+      next({ name: 'PoolStatus' })
       return
     }
     const isAllowed = isBackendModePublicRouteAllowed(to.path, authStore.hasPendingAuthSession)

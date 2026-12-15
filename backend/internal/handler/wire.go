@@ -254,9 +254,15 @@ func ProvideHandlers(
 	smsReceiverHandler *SMSReceiverHandler,
 	asyncImageHandler *AsyncImageHandler,
 	batchImageHandler *BatchImageHandler,
+	openAIQuota *service.OpenAIQuotaService,
+	concurrencyService *service.ConcurrencyService,
+	poolScheduling service.PoolSchedulingService,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 ) *Handlers {
+	userHandler.poolQuota = service.NewPoolQuotaRefresher(openAIQuota)
+	userHandler.poolConcurrency = concurrencyService
+	userHandler.poolScheduling = poolScheduling
 	return &Handlers{
 		Auth:             authHandler,
 		User:             userHandler,

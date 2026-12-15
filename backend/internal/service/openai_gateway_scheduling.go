@@ -452,7 +452,7 @@ func shouldAutoPauseOpenAIAccountByQuota(ctx context.Context, account *Account) 
 	if account == nil || !account.IsOpenAI() {
 		return false, openAIQuotaAutoPauseDecision{}
 	}
-	if accountHasUsableOpenAICredits(account) {
+	if !hasPoolQuotaPolicy(account.Extra) && accountHasUsableOpenAICredits(account) {
 		return false, openAIQuotaAutoPauseDecision{}
 	}
 	// Per-account explicit-disable flags must take precedence over the global default.
@@ -573,15 +573,32 @@ func resolveOpenAIQuotaUtilization(extra map[string]any, window string, now time
 	if usedPercent <= 0 {
 		return 0, false
 	}
-	if openAIQuotaWindowReset(extra, window, now) {
-		return 0, false
-	}
-	// 快照过于陈旧（账号长期未收到流量刷新）时，不再据此暂停。放行后下一次响应头
-	// 会刷新快照实现自愈，避免账号在错误/过期的 used% 上被永久跳过（issue #2994）。
-	if openAICodexSnapshotStaleForPause(extra, now) {
+	if !openAIQuotaWindowUsableForPause(extra, window, now) {
 		return 0, false
 	}
 	return usedPercent / 100, true
+}
+
+func openAIQuotaWindowUsableForPause(extra map[string]any, window string, now time.Time) bool {
+	reset, known := openAICodexWindowResetAt(extra, window)
+	if known && !now.Before(reset) {
+		return false
+	}
+	if !hasPoolQuotaPolicy(extra) {
+		return !openAICodexSnapshotStaleForPause(extra, now)
+	}
+	// Traffic stops during a pool pause. Age alone must not reopen the window.
+	// If the reset was omitted, bound the hold by one full window from the
+	// observation without reporting a fabricated reset time to the user.
+	observed, err := parseTime(fmt.Sprint(extra["codex_usage_updated_at"]))
+	if err != nil {
+		return true
+	}
+	limit := 5 * time.Hour
+	if window == "7d" {
+		limit = 7 * 24 * time.Hour
+	}
+	return (known && !reset.After(observed.Add(limit+time.Minute))) || now.Before(observed.Add(limit))
 }
 
 // openAICodexSnapshotStaleForPause reports whether the Codex usage snapshot is stale

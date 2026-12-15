@@ -76,6 +76,24 @@ func stringPtr(v string) *string {
 	return &v
 }
 
+func TestWorkbenchAdminBackendModeSelfAccess(t *testing.T) {
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set(string(ContextKeyUserRole), service.RoleWorkbenchAdmin) })
+	r.Use(BackendModeUserGuard(newBackendModeSettingService(t, "true")))
+	for path, expected := range map[string]int{"/api/v1/auth/me": 204, "/api/v1/user/profile": 403} {
+		r.GET(path, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, expected, w.Code)
+	}
+	for method, expected := range map[string]int{http.MethodPut: 204, http.MethodPost: 403} {
+		r.Handle(method, "/api/v1/user/pool-status/:grantID/accounts/:id/schedulable", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/user/pool-status/7/accounts/101/schedulable", nil))
+		require.Equal(t, expected, w.Code)
+	}
+}
+
 func TestBackendModeUserGuard(t *testing.T) {
 	tests := []struct {
 		name       string

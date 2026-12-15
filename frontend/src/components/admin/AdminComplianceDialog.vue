@@ -109,6 +109,7 @@ import { getLocale } from '@/i18n'
 import zhDocument from '../../../../docs/legal/admin-compliance.zh.md?raw'
 import enDocument from '../../../../docs/legal/admin-compliance.en.md?raw'
 
+const props = defineProps<{ grantId?: number }>()
 const { t } = useI18n()
 const complianceStore = useAdminComplianceStore()
 const authStore = useAuthStore()
@@ -121,7 +122,7 @@ marked.setOptions({
   gfm: true,
 })
 
-const visible = computed(() => authStore.isAuthenticated && authStore.isAdmin && complianceStore.shouldShow)
+const visible = computed(() => authStore.isAuthenticated && (authStore.isAdmin || !!props.grantId) && complianceStore.shouldShow)
 const expectedPhrase = computed(() => complianceStore.expectedPhrase)
 const canSubmit = computed(() => typedPhrase.value.trim() === expectedPhrase.value)
 const currentDocument = computed(() => getLocale() === 'zh' ? zhDocument : enDocument)
@@ -165,7 +166,7 @@ async function submit(): Promise<void> {
   }
 
   try {
-    const status = await complianceStore.accept(typedPhrase.value.trim())
+    const status = await complianceStore.accept(typedPhrase.value.trim(), props.grantId)
     if (!status.required) {
       appStore.showSuccess(t('adminCompliance.accepted'))
       typedPhrase.value = ''

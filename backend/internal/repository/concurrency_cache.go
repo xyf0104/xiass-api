@@ -1271,6 +1271,42 @@ func (c *concurrencyCache) GetGroupAccountConcurrency(ctx context.Context, group
 	return counts, complete, time.Unix(snapshotUnix, 0).UTC(), nil
 }
 
+// GetPoolViewerConcurrency reads only this viewer's active account leases. A
+// shared group is queried once even when it has many accounts in the pool.
+func (c *concurrencyCache) GetPoolViewerConcurrency(ctx context.Context, userID int64, groupIDs []int64) (map[int64]int, error) {
+	if c == nil || c.rdb == nil || userID <= 0 {
+		return nil, service.ErrUserGroupAccountConcurrencySnapshotUnavailable
+	}
+	counts := make(map[int64]int)
+	groups := uniquePositiveInt64s(groupIDs)
+	if len(groups) == 0 {
+		return counts, nil
+	}
+	now, err := c.rdb.Time(ctx).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis TIME: %w", err)
+	}
+	active := &redis.ZRangeBy{Min: "(" + strconv.FormatInt(now.Unix()-groupSlotTTLSeconds, 10), Max: "+inf"}
+	pipe := c.rdb.Pipeline()
+	commands := make([]*redis.StringSliceCmd, 0, len(groups))
+	for _, groupID := range groups {
+		commands = append(commands, pipe.ZRangeByScore(ctx, userGroupAccountSlotKey(userID, groupID), active))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, fmt.Errorf("read pool viewer account slots: %w", err)
+	}
+	for _, command := range commands {
+		for _, member := range command.Val() {
+			accountID, ok := parseGroupSlotMember(member)
+			if !ok {
+				return nil, service.ErrUserGroupAccountConcurrencySnapshotIncomplete
+			}
+			counts[accountID]++
+		}
+	}
+	return counts, nil
+}
+
 func (c *concurrencyCache) GetUserGroupAccountConcurrency(ctx context.Context, groupID int64) (map[int64]map[int64]int, bool, time.Time, error) {
 	if c == nil || c.rdb == nil || groupID <= 0 {
 		return nil, false, time.Time{}, errors.New("user group account concurrency cache unavailable")

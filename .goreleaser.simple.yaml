@@ -90,6 +90,7 @@ archives:
       - deploy/team-child-automation/package.json
       - deploy/team-child-automation/package-lock.json
       - deploy/team-child-automation/server.mjs
+      - deploy/team-child-automation/registration.mjs
       - deploy/team-child-automation/batch-oauth.mjs
       - deploy/team-child-automation/email-code.mjs
       - deploy/team-child-automation/totp.mjs

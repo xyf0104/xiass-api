@@ -165,6 +165,10 @@ apiClient.interceptors.response.use(
         })
       }
 
+      if (status === 403 && apiData.code === 'WORKBENCH_SCOPE_CHANGED' && originalRequest?.params?.pool_grant_id) {
+        window.dispatchEvent(new CustomEvent('workbench-scope-changed', { detail: Number(originalRequest.params.pool_grant_id) }))
+      }
+
       if (status === 423 && apiData.code === 'ADMIN_COMPLIANCE_ACK_REQUIRED') {
         try {
           window.dispatchEvent(new CustomEvent('admin-compliance-required', {

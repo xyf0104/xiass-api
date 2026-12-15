@@ -21,6 +21,17 @@ func NewAdminAuthMiddleware(
 	return AdminAuthMiddleware(adminAuth(authService, userService, settingService, auditService))
 }
 
+const workbenchRouteKey = "xiass.workbench_route"
+
+// Only these routes can use a pool grant. Always resolve it before passing
+// through to compliance, audit or a handler, without changing the user's role.
+func WorkbenchAuth(auth AdminAuthMiddleware, resolve gin.HandlerFunc) []gin.HandlerFunc {
+	return []gin.HandlerFunc{func(c *gin.Context) {
+		c.Set(workbenchRouteKey, true)
+		auth(c)
+	}, resolve}
+}
+
 // adminAuth 管理员认证中间件实现
 // 支持两种认证方式（通过不同的 header 区分）：
 // 1. Admin API Key: x-api-key: <admin-api-key>
@@ -202,7 +213,8 @@ func validateJWTForAdmin(
 	}
 
 	// 检查管理员权限
-	if !user.IsAdmin() {
+	delegated := c.GetBool(workbenchRouteKey) && (user.Role == service.RoleUser || user.Role == service.RoleWorkbenchAdmin)
+	if !user.IsAdmin() && !delegated {
 		AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
 		return false
 	}

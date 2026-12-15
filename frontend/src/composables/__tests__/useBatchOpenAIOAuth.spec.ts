@@ -191,7 +191,7 @@ describe('batch OAuth orchestration', () => {
     })).toBe(false)
   })
 
-  it('never automatically retries an email-code account', () => {
+  it('never automatically retries an email-code failure', () => {
     expect(batchTaskWillAutoRestart({
       ...task('email-code', 'mail@example.test', 'failed'),
       login_method: 'email_code',
@@ -200,13 +200,64 @@ describe('batch OAuth orchestration', () => {
     })).toBe(false)
   })
 
-  it('retries a transient OpenAI route failure for an email-code account', () => {
+  it('does not restart a route failure during verification', () => {
     expect(batchTaskWillAutoRestart({
       ...task('email-code-route', 'mail@example.test', 'failed'),
       login_method: 'email_code',
       stage: 'sms_submitting',
       reason: 'openai_route_error',
-    })).toBe(true)
+    })).toBe(false)
+  })
+
+  it.each(['create', 'poll', 'complete'])('immediately retries a confirmed startup failure once on %s', async source => {
+    const fail = (item: BatchOAuthTask): BatchOAuthTask => ({ ...item, status: 'failed', stage: 'opening', reason: 'navigation_timeout' })
+    if (source === 'create') vi.mocked(batchOAuthAPI.create).mockImplementationOnce(async input => {
+      server.push(fail(task(input.idempotency_key, input.email)))
+      return server[0]
+    })
+    const c = await setup()
+    c.start(credentials.slice(0, 1), settings)
+    await flushPromises()
+    if (source === 'poll') {
+      server[0] = fail(server[0])
+      await c.refresh()
+    } else if (source === 'complete') {
+      server[0] = { ...server[0], status: 'ready' }
+      vi.mocked(batchOAuthAPI.complete).mockImplementationOnce(async () => (server[0] = fail(server[0])))
+      await c.refresh()
+    }
+    expect(batchOAuthAPI.restart).toHaveBeenCalledTimes(1)
+    expect(c.activeCount.value).toBe(1)
+    server[0] = fail(server[0])
+    await c.refresh()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(batchOAuthAPI.restart).toHaveBeenCalledTimes(1)
+    expect(batchOAuthAPI.create).toHaveBeenCalledTimes(1)
+    expect(c.willAutoRestart(c.rows.value[0])).toBe(false)
+  })
+
+  it('does not restart a second time after a lost response or reassign a task by email', async () => {
+    const c = await setup()
+    c.start(credentials.slice(0, 1), settings)
+    await flushPromises()
+    server[0] = { ...server[0], status: 'failed', stage: 'opening', reason: 'proxy_unavailable' }
+    vi.mocked(batchOAuthAPI.restart).mockRejectedValueOnce(new Error('lost reply'))
+    await c.refresh()
+    await c.refresh()
+    expect(c.rows.value[0].error).toContain('未确认')
+    server[0] = { ...server[0], task_id: 'another-window' }
+    await c.refresh()
+    expect(c.hasSecret(c.rows.value[0])).toBe(false)
+    expect(batchOAuthAPI.restart).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<Partial<BatchOAuthTask>>([
+    { reason: 'account_banned' }, { reason: 'account_deleted_or_disabled' }, { status: 'blocked' },
+    { reason: 'invalid_credentials' }, { reason: 'captcha_required' }, { reason: 'manual_challenge' },
+    { reason: 'account_creation_requires_review' }, { reason: 'automation_start_failed' },
+    { account_id: 23 }, { requires_sms_confirmation: true }, { restart_count: 1 }, { stage: 'password' },
+  ])('leaves blocked, uncertain or completed work alone: %j', overrides => {
+    expect(batchTaskWillAutoRestart({ ...task('failed'), status: 'failed', stage: 'opening', reason: 'openai_route_error', ...overrides })).toBe(false)
   })
 
   it('never automatically restarts or claims another number after unconfirmed SMS code delivery', async () => {

@@ -1,4 +1,4 @@
-import { apiClient } from '@/api/client'
+import { workbenchClient } from './workbenchClient'
 
 export interface AdminComplianceAcknowledgement {
   version: string
@@ -28,13 +28,13 @@ export interface AcceptAdminComplianceRequest {
 }
 
 export const adminComplianceAPI = {
-  async getStatus(): Promise<AdminComplianceStatus> {
-    const { data } = await apiClient.get<AdminComplianceStatus>('/admin/compliance')
+  async getStatus(grantId?: number): Promise<AdminComplianceStatus> {
+    const { data } = await workbenchClient(grantId).get<AdminComplianceStatus>('/admin/compliance')
     return data
   },
 
-  async accept(payload: AcceptAdminComplianceRequest): Promise<AdminComplianceStatus> {
-    const { data } = await apiClient.post<AdminComplianceStatus>('/admin/compliance/accept', payload)
+  async accept(payload: AcceptAdminComplianceRequest, grantId?: number): Promise<AdminComplianceStatus> {
+    const { data } = await workbenchClient(grantId).post<AdminComplianceStatus>('/admin/compliance/accept', payload)
     return data
   }
 }

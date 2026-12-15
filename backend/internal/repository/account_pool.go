@@ -56,6 +56,14 @@ type accountPoolTransactionRepository struct {
 	changedIDs map[int64]bool
 }
 
+func (r *accountPoolTransactionRepository) Create(ctx context.Context, account *service.Account) error {
+	if err := r.accountRepository.Create(ctx, account); err != nil {
+		return err
+	}
+	r.changedIDs[account.ID] = true
+	return nil
+}
+
 func (r *accountPoolTransactionRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
 	count, err := r.accountRepository.BulkUpdate(ctx, ids, updates)
 	if err != nil {
@@ -78,7 +86,7 @@ func (r *accountPoolTransactionRepository) Update(ctx context.Context, account *
 	return nil
 }
 
-const accountPoolSelect = `SELECT p.id, p.name, p.proxy_id, p.created_at, p.updated_at,
+const accountPoolSelect = `SELECT p.id, p.name, p.proxy_id, p.created_at, p.updated_at, p.openai_auto_pause_percent,
     COALESCE((SELECT array_agg(a.id ORDER BY a.id) FROM accounts a
         WHERE a.deleted_at IS NULL AND a.extra ->> 'xiass_account_pool' = p.id::text), '{}'::bigint[])
     FROM account_pools p`
@@ -92,7 +100,7 @@ func (r *accountRepository) queryAccountPools(ctx context.Context, suffix string
 	pools := make([]service.AccountPool, 0)
 	for rows.Next() {
 		var pool service.AccountPool
-		if err := rows.Scan(&pool.ID, &pool.Name, &pool.ProxyID, &pool.CreatedAt, &pool.UpdatedAt, pq.Array(&pool.AccountIDs)); err != nil {
+		if err := rows.Scan(&pool.ID, &pool.Name, &pool.ProxyID, &pool.CreatedAt, &pool.UpdatedAt, &pool.OpenAIAutoPausePercent, pq.Array(&pool.AccountIDs)); err != nil {
 			return nil, err
 		}
 		if pool.AccountIDs == nil {

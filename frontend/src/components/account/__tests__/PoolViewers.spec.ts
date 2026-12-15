@@ -25,6 +25,17 @@ async function open() {
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
 
 describe('PoolViewers', () => {
+  it('includes the workbench for existing pool and group grants without a separate switch', async () => {
+    const grant = { id: 45, user_id: 7, email: viewer.email, group_id: 9, group_name: 'Private' }
+    viewers.mockResolvedValueOnce([grant, { ...grant, id: 46, group_id: null }])
+    const w = await open()
+    expect(w.find('input[type=checkbox]').exists()).toBe(false)
+    expect(w.get('fieldset').text().match(/XIASS 工作台/g)).toHaveLength(2)
+    expect(grantView).not.toHaveBeenCalled()
+    expect(revokeView).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('requires both a user and explicit range and confirms the immutable target', async () => {
     vi.useFakeTimers()
     viewers.mockResolvedValue([])
@@ -40,10 +51,33 @@ describe('PoolViewers', () => {
     expect(grantView).not.toHaveBeenCalled()
     expect(w.get('.confirm').text()).toContain('Fast')
     expect(w.get('.confirm').text()).toContain(viewer.email)
+    expect(w.get('.confirm').text()).toContain('XIASS 工作台')
+    expect(w.get('.confirm').text()).toContain('所有分组')
     await w.get('.confirm').trigger('click')
     await flushPromises()
     expect(grantView).toHaveBeenCalledWith(3, 7, 9)
     expect(w.emitted('locked')).toEqual([[true], [false]])
+    w.unmount()
+  })
+
+  it('identifies delegated workbench access before the administrator confirms the grant', async () => {
+    vi.useFakeTimers()
+    viewers.mockResolvedValue([])
+    search.mockResolvedValue({ items: [{ ...viewer, role: 'workbench_admin' }] })
+    const w = await open()
+    await w.get('input[type=search]').setValue('example')
+    await vi.advanceTimersByTimeAsync(260)
+    await w.get('input[type=radio]').setValue()
+    await w.get('select').setValue('9')
+    expect(w.get('.btn-primary').text()).toContain('授权查看和管理')
+    await w.get('.btn-primary').trigger('click')
+    expect(grantView).not.toHaveBeenCalled()
+    expect(w.get('.confirm').text()).toContain('XIASS 工作台')
+    expect(w.get('.confirm').text()).toContain('删除')
+    expect(w.get('.confirm').text()).toContain('仅「Fast」')
+    await w.get('.confirm').trigger('click')
+    await flushPromises()
+    expect(grantView).toHaveBeenCalledWith(3, 7, 9)
     w.unmount()
   })
 

@@ -14,12 +14,14 @@ type openAIReauthorizationAutoAdminStub struct {
 	afterClaim func()
 	expected   *service.Account
 	finished   service.OpenAIReauthorizationState
+	claimed    service.OpenAIReauthorizationAutoClaim
 }
 
 func (s *openAIReauthorizationAutoAdminStub) ClaimOpenAIReauthorizationAutoAttempt(_ context.Context, expected *service.Account, claim service.OpenAIReauthorizationAutoClaim) (service.OpenAIReauthorizationState, bool, error) {
 	state := service.OpenAIReauthorizationState{LastInitiator: service.OpenAIReauthorizationInitiatorAutomatic, LastResult: service.OpenAIReauthorizationResultRunning,
 		AutoEpisodeKey: claim.EpisodeKey, AutoClaimID: claim.ClaimID, AutoBrowserMode: claim.BrowserMode, AutoLeaseUntil: &claim.LeaseUntil}
 	s.expected = expected
+	s.claimed = claim
 	if s.afterClaim != nil {
 		s.afterClaim()
 	}
@@ -135,6 +137,33 @@ func TestOpenAIReauthorizationAutoStartFailuresPreserveClaimIdentityAndHistory(t
 			require.NotEmpty(t, admin.finished.AutoClaimID)
 			require.NotNil(t, admin.finished.AutoFinishedAt)
 			require.Nil(t, admin.finished.AutoLeaseUntil)
+			require.Empty(t, f.requests)
+		})
+	}
+}
+
+func TestOpenAIReauthorizationAutoPlansSchedulingOnlyForPreviouslyOffSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		on, restore  bool
+	}{
+		{"active paused", service.StatusActive, false, true},
+		{"error paused", service.StatusError, false, true},
+		{"already on", service.StatusActive, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBatchOAuthFixture(t)
+			account := reauthorizationAccount(448)
+			account.Status, account.Schedulable = tc.status, tc.on
+			account.TempUnschedulableReason = "oauth_401"
+			account.Credentials[service.OpenAIOAuthReauthorizationPasswordCredentialKey] = "invalid-ciphertext"
+			f.admin.getAccountResult = account
+			admin := &openAIReauthorizationAutoAdminStub{stubAdminService: f.admin}
+			f.h.adminService = admin
+			require.NoError(t, f.h.runOpenAIReauthorizationAutomatic(context.Background(), account.ID, nil))
+			require.Equal(t, tc.restore, admin.claimed.RestoreSchedulable)
+			require.Equal(t, service.OpenAIReauthorizationResultFailed, admin.finished.LastResult)
+			require.Equal(t, tc.on, account.Schedulable)
 			require.Empty(t, f.requests)
 		})
 	}

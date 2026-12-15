@@ -880,6 +880,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAnnouncementService,
 	NewAdminServiceWithConfig,
 	wire.Bind(new(AdminService), new(*adminServiceImpl)),
+	wire.Bind(new(PoolSchedulingService), new(*adminServiceImpl)),
 	wire.Bind(new(InactiveUserDeleter), new(*adminServiceImpl)),
 	NewUserGroupAccountAllowlistService,
 	NewUserGroupAccountAllowlistPolicy,

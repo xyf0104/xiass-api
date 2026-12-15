@@ -1,4 +1,4 @@
-import { apiClient } from '../client'
+import { workbenchClient } from './workbenchClient'
 import type { BatchOAuthSMS, BatchOAuthTask } from './openaiBatchOAuth'
 import type { Account } from '@/types'
 
@@ -27,6 +27,7 @@ export interface OpenAIReauthorizationAccountStatus {
   first_succeeded_at?: string
   last_succeeded_at?: string
   successful_authorization_times?: string[]
+  last_initiator?: 'manual' | 'automatic'
   last_result?: string
   last_reason?: string
   last_result_at?: string
@@ -41,7 +42,9 @@ export interface OpenAIReauthorizationAccountStatus {
   risk_level: OpenAIReauthorizationRiskLevel
 }
 
-export const openAIReauthorizationAPI = {
+export function createOpenAIReauthorizationAPI(grantId?: number) {
+  const apiClient = workbenchClient(grantId)
+  return {
   async list() {
     return (await apiClient.get<{ items: OpenAIReauthorizationTask[]; max_concurrency: number; max_restarts: number }>(path)).data
   },
@@ -82,6 +85,8 @@ export const openAIReauthorizationAPI = {
       ? (await apiClient.get<BatchOAuthSMS>(url)).data
       : (await apiClient.post<BatchOAuthSMS>(`${url}/${action}`, { confirmed: true })).data
   }
+  }
 }
 
+export const openAIReauthorizationAPI = createOpenAIReauthorizationAPI()
 export default openAIReauthorizationAPI

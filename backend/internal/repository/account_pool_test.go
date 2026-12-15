@@ -77,14 +77,16 @@ func TestAccountPoolRepositoryListsEmptyAndPopulatedPools(t *testing.T) {
 	r, mock := accountPoolMockRepository(t)
 	now := time.Now()
 	mock.ExpectQuery(regexp.QuoteMeta(accountPoolSelect + " ORDER BY lower(p.name), p.id")).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "proxy_id", "created_at", "updated_at", "members"}).
-			AddRow(8, "empty", nil, now, now, "{}").AddRow(9, "mixed", 42, now, now, "{1,2,3}"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "proxy_id", "created_at", "updated_at", "openai_auto_pause_percent", "members"}).
+			AddRow(8, "empty", nil, now, now, 0, "{}").AddRow(9, "mixed", 42, now, now, 95, "{1,2,3}"))
 	pools, err := r.ListAccountPools(context.Background())
 	require.NoError(t, err)
 	require.Len(t, pools, 2)
 	require.NotNil(t, pools[0].AccountIDs)
 	require.Empty(t, pools[0].AccountIDs)
 	require.Nil(t, pools[0].ProxyID)
+	require.Zero(t, pools[0].OpenAIAutoPausePercent)
+	require.Equal(t, 95, pools[1].OpenAIAutoPausePercent)
 	require.Equal(t, []int64{1, 2, 3}, pools[1].AccountIDs)
 	require.Equal(t, 3, pools[1].AccountCount)
 	require.NoError(t, mock.ExpectationsWereMet())

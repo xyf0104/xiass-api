@@ -35,6 +35,7 @@ const batchOAuthAlreadyExistsReason = "account_already_exists"
 
 const (
 	batchOAuthModeCreate          = "create"
+	batchOAuthModeManual          = "manual"
 	batchOAuthModeReauthorization = "reauthorization"
 	batchOAuthLoginPassword       = "password"
 	batchOAuthLoginEmailCode      = "email_code"
@@ -100,6 +101,7 @@ type batchOAuthTask struct {
 	ExpiresAt               time.Time         `json:"expires_at"`
 	FinishedAt              *time.Time        `json:"finished_at,omitempty"`
 	ownerID                 int64
+	grantID                 int64
 	config                  batchOAuthConfig
 	requestHash             [32]byte
 	idempotencyKey          string
@@ -180,7 +182,7 @@ func batchOAuthLockKey(kind, value string) string {
 func (s *batchOAuthStore) hasCapacityLocked(except *batchOAuthTask) bool {
 	active := 0
 	for id, task := range s.tasks {
-		if task == except {
+		if task == except || task.Mode == batchOAuthModeManual {
 			continue
 		}
 		if !task.mu.TryLock() {
@@ -365,6 +367,9 @@ func validateBatchLoginMethod(email, method, password, secret, emailCodeToken st
 }
 
 func (t *batchOAuthTask) normalizedMode() string {
+	if t != nil && t.Mode == batchOAuthModeManual {
+		return batchOAuthModeManual
+	}
 	if t != nil && t.Mode == batchOAuthModeReauthorization {
 		return batchOAuthModeReauthorization
 	}
@@ -383,10 +388,14 @@ func (t *batchOAuthTask) usesAdsPower() bool {
 }
 
 func (t *batchOAuthTask) duplicateKey() string {
-	if t.normalizedMode() == batchOAuthModeReauthorization && t.TargetAccountID > 0 {
-		return batchOAuthModeReauthorization + ":" + strconv.FormatInt(t.TargetAccountID, 10)
+	if t.Mode == batchOAuthModeManual {
+		return batchOAuthModeManual + ":" + t.ID
 	}
-	return batchOAuthModeCreate + ":" + strings.ToLower(strings.TrimSpace(t.Email))
+	prefix := strconv.FormatInt(t.grantID, 10) + ":"
+	if t.normalizedMode() == batchOAuthModeReauthorization && t.TargetAccountID > 0 {
+		return prefix + batchOAuthModeReauthorization + ":" + strconv.FormatInt(t.TargetAccountID, 10)
+	}
+	return prefix + batchOAuthModeCreate + ":" + strings.ToLower(strings.TrimSpace(t.Email))
 }
 
 func (t *batchOAuthTask) matchesMode(mode string) bool {
@@ -419,6 +428,9 @@ func (h *OpenAIOAuthHandler) encryptBatchLogin(method, password, secret, emailCo
 }
 
 func (h *OpenAIOAuthHandler) validateBatchConfig(ctx context.Context, cfg *batchOAuthConfig) (map[string]string, error) {
+	if err := validateWorkbenchBatch(workbenchScope(ctx), cfg); err != nil {
+		return nil, err
+	}
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.Priority < 0 || cfg.Priority > 1000 || len(cfg.Name) > 100 || len(cfg.GroupIDs) > 100 {
 		return nil, errors.New("invalid account configuration")
 	}
@@ -462,6 +474,9 @@ func (h *OpenAIOAuthHandler) validateBatchConfig(ctx context.Context, cfg *batch
 			id := *pool.ProxyID
 			cfg.ProxyID = &id
 		}
+	}
+	if err := validateWorkbenchBatch(workbenchScope(ctx), cfg); err != nil {
+		return nil, err
 	}
 	proxy, err := h.batchOAuthBrowserProxy(ctx, cfg.ProxyID)
 	if err != nil {
@@ -514,7 +529,7 @@ func (h *OpenAIOAuthHandler) batchOAuthBrowserProxy(ctx context.Context, proxyID
 
 func batchOAuthAuth(c *gin.Context) (int64, bool) {
 	c.Header("Cache-Control", "no-store")
-	if !requireTeamChildAdminSession(c) {
+	if !requireWorkbenchSession(c) {
 		return 0, false
 	}
 	subject, _ := middleware.GetAuthSubjectFromContext(c)
@@ -533,7 +548,7 @@ func (h *OpenAIOAuthHandler) ownedBatchTask(c *gin.Context, mode string) (*batch
 	h.batchOAuthStore.mu.Lock()
 	task := h.batchOAuthStore.tasks[c.Param("task_id")]
 	h.batchOAuthStore.mu.Unlock()
-	if task == nil || task.ownerID != owner || !task.matchesMode(mode) {
+	if !workbenchAllowsTask(c, task, owner) || !task.matchesMode(mode) {
 		response.NotFound(c, "Task not found")
 		return nil, false
 	}
@@ -573,6 +588,9 @@ func (h *OpenAIOAuthHandler) existingBatchOAuthAccount(ctx context.Context, emai
 		}
 		for i := range accounts {
 			if batchOAuthAccountMatchesEmail(&accounts[i], email) {
+				if !workbenchAllowsAccount(ctx, &accounts[i]) {
+					return nil, service.ErrAccountPoolNotFound
+				}
 				account := accounts[i]
 				return &account, nil
 			}
@@ -776,7 +794,7 @@ func (t *batchOAuthTask) refresh(ctx context.Context) (*batchOAuthSidecarTask, e
 	return r, nil
 }
 
-func (h *OpenAIOAuthHandler) startBatchAttempt(ctx context.Context, t *batchOAuthTask, password, secret, emailCodeToken string, proxy map[string]string) error {
+func (h *OpenAIOAuthHandler) prepareOAuthSession(ctx context.Context, t *batchOAuthTask) error {
 	t.Status, t.Stage, t.Reason = "failed", "failed", "oauth_session_failed"
 	oauthProxyID := t.config.ProxyID
 	if t.usesAdsPower() {
@@ -802,6 +820,13 @@ func (h *OpenAIOAuthHandler) startBatchAttempt(ctx context.Context, t *batchOAut
 	t.adsPowerLaunchExpiresAt = time.Time{}
 	t.ExpiresAt = time.Now().Add(openai.SessionTTL).UTC()
 	t.BrowserMode = normalizeBatchOAuthBrowserMode(t.config.BrowserMode)
+	return nil
+}
+
+func (h *OpenAIOAuthHandler) startBatchAttempt(ctx context.Context, t *batchOAuthTask, password, secret, emailCodeToken string, proxy map[string]string) error {
+	if err := h.prepareOAuthSession(ctx, t); err != nil {
+		return err
+	}
 	if t.usesAdsPower() {
 		if (t.LoginMethod == batchOAuthLoginEmailCode && t.loginEmailCodeEncrypted == "") ||
 			(t.LoginMethod != batchOAuthLoginEmailCode && t.loginPasswordEncrypted == "") {
@@ -824,7 +849,7 @@ func (h *OpenAIOAuthHandler) startBatchAttempt(ctx context.Context, t *batchOAut
 	payload := map[string]any{"task_id": t.sidecarID, "owner_id": t.ownerID, "email": t.Email, "expected_email": t.Email,
 		"workflow_mode": t.normalizedMode(),
 		"login_method":  t.LoginMethod, "password": password, "totp_secret": secret, "email_code_token": emailCodeToken,
-		"auth_url": auth.AuthURL, "oauth_session_id": auth.SessionID}
+		"auth_url": t.authURL, "oauth_session_id": t.sessionID}
 	if proxy != nil {
 		payload["proxy"] = proxy
 	}
@@ -873,6 +898,10 @@ func (h *OpenAIOAuthHandler) StartBatchOAuthTask(c *gin.Context) {
 	if req.Concurrency == 0 {
 		req.Concurrency = 1
 	}
+	if err := validateWorkbenchBatch(workbenchScope(c.Request.Context()), &req.batchOAuthConfig); err != nil {
+		response.Error(c, 403, err.Error())
+		return
+	}
 	// Only non-secret configuration participates in the retry identity.
 	raw, _ := json.Marshal(struct {
 		Email       string
@@ -896,7 +925,7 @@ func (h *OpenAIOAuthHandler) StartBatchOAuthTask(c *gin.Context) {
 	store := h.batchOAuthStore
 	store.mu.Lock()
 	for _, task := range store.tasks {
-		if task.ownerID == owner && task.idempotencyKey == req.IdempotencyKey {
+		if workbenchAllowsTask(c, task, owner) && task.matchesMode(batchOAuthModeCreate) && task.idempotencyKey == req.IdempotencyKey {
 			store.mu.Unlock()
 			task.mu.Lock()
 			defer task.mu.Unlock()
@@ -911,7 +940,7 @@ func (h *OpenAIOAuthHandler) StartBatchOAuthTask(c *gin.Context) {
 	// One mailbox may have only one live workflow. Starting a new attempt also
 	// removes older terminal task rows; the durable account remains untouched.
 	for id, task := range store.tasks {
-		if task.ownerID != owner || !task.matchesMode(batchOAuthModeCreate) || !strings.EqualFold(task.Email, req.Email) {
+		if !workbenchAllowsTask(c, task, owner) || !task.matchesMode(batchOAuthModeCreate) || !strings.EqualFold(task.Email, req.Email) {
 			continue
 		}
 		if !task.mu.TryLock() {
@@ -940,7 +969,7 @@ func (h *OpenAIOAuthHandler) StartBatchOAuthTask(c *gin.Context) {
 		response.InternalError(c, "Task creation failed")
 		return
 	}
-	t := &batchOAuthTask{ID: id, Mode: batchOAuthModeCreate, sidecarID: id, ownerID: owner, Email: req.Email, LoginMethod: req.LoginMethod, config: req.batchOAuthConfig,
+	t := &batchOAuthTask{ID: id, Mode: batchOAuthModeCreate, sidecarID: id, ownerID: owner, grantID: workbenchGrantID(c), Email: req.Email, LoginMethod: req.LoginMethod, config: req.batchOAuthConfig,
 		loginPasswordEncrypted: passwordEncrypted, loginTOTPEncrypted: totpEncrypted, loginEmailCodeEncrypted: emailCodeEncrypted, loginTOTPConfigured: req.TOTPSecret != "",
 		BrowserMode: normalizeBatchOAuthBrowserMode(req.BrowserMode), Status: "queued", Stage: "queued", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(30 * time.Minute).UTC(), requestHash: hash, idempotencyKey: req.IdempotencyKey}
 	if existingAccount != nil {
@@ -989,7 +1018,7 @@ func (h *OpenAIOAuthHandler) listBatchOAuthTasks(c *gin.Context, mode string) {
 	h.batchOAuthStore.pruneTerminalDuplicatesLocked(owner)
 	tasks := make([]*batchOAuthTask, 0)
 	for _, t := range h.batchOAuthStore.tasks {
-		if t.ownerID == owner && t.matchesMode(mode) {
+		if workbenchAllowsTask(c, t, owner) && t.matchesMode(mode) {
 			tasks = append(tasks, t)
 		}
 	}
@@ -1153,6 +1182,11 @@ func (h *OpenAIOAuthHandler) CompleteBatchOAuthTask(c *gin.Context) {
 		response.Success(c, t)
 		return
 	}
+	h.saveAuthorizedAccount(c, ctx, t, token, pendingAdsPowerBinding)
+}
+
+// Both creation modes hold the email and pool locks until readback completes.
+func (h *OpenAIOAuthHandler) saveAuthorizedAccount(c *gin.Context, ctx context.Context, t *batchOAuthTask, token *service.OpenAITokenInfo, pendingAdsPowerBinding *service.OpenAIAdsPowerBinding) {
 	if existing, lookupErr := h.existingBatchOAuthAccount(ctx, t.Email); lookupErr != nil {
 		t.Reason = "account_creation_requires_review"
 		response.Success(c, t)
@@ -1167,10 +1201,12 @@ func (h *OpenAIOAuthHandler) CompleteBatchOAuthTask(c *gin.Context) {
 	h.openaiOAuthService.EnrichWorkflowToken(ctx, t.sessionID, token)
 	schedulable := true
 	credentials := h.openaiOAuthService.BuildAccountCredentials(token)
-	credentials[service.OpenAIOAuthReauthorizationEmailCredentialKey] = t.Email
+	if t.Mode != batchOAuthModeManual {
+		credentials[service.OpenAIOAuthReauthorizationEmailCredentialKey] = t.Email
+	}
 	if t.LoginMethod == batchOAuthLoginEmailCode {
 		credentials[service.OpenAIOAuthReauthorizationEmailCodeTokenCredentialKey] = t.loginEmailCodeEncrypted
-	} else {
+	} else if t.Mode != batchOAuthModeManual {
 		credentials[service.OpenAIOAuthReauthorizationPasswordCredentialKey] = t.loginPasswordEncrypted
 		if t.loginTOTPEncrypted != "" {
 			credentials[service.OpenAIOAuthReauthorizationTOTPSecretCredentialKey] = t.loginTOTPEncrypted
@@ -1196,7 +1232,11 @@ func (h *OpenAIOAuthHandler) CompleteBatchOAuthTask(c *gin.Context) {
 	if pendingAdsPowerBinding != nil {
 		extra[service.OpenAIAdsPowerBindingExtraKey] = pendingAdsPowerBinding
 	}
-	account, err := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{Name: name, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+	var poolTarget *service.OAuthPoolTarget
+	if t.config.PoolID != nil {
+		poolTarget = &service.OAuthPoolTarget{PoolID: *t.config.PoolID, OwnerID: t.ownerID, GrantID: t.grantID}
+	}
+	account, err := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{Name: name, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, OAuthPool: poolTarget,
 		Credentials: credentials, AllowOpenAIReauthorizationCredentials: true, AllowOpenAIAdsPowerBinding: pendingAdsPowerBinding != nil, PreserveOAuthWorkflowProxy: true, Extra: extra,
 		GroupIDs: t.config.GroupIDs, ProxyID: t.config.ProxyID, Concurrency: t.config.Concurrency, Priority: t.config.Priority, SkipDefaultGroupBind: true, Schedulable: &schedulable})
 	token = nil
@@ -1225,23 +1265,6 @@ func (h *OpenAIOAuthHandler) CompleteBatchOAuthTask(c *gin.Context) {
 		// original empty form value.
 		proxyID := *account.ProxyID
 		t.config.ProxyID = &proxyID
-	}
-	if t.config.PoolID != nil {
-		var assignErr error
-		if pools, ok := h.adminService.(service.AccountPoolOAuthAssigner); ok {
-			_, assignErr = pools.AssignOAuthAccountPool(ctx, *t.config.PoolID, account.ID, t.config.ProxyID)
-		} else if pools, ok := h.adminService.(service.AccountPoolService); ok {
-			_, assignErr = pools.AssignAccountPool(ctx, *t.config.PoolID, []int64{account.ID}, false)
-		} else {
-			assignErr = errors.New("account pool unavailable")
-		}
-		if assignErr != nil {
-			t.Reason = "pool_assignment_failed"
-			// Read the account even on partial success, without replaying creation.
-			_, _ = h.adminService.GetAccount(ctx, t.AccountID)
-			response.Success(c, t)
-			return
-		}
 	}
 	h.verifyBatchAccount(ctx, t)
 	response.Success(c, t)
@@ -1280,7 +1303,7 @@ func (h *OpenAIOAuthHandler) verifyBatchAccount(ctx context.Context, t *batchOAu
 	totpCiphertext := a.GetCredential(service.OpenAIOAuthReauthorizationTOTPSecretCredentialKey)
 	emailCodeCiphertext := a.GetCredential(service.OpenAIOAuthReauthorizationEmailCodeTokenCredentialKey)
 	credentialsMismatch := !strings.EqualFold(strings.TrimSpace(a.GetCredential("email")), t.Email) ||
-		a.GetCredential(service.OpenAIOAuthReauthorizationEmailCredentialKey) != t.Email
+		(t.Mode != batchOAuthModeManual && a.GetCredential(service.OpenAIOAuthReauthorizationEmailCredentialKey) != t.Email)
 	if t.LoginMethod == batchOAuthLoginEmailCode {
 		credentialsMismatch = credentialsMismatch || t.loginEmailCodeEncrypted == "" || emailCodeCiphertext != t.loginEmailCodeEncrypted ||
 			passwordCiphertext != "" || totpCiphertext != ""
@@ -1414,7 +1437,7 @@ func (h *OpenAIOAuthHandler) deleteBatchOAuthTask(c *gin.Context, mode string) {
 	store.mu.Lock()
 	t := store.tasks[c.Param("task_id")]
 	store.mu.Unlock()
-	if t == nil || t.ownerID != owner || !t.matchesMode(mode) {
+	if !workbenchAllowsTask(c, t, owner) || !t.matchesMode(mode) {
 		response.NotFound(c, "Task not found")
 		return
 	}

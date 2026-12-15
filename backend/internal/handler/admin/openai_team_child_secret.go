@@ -41,7 +41,7 @@ type openAIAccountReauthorizationCredentialsRequest struct {
 // POST /api/v1/admin/openai/accounts/:id/reauthorization-credentials
 func (h *OpenAIOAuthHandler) SaveOpenAIAccountReauthorizationCredentials(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !requireTeamChildAdminSession(c) {
+	if !requireWorkbenchSession(c) {
 		return
 	}
 	if h == nil || h.adminService == nil || h.secretEncryptor == nil {
@@ -88,6 +88,10 @@ func (h *OpenAIOAuthHandler) SaveOpenAIAccountReauthorizationCredentials(c *gin.
 	}
 
 	account, err := h.adminService.GetAccount(c.Request.Context(), accountID)
+	if !workbenchAllowsAccount(c.Request.Context(), account) {
+		response.NotFound(c, "Account not available in workbench")
+		return
+	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -159,6 +163,10 @@ func (h *OpenAIOAuthHandler) SaveOpenAIAccountReauthorizationCredentials(c *gin.
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if isWorkbenchAdmin(c) {
+		response.Success(c, workbenchAccount(dto.AccountFromServiceShallow(updated)))
 		return
 	}
 	response.Success(c, dto.AccountFromService(updated))

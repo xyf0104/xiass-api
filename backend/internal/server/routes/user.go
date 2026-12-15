@@ -41,6 +41,8 @@ func RegisterUserRoutes(
 			user.GET("/platform-quotas", h.User.GetMyPlatformQuotas)
 			user.GET("/pool-status", h.User.ListPoolViewScopes)
 			user.GET("/pool-status/:grantID", h.User.PoolViewMembers(settingService))
+			user.POST("/pool-status/:grantID/refresh", panelRateLimiter.Heavy(), h.User.PoolViewMembers(settingService))
+			user.PUT("/pool-status/:grantID/accounts/:id/schedulable", h.User.SetPoolMemberSchedulable)
 
 			// 通知邮箱管理
 			notifyEmail := user.Group("/notify-email")

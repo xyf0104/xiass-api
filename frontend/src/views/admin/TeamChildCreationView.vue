@@ -1990,6 +1990,7 @@ onMounted(async () => {
   await restoreActiveMailbox()
   await restoreActiveWorkflow()
   await loadTeamChildHistory()
+  if (window.location.hash === '#team-history') scrollToTeamChildHistory()
   requestHistoryReauthorizationFromURL()
   if (browserConfigured.value) await loadMembers()
 })

@@ -18,13 +18,22 @@ func BackendModeUserGuard(settingService *service.SettingService) gin.HandlerFun
 			return
 		}
 		role, _ := GetUserRoleFromContext(c)
-		if role == "admin" {
+		if role == service.RoleAdmin || (role == service.RoleWorkbenchAdmin && backendModeWorkbenchPath(c)) {
 			c.Next()
 			return
 		}
 		response.Forbidden(c, "Backend mode is active. User self-service is disabled.")
 		c.Abort()
 	}
+}
+
+func backendModeWorkbenchPath(c *gin.Context) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "GET /api/v1/auth/me", "GET /api/v1/user/pool-status", "GET /api/v1/user/pool-status/:grantID",
+		"POST /api/v1/user/pool-status/:grantID/refresh", "PUT /api/v1/user/pool-status/:grantID/accounts/:id/schedulable":
+		return true
+	}
+	return false
 }
 
 func backendModeAllowsAuthPath(path string) bool {

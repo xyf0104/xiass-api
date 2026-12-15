@@ -569,10 +569,22 @@ export default {
   // Channel Status (user-facing read-only view)
   poolStatus: {
     weeklyOnly: 'Weekly only',
-    available: '{count} / {total} available', account: 'Account', status: 'Status',
-    remaining: '{window} left', reset: 'Resets', updated: 'Quota updated', resetShort: 'Resets', updatedShort: 'Updated',
-    denied: 'No shared pools', empty: 'No accounts in this scope', failed: 'Could not load pool status',
-    states: { active: 'Available', quota: 'Quota pause', limited: 'Limited', paused: 'Paused', expired: 'Expired', disabled: 'Disabled', error: 'Error' }
+    available: '{count} / {total} schedulable', account: 'ID', name: 'Account name', status: 'Status',
+    refresh: 'Refresh live quotas for all accounts in this pool', refreshing: 'Checking live quotas…',
+    refreshed: '{count} updated', recent: '{count} just checked', refreshFailures: '{count} failed', pendingCount: '{count} pending',
+    refreshFailed: 'Refresh failed', retained: 'Refresh failed. Showing previous data.', notReported: 'No 5h / 7d quota provided',
+    resetPassed: 'Reset due', pending: 'Refresh due', missing: 'No data', quota: 'Quota', email: 'Email',
+    used: '{window} used', reset: 'Resets', updated: 'Quota updated', updatedShort: 'Updated',
+    denied: 'No pools available', empty: 'No accounts in this scope', failed: 'Could not load pool status',
+    capacity: 'Concurrent', capacityHint: 'Active requests / account concurrency limit',
+    scheduling: 'Schedule', toggle: 'Scheduling for account #{id} across all its groups',
+    toggleFailed: 'Could not update scheduling for #{id}. Refresh and try again.',
+    suspectedCount: '{count} possibly limited',
+    hints: {
+      suspected: 'The last 10 requests each took at least 10 seconds to the first token. Still schedulable.',
+      quota: '5h or 7d usage reached the auto-pause threshold', limited: 'Rate limit or overload cooldown in effect'
+    },
+    states: { active: 'Schedulable', suspected: 'Possibly limited', quota: 'Quota pause', limited: 'Limited', paused: 'Paused', expired: 'Expired', disabled: 'Disabled', error: 'Error' }
   },
   channelStatus: {
     title: 'Channel Status',

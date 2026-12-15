@@ -235,9 +235,11 @@ func (h *OpenAIOAuthHandler) persistOpenAIReauthorizationTaskState(ctx context.C
 }
 
 func (h *OpenAIOAuthHandler) ListOpenAIReauthorizationAccounts(c *gin.Context) {
-	if !requireTeamChildAdminSession(c) {
+	if !requireWorkbenchSession(c) {
 		return
 	}
+	c.Header("Cache-Control", "no-store")
+	delegated := isWorkbenchAdmin(c)
 	requested := parseOpenAIReauthorizationAccountIDs(c.Query("account_ids"))
 	accounts, err := h.listPrimaryOpenAIOAuthAccounts(c.Request.Context())
 	if err != nil {
@@ -268,7 +270,11 @@ func (h *OpenAIOAuthHandler) ListOpenAIReauthorizationAccounts(c *gin.Context) {
 				continue
 			}
 		}
-		items = append(items, buildOpenAIReauthorizationAccountStatus(account, state, needsReauthorization, now))
+		item := buildOpenAIReauthorizationAccountStatus(account, state, needsReauthorization, now)
+		if delegated {
+			item.Account = workbenchAccount(item.Account)
+		}
+		items = append(items, item)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].CurrentNeedsReauthorization != items[j].CurrentNeedsReauthorization {
@@ -282,13 +288,24 @@ func (h *OpenAIOAuthHandler) ListOpenAIReauthorizationAccounts(c *gin.Context) {
 func (h *OpenAIOAuthHandler) listPrimaryOpenAIOAuthAccounts(ctx context.Context) ([]service.Account, error) {
 	const pageSize = 200
 	all := make([]service.Account, 0, pageSize)
+	scope := workbenchScope(ctx)
+	if scope != nil && len(scope.AccountIDs) == 0 {
+		return all, nil
+	}
 	for page := 1; ; page++ {
-		items, total, err := h.adminService.ListAccounts(ctx, page, pageSize, service.PlatformOpenAI, service.AccountTypeOAuth, "", "", 0, "", "id", "asc")
+		var items []service.Account
+		var total int64
+		var err error
+		if lister, ok := h.adminService.(activeConcurrencyAccountLister); ok && scope != nil {
+			items, total, err = lister.ListAccountsByIDs(ctx, page, pageSize, scope.AccountIDs, service.PlatformOpenAI, service.AccountTypeOAuth, "", "", 0, "", "id", "asc")
+		} else {
+			items, total, err = h.adminService.ListAccounts(ctx, page, pageSize, service.PlatformOpenAI, service.AccountTypeOAuth, "", "", 0, "", "id", "asc")
+		}
 		if err != nil {
 			return nil, err
 		}
 		for i := range items {
-			if items[i].IsOpenAIOAuth() && !items[i].IsCredentialShadow() && !items[i].IsOpenAIOAuthCredentialCopy() {
+			if workbenchAllowsAccount(ctx, &items[i]) && items[i].IsOpenAIOAuth() && !items[i].IsCredentialShadow() && !items[i].IsOpenAIOAuthCredentialCopy() {
 				all = append(all, items[i])
 			}
 		}

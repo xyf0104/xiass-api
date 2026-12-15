@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -949,17 +950,31 @@ func (s *OpenAIGatewayService) updateCodexUsageSnapshot(ctx context.Context, acc
 		logger.LegacyPrintf("service.openai_gateway", "capture Codex snapshot identity failed: account_id=%d err=%v", account.ID, err)
 		return
 	}
-	if !s.getCodexSnapshotThrottle().Allow(expected.ID, now) {
+	// Do not drop a threshold crossing just because a lower observation was
+	// persisted within the normal write interval. Publish before returning.
+	urgent := false
+	if hasPoolQuotaPolicy(account.Extra) {
+		observed := *account
+		observed.Extra = maps.Clone(account.Extra)
+		maps.Copy(observed.Extra, updates)
+		urgent, _ = shouldAutoPauseOpenAIAccountByQuota(ctx, &observed)
+	}
+	if !urgent && !s.getCodexSnapshotThrottle().Allow(expected.ID, now) {
 		return
 	}
 
-	go func() {
+	persist := func() {
 		updateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := persistOrderedOpenAICodexSnapshot(updateCtx, s.accountRepo, expected, updates); err != nil {
 			logger.LegacyPrintf("service.openai_gateway", "persist ordered Codex snapshot failed: account_id=%d err=%v", expected.ID, err)
 		}
-	}()
+	}
+	if urgent {
+		persist()
+		return
+	}
+	go persist()
 }
 
 func (s *OpenAIGatewayService) UpdateCodexUsageSnapshotFromHeaders(ctx context.Context, account *Account, headers http.Header) {

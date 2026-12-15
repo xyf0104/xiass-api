@@ -374,6 +374,18 @@ describe('useAuthStore', () => {
   // --- isAdmin ---
 
   describe('isAdmin', () => {
+    it('keeps workbench privileges separate from full administration and refreshes revocations', async () => {
+      mockLogin.mockResolvedValue({ ...fakeAuthResponse, user: { ...fakeUser, role: 'workbench_admin' } })
+      const store = useAuthStore()
+      await store.login({ email: 'test@example.com', password: '123456' })
+      expect(store.isWorkbenchAdmin).toBe(true)
+      expect(store.isAdmin).toBe(false)
+      mockGetCurrentUser.mockResolvedValue({ data: fakeUser })
+      await store.refreshUser()
+      expect(store.isWorkbenchAdmin).toBe(false)
+      expect(store.isAdmin).toBe(false)
+    })
+
     it('管理员用户返回 true', async () => {
       const adminResponse = { ...fakeAuthResponse, user: { ...fakeAdminUser } }
       mockLogin.mockResolvedValue(adminResponse)

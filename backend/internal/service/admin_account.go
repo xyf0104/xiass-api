@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -688,6 +689,9 @@ func stripOpenAIReauthorizationCredentials(credentials map[string]any) map[strin
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if p := input.OAuthPool; p != nil && (!input.PreserveOAuthWorkflowProxy || p.PoolID <= 0 || p.OwnerID <= 0 || p.GrantID < 0 || len(input.ProxyBindings) != 0) {
+		return nil, infraerrors.BadRequest("INVALID_OAUTH_POOL", "Invalid OAuth pool target")
+	}
 	if input.PreserveOAuthWorkflowProxy && (!input.AllowOpenAIReauthorizationCredentials || input.Platform != PlatformOpenAI || input.Type != AccountTypeOAuth) {
 		return nil, infraerrors.BadRequest("INVALID_OAUTH_WORKFLOW_PROXY", "Proxy preservation requires a trusted OpenAI OAuth workflow")
 	}
@@ -771,14 +775,50 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		return nil, err
 	}
 	s.captureOpenAIWeeklyJoinForCreate(ctx, account)
-	if err := s.accountRepo.Create(ctx, account); err != nil {
+	// The workbench skips existing accounts on resubmission. Commit the
+	// account and its resolved groups together so a failed bind is retryable.
+	opCtx := ctx
+	var groupTx *dbent.Tx
+	if input.PreserveOAuthWorkflowProxy && len(groupIDs) > 0 {
+		unique := make([]int64, 0, len(groupIDs))
+		for _, id := range groupIDs {
+			if !slices.Contains(unique, id) {
+				unique = append(unique, id)
+			}
+		}
+		groupIDs = unique
+		if input.OAuthPool == nil && dbent.TxFromContext(ctx) == nil {
+			if s.entClient == nil {
+				return nil, errors.New("account group transaction unavailable")
+			}
+			groupTx, err = s.entClient.Tx(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = groupTx.Rollback() }()
+			opCtx = dbent.NewTxContext(ctx, groupTx)
+		}
+	}
+	save := func(ctx context.Context, repo AccountRepository) error {
+		if err := repo.Create(ctx, account); err != nil {
+			return err
+		}
+		if len(groupIDs) > 0 {
+			return repo.BindGroups(ctx, account.ID, groupIDs)
+		}
+		return nil
+	}
+	if input.OAuthPool != nil {
+		err = s.createOAuthPoolAccount(ctx, input.OAuthPool, account, groupIDs, save)
+	} else {
+		err = save(opCtx, s.accountRepo)
+	}
+	if err != nil {
 		return nil, err
 	}
 	HydrateAccountProxyBindings(account, proxyMap)
-
-	// 绑定分组
-	if len(groupIDs) > 0 {
-		if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
+	if groupTx != nil {
+		if err := groupTx.Commit(); err != nil {
 			return nil, err
 		}
 	}
@@ -971,6 +1011,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		delete(normalizedExtra, OpenAITeamChildExtraKey)
 		delete(normalizedExtra, OpenAITeamChildEmailExtraKey)
 		delete(normalizedExtra, OpenAIReauthorizationStateExtraKey)
+		delete(normalizedExtra, AccountQuotaPoolExtraKey)
 		delete(normalizedExtra, OpenAIAdsPowerBindingExtraKey)
 		delete(normalizedExtra, OpenAIOAuthCredentialSourceIDExtraKey)
 		// 保留配额用量和专用服务受管字段，防止普通账号编辑意外覆盖。
@@ -991,6 +1032,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			OpenAITeamChildExtraKey,
 			OpenAITeamChildEmailExtraKey,
 			OpenAIReauthorizationStateExtraKey,
+			AccountQuotaPoolExtraKey,
 			OpenAIAdsPowerBindingExtraKey,
 			OpenAIOAuthCredentialSourceIDExtraKey,
 			AccountMultiProxyExtraKey,

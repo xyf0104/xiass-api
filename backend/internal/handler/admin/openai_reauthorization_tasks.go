@@ -68,7 +68,7 @@ func (h *OpenAIOAuthHandler) openAIReauthorizationLogin(ctx context.Context, acc
 	if err != nil || account == nil {
 		return nil, nil, nil, errors.New("OpenAI account not found")
 	}
-	if !account.IsOpenAIOAuth() || account.IsCredentialShadow() || account.IsOpenAIOAuthCredentialCopy() {
+	if !workbenchAllowsAccount(ctx, account) || !account.IsOpenAIOAuth() || account.IsCredentialShadow() || account.IsOpenAIOAuthCredentialCopy() {
 		return nil, nil, nil, errors.New("only OpenAI OAuth accounts can be reauthorized")
 	}
 	email, ciphertext, _ := openAIAccountReauthorizationLogin(account)
@@ -171,6 +171,10 @@ func (h *OpenAIOAuthHandler) StartOpenAIReauthorizationTask(c *gin.Context) {
 		return
 	}
 	browserMode := normalizeBatchOAuthBrowserMode(req.BrowserMode)
+	if isWorkbenchAdmin(c) && browserMode != batchOAuthBrowserServer {
+		response.Forbidden(c, "Stored logins require the server browser")
+		return
+	}
 	if browserMode != batchOAuthBrowserServer && browserMode != batchOAuthBrowserAdsPower {
 		response.BadRequest(c, "Invalid browser mode")
 		return
@@ -217,7 +221,7 @@ func (h *OpenAIOAuthHandler) StartOpenAIReauthorizationTask(c *gin.Context) {
 				response.Error(c, http.StatusConflict, "The reauthorization task is busy")
 				return
 			}
-			if task.ownerID != owner {
+			if !workbenchAllowsTask(c, task, owner) {
 				// Automatic reauthorization can use the account ID (or an
 				// AdsPower admin ID) as its owner. Release the global store lock
 				// before checking the sidecar or persisting terminal history.
@@ -293,7 +297,7 @@ func (h *OpenAIOAuthHandler) StartOpenAIReauthorizationTask(c *gin.Context) {
 	taskConfig.BrowserMode = browserMode
 	task := &batchOAuthTask{
 		ID: id, Mode: batchOAuthModeReauthorization, Email: login.Email, LoginMethod: login.Method, TargetAccountID: req.AccountID,
-		ownerID: owner, sidecarID: id, config: taskConfig, BrowserMode: browserMode,
+		ownerID: owner, grantID: workbenchGrantID(c), sidecarID: id, config: taskConfig, BrowserMode: browserMode,
 		Status: "queued", Stage: "queued", CreatedAt: now, ExpiresAt: now.Add(30 * time.Minute),
 		ReauthorizationNumber: authorizationNumber,
 	}
@@ -373,7 +377,7 @@ func (h *OpenAIOAuthHandler) CompleteOpenAIReauthorizationTask(c *gin.Context) {
 		return
 	}
 	account, err := h.adminService.GetAccount(c.Request.Context(), task.TargetAccountID)
-	if err != nil || account == nil || !account.IsOpenAIOAuth() || account.IsCredentialShadow() || account.IsOpenAIOAuthCredentialCopy() {
+	if err != nil || account == nil || !workbenchAllowsAccount(c.Request.Context(), account) || !account.IsOpenAIOAuth() || account.IsCredentialShadow() || account.IsOpenAIOAuthCredentialCopy() {
 		task.Status, task.Stage, task.Reason = "failed", "failed", "account_update_failed"
 		response.Success(c, task)
 		return
@@ -485,6 +489,10 @@ func (h *OpenAIOAuthHandler) RestartOpenAIReauthorizationTask(c *gin.Context) {
 	browserMode := normalizeBatchOAuthBrowserMode(req.BrowserMode)
 	if req.BrowserMode == "" {
 		browserMode = normalizeBatchOAuthBrowserMode(task.config.BrowserMode)
+	}
+	if isWorkbenchAdmin(c) && browserMode != batchOAuthBrowserServer {
+		response.Forbidden(c, "Stored logins require the server browser")
+		return
 	}
 	if browserMode != batchOAuthBrowserServer && browserMode != batchOAuthBrowserAdsPower {
 		response.BadRequest(c, "Invalid browser mode")

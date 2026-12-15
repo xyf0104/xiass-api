@@ -100,10 +100,11 @@ func TestBatchOAuthExistingAccountIsSkippedBeforeAutomation(t *testing.T) {
 	f := newBatchOAuthFixture(t)
 	f.admin.accounts = []service.Account{{
 		ID: 777, Name: "Existing account", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		GroupIDs:    []int64{9},
 		Credentials: map[string]any{"email": "existing@example.test"},
 	}}
 	r := batchOAuthRouter(f.h, 42, "admin")
-	w := batchOAuthRequest(r, "POST", "/tasks", `{"email":"EXISTING@example.test","password":"login-secret","totp_secret":"JBSWY3DPEHPK3PXP","idempotency_key":"existing-account-0001"}`)
+	w := batchOAuthRequest(r, "POST", "/tasks", `{"group_ids":[22,14],"email":"EXISTING@example.test","password":"login-secret","totp_secret":"JBSWY3DPEHPK3PXP","idempotency_key":"existing-account-0001"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"status":"completed"`)
 	require.Contains(t, w.Body.String(), `"reason":"account_already_exists"`)
@@ -111,6 +112,9 @@ func TestBatchOAuthExistingAccountIsSkippedBeforeAutomation(t *testing.T) {
 	require.Zero(t, f.sidecarCalls.Load())
 	require.Empty(t, f.requests)
 	require.Empty(t, f.admin.createdAccounts)
+	require.Zero(t, f.admin.updateAccountCalls)
+	require.Equal(t, []int64{9}, f.admin.accounts[0].GroupIDs)
+	require.NotContains(t, w.Body.String(), `"account_config"`)
 }
 
 func TestBatchOAuthDefaultsAccountConcurrencyToOne(t *testing.T) {
@@ -692,9 +696,7 @@ func TestBatchOAuthPublicSerializationOmitsInternalState(t *testing.T) {
 type batchPoolAdminStub struct {
 	*stubAdminService
 	service.AccountPoolService
-	pool      *service.AccountPool
-	assignErr error
-	assigned  []int64
+	pool *service.AccountPool
 }
 
 type batchManagedProxyAdminStub struct {
@@ -742,10 +744,6 @@ func TestBatchOAuthAcceptsSystemManagedProxyAssignedDuringCreate(t *testing.T) {
 func (s *batchPoolAdminStub) GetAccountPool(context.Context, int64) (*service.AccountPool, error) {
 	return s.pool, nil
 }
-func (s *batchPoolAdminStub) AssignAccountPool(_ context.Context, _ int64, ids []int64, _ bool) (*service.AccountPool, error) {
-	s.assigned = ids
-	return s.pool, s.assignErr
-}
 
 func TestBatchOAuthPoolAccountNameContinuesPlanSequence(t *testing.T) {
 	f := newBatchOAuthFixture(t)
@@ -768,17 +766,18 @@ func TestBatchOAuthPoolAccountNameContinuesPlanSequence(t *testing.T) {
 func TestBatchOAuthPoolValidationAndAssignmentFailureDoesNotDuplicate(t *testing.T) {
 	f := newBatchOAuthFixture(t)
 	poolID := int64(7)
-	pools := &batchPoolAdminStub{stubAdminService: f.admin, pool: &service.AccountPool{ID: 7, Name: "沐念云"}, assignErr: errors.New("pool removed during creation")}
+	pools := &batchPoolAdminStub{stubAdminService: f.admin, pool: &service.AccountPool{ID: 7, Name: "沐念云"}}
+	f.admin.createAccountErr = errors.New("pool removed during creation")
 	f.h.adminService = pools
 	r, id := startFixtureTask(t, f)
 	f.h.batchOAuthStore.tasks[id].config.PoolID = &poolID
 	w := batchOAuthRequest(r, "POST", "/tasks/"+id+"/complete", "{}")
 	require.Equal(t, 200, w.Code)
-	require.Contains(t, w.Body.String(), "pool_assignment_failed")
-	require.Contains(t, w.Body.String(), `"account_id":300`)
-	require.Equal(t, []int64{300}, pools.assigned)
+	require.Contains(t, w.Body.String(), "account_creation_requires_review")
+	require.NotContains(t, w.Body.String(), `"account_id":`)
+	require.Equal(t, &service.OAuthPoolTarget{PoolID: poolID, OwnerID: 42}, f.admin.createdAccounts[0].OAuthPool)
 	require.Equal(t, "沐念云team1", f.admin.createdAccounts[0].Name)
-	require.Equal(t, 200, batchOAuthRequest(r, "POST", "/tasks/"+id+"/complete", "{}").Code)
+	require.Equal(t, 409, batchOAuthRequest(r, "POST", "/tasks/"+id+"/complete", "{}").Code)
 	require.Len(t, f.admin.createdAccounts, 1)
 }
 

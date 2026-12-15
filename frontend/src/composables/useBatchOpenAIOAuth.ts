@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref } from 'vue'
-import { batchOAuthAPI, type BatchOAuthConfig, type BatchOAuthLogin, type BatchOAuthTask } from '@/api/admin/openaiBatchOAuth'
+import { batchOAuthAPI as adminBatchAPI, createBatchOAuthAPI, type BatchOAuthConfig, type BatchOAuthLogin, type BatchOAuthTask } from '@/api/admin/openaiBatchOAuth'
 import { adsPowerHelperUnavailableMessage, isAdsPowerHelperAvailable } from '@/utils/adspowerHelper'
 
 export interface BatchOAuthQueueCredential {
@@ -19,23 +19,10 @@ export interface OAuthQueueRow {
   smsPollSeconds?: number
   smsLeaseChecked?: boolean
   smsNextPollAt?: number
-  automaticState?: string
-  automaticAfter?: number
+  autoRetryAttempted?: boolean
 }
 
-const automaticRestartLimits: Record<string, number> = {
-  sms_timeout: 2,
-  sms_confirmation_timeout: 2,
-  task_expired: 2,
-  captcha_required: 1,
-  email_code_required: 1,
-  manual_challenge: 1,
-  navigation_timeout: 1,
-  browser_context_lost: 1,
-  page_interaction_failed: 1,
-  openai_route_error: 1,
-  oauth_session_expired: 1,
-}
+const transientStartupFailures = new Set(['navigation_timeout', 'browser_context_lost', 'openai_route_error', 'proxy_unavailable'])
 
 const operationUnconfirmedMessage = '操作未确认，请刷新状态后重试。'
 const noSMSCardKeyMessage = '暂无待用接码卡密，请补充卡密后重试。'
@@ -49,11 +36,13 @@ export function batchTaskSkipped(task?: BatchOAuthTask) {
 }
 
 export function batchTaskWillAutoRestart(task?: BatchOAuthTask) {
-  return !!task && ['failed', 'blocked'].includes(task.status) && !task.account_id
-    && task.restart_count < (automaticRestartLimits[task.reason || ''] || 0)
+  return task?.status === 'failed' && task.restart_count === 0 && !task.account_id
+    && !task.requires_sms_confirmation && task.browser_mode !== 'adspower'
+    && ['opening', 'login'].includes(task.stage) && transientStartupFailures.has(task.reason || '')
 }
 
-export function useBatchOpenAIOAuth(onCreated: () => void) {
+export function useBatchOpenAIOAuth(onCreated: () => void, grantId?: number) {
+  const batchOAuthAPI = grantId === undefined ? adminBatchAPI : createBatchOAuthAPI(grantId)
   const rows = ref<OAuthQueueRow[]>([])
   const error = ref('')
   const adsPowerHelperMissing = ref(false)
@@ -129,15 +118,16 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
     } finally { busyKeys.value.delete(row.key) }
   }
 
-  async function automatic(row: OAuthQueueRow, state: string, delayMs: number, action: () => Promise<void>) {
-    if (row.automaticState !== state) {
-      row.automaticState = state
-      row.automaticAfter = Date.now() + delayMs
-      return
-    }
-    if ((row.automaticAfter || 0) > Date.now()) return
-    row.automaticAfter = Date.now() + delayMs
-    await action()
+  function willAutoRestart(row: OAuthQueueRow) {
+    return !row.autoRetryAttempted && !row.error && !row.localStatus && !row.retryPending
+      && secrets.has(row.key) && batchTaskWillAutoRestart(row.task)
+  }
+
+  async function retryStartup(row: OAuthQueueRow) {
+    if (disposed || stopping || busyKeys.value.has(row.key) || activeCount.value >= 3 || !willAutoRestart(row)) return
+    // Mark before dispatch: a lost response must not trigger another restart on the next poll.
+    row.autoRetryAttempted = true
+    await restart(row)
   }
 
   async function create(row: OAuthQueueRow) {
@@ -171,7 +161,7 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
         if (!row) {
           // Do not infer identity from email after a lost create response.
           if (rows.value.some(r => r.email === task.email && ['starting', 'uncertain'].includes(r.localStatus || ''))) continue
-          row = rows.value.find(r => r.email.trim().toLowerCase() === task.email.trim().toLowerCase() && !r.localStatus)
+          row = rows.value.find(r => r.email.trim().toLowerCase() === task.email.trim().toLowerCase() && !r.localStatus && !secrets.has(r.key))
           if (!row) {
             row = { key: task.task_id, email: task.email, task }
             rows.value.push(row)
@@ -189,13 +179,11 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
           await launchAdsPower(row)
         } else if (row.task.status === 'ready' && !row.error) {
           await operation(row, async () => update(row, await batchOAuthAPI.complete(row.task!.task_id)))
-        } else if (secrets.has(row.key) && batchTaskWillAutoRestart(row.task)) {
-          const state = `restart:${row.task.restart_count}:${row.task.reason}`
-          await automatic(row, state, 10000, async () => retry(row))
         } else if (row.task.browser_mode !== 'adspower' && row.task.status === 'running'
           && (row.task.stage === 'sms_waiting' || (row.task.stage === 'phone_required' && shouldPollSMS(row)))) {
           await pollSMS(row)
         }
+        if (row.task.status === 'failed') await retryStartup(row)
       }
       if (!stopping) {
         for (const row of rows.value) {
@@ -208,7 +196,10 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
         }
         for (const row of rows.value) {
           if (disposed || stopping || activeCount.value >= 3) break
-          if (row.localStatus === 'pending') await create(row)
+          if (row.localStatus === 'pending') {
+            await create(row)
+            await retryStartup(row)
+          }
         }
       }
     } catch {
@@ -388,6 +379,7 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
   async function complete(row: OAuthQueueRow) {
     if (!row.task) return
     await operation(row, async () => update(row, await batchOAuthAPI.complete(row.task!.task_id)))
+    await retryStartup(row)
   }
 
   async function remove(row: OAuthQueueRow) {
@@ -426,7 +418,7 @@ export function useBatchOpenAIOAuth(onCreated: () => void) {
   onScopeDispose(dispose)
   void sync()
   return { rows, error, adsPowerHelperMissing, loading, started, busyKeys, activeCount, pendingCount, hasWork, start, sms, cancel, cancelAll, retry, complete, remove, prepareNextBatch, launchAdsPower,
-    hasSecret: (row: OAuthQueueRow) => secrets.has(row.key),
+    willAutoRestart, hasSecret: (row: OAuthQueueRow) => secrets.has(row.key),
     emailCodeToken: (row: OAuthQueueRow) => {
       const login = secrets.get(row.key)
       return login?.login_method === 'email_code' ? login.email_code_token : ''

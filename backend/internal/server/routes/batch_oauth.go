@@ -7,6 +7,15 @@ import (
 
 func registerBatchOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	oauth := h.Admin.OpenAIOAuth
+	options := admin.Group("/openai/workbench")
+	options.GET("/options", oauth.WorkbenchOptions)
+	options.POST("/oauth", oauth.StartWorkbenchOAuth)
+	options.POST("/oauth/:task_id/complete", oauth.CompleteWorkbenchOAuth)
+	options.DELETE("/oauth/:task_id", oauth.CancelWorkbenchOAuth)
+	options.GET("/accounts", oauth.WorkbenchAccounts)
+	options.POST("/accounts/:id/clear-error", oauth.RequireWorkbenchRecoveryAccount, h.Admin.Account.ClearError)
+	options.DELETE("/accounts/:id", oauth.RequireWorkbenchRecoveryAccount, h.Admin.Account.Delete)
+	admin.POST("/openai/accounts/:id/reauthorization-credentials", oauth.SaveOpenAIAccountReauthorizationCredentials)
 	tasks := admin.Group("/openai/batch-oauth/tasks")
 	tasks.POST("", oauth.StartBatchOAuthTask)
 	tasks.GET("", oauth.ListBatchOAuthTasks)

@@ -330,7 +330,8 @@ func (h *OpenAIOAuthHandler) runOpenAIReauthorizationAutomatic(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	restoreSchedulable := !account.Schedulable && account.Status == service.StatusError
+	// Only restore a switch that was already off. A later manual pause wins.
+	restoreSchedulable := !account.Schedulable && (account.Status == service.StatusActive || account.Status == service.StatusError)
 	claim := service.OpenAIReauthorizationAutoClaim{
 		EpisodeKey: episodeKey, ClaimID: claimID, BrowserMode: mode,
 		ClaimedAt:  now,
@@ -636,22 +637,15 @@ func (h *OpenAIOAuthHandler) completeOpenAIReauthorizationAutomatic(ctx context.
 		_ = h.finishOpenAIReauthorizationAutoFailure(ctx, store, item.expected, item.claim, state, task.Reason, task)
 		return err
 	}
-	if h.rateLimitService != nil {
-		if _, recoveryErr := h.rateLimitService.RecoverAccountState(ctx, account.ID, service.AccountRecoveryOptions{
-			InvalidateToken: true,
-			ForceCleanup:    true,
-		}); recoveryErr != nil {
-			task.Status, task.Stage, task.Reason = "failed", "failed", "account_state_recovery_failed"
-			return h.finishOpenAIReauthorizationAutoFailure(ctx, store, item.expected, item.claim, state, task.Reason, task)
-		}
-	}
+	// The successful write already restored scheduling and cleared the 401.
+	// A second unconditional recovery would wipe unrelated limits and newer pauses.
 	item.completed = true
 	item.accountUpdate = true
-	updated, clearErr := h.adminService.ClearAccountError(ctx, account.ID)
-	if clearErr == nil && item.claim.RestoreSchedulable {
-		updated, clearErr = h.adminService.SetAccountSchedulable(ctx, account.ID, true)
+	if h.tokenCacheInvalidator != nil {
+		_ = h.tokenCacheInvalidator.InvalidateToken(ctx, item.expected)
 	}
-	if clearErr != nil || updated == nil {
+	updated, readErr := h.adminService.GetAccount(ctx, account.ID)
+	if readErr != nil || updated == nil {
 		task.AccountID = account.ID
 		task.Status, task.Stage, task.Reason = "failed", "failed", "account_state_recovery_failed"
 		task.AccountConfig = &batchOAuthConfig{BrowserMode: task.BrowserMode}
@@ -664,7 +658,6 @@ func (h *OpenAIOAuthHandler) completeOpenAIReauthorizationAutomatic(ctx context.
 	config.BrowserMode = task.BrowserMode
 	task.AccountConfig = &config
 	if h.tokenCacheInvalidator != nil {
-		_ = h.tokenCacheInvalidator.InvalidateToken(ctx, item.expected)
 		_ = h.tokenCacheInvalidator.InvalidateToken(ctx, updated)
 	}
 	task.markFinishedIfTerminal()

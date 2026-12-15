@@ -1,9 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OpenAIReauthorizationView from '../OpenAIReauthorizationView.vue'
 import { isAdsPowerHelperAvailable } from '@/utils/adspowerHelper'
 
 const mocks = vi.hoisted(() => ({
+  auth: { isWorkbenchAdmin: false, isAdmin: true },
+  workbenchAPI: { options: vi.fn(), accounts: vi.fn(), clearError: vi.fn(), delete: vi.fn(), testProxy: vi.fn() },
   accountsAPI: {
     getById: vi.fn(),
     list: vi.fn(),
@@ -32,12 +35,15 @@ const mocks = vi.hoisted(() => ({
 
 const { accountsAPI, openAIReauthorizationAPI } = mocks
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => reactive(mocks.auth) }))
+vi.mock('@/api/admin/workbench', () => ({ workbenchAPI: mocks.workbenchAPI, createWorkbenchAPI: () => mocks.workbenchAPI }))
+
 vi.mock('@/api/admin', () => ({
   accountsAPI: mocks.accountsAPI,
   groupsAPI: mocks.groupsAPI,
   proxiesAPI: mocks.proxiesAPI,
 }))
-vi.mock('@/api/admin/openaiReauthorization', () => ({ openAIReauthorizationAPI: mocks.openAIReauthorizationAPI }))
+vi.mock('@/api/admin/openaiReauthorization', () => ({ openAIReauthorizationAPI: mocks.openAIReauthorizationAPI, createOpenAIReauthorizationAPI: () => mocks.openAIReauthorizationAPI }))
 vi.mock('@/utils/adspowerHelper', async importOriginal => ({
   ...(await importOriginal<typeof import('@/utils/adspowerHelper')>()),
   isAdsPowerHelperAvailable: vi.fn(),
@@ -122,10 +128,12 @@ function emptyAccountPage() {
 
 async function mountView() {
   const wrapper = mount(OpenAIReauthorizationView, {
+    props: mocks.auth.isWorkbenchAdmin ? { grantId: 8 } : {},
     global: {
       stubs: {
         Icon: { template: '<span />' },
         DarkVideoBackground: { template: '<div data-testid="native-theme-background" />' },
+        WorkbenchRegistration: { template: '<div data-testid="registration-panel" />' },
         BatchOpenAIOAuthModal: {
           props: ['browserMode', 'showBrowserModeSelector'],
           template: '<div data-testid="batch-oauth" :data-browser-mode="browserMode" :data-show-browser-mode-selector="String(showBrowserModeSelector)" />',
@@ -158,6 +166,12 @@ async function mountView() {
 
 describe('OpenAIReauthorizationView', () => {
   beforeEach(() => {
+    mocks.auth.isWorkbenchAdmin = false
+    mocks.auth.isAdmin = true
+    mocks.workbenchAPI.options.mockReset().mockResolvedValue({ groups: [], pools: [], proxies: [] })
+    mocks.workbenchAPI.accounts.mockReset().mockResolvedValue([])
+    mocks.workbenchAPI.clearError.mockReset().mockResolvedValue(undefined)
+    mocks.workbenchAPI.delete.mockReset().mockResolvedValue(undefined)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     mocks.route.query = { workspace: 'reauthorization' }
     mocks.routerPush.mockReset()
@@ -185,6 +199,69 @@ describe('OpenAIReauthorizationView', () => {
     vi.unstubAllGlobals()
   })
 
+  it('only exposes the standalone registration panel in the full admin workbench', async () => {
+    mocks.route.query = { workspace: 'registration' }
+    const admin = await mountView()
+    expect(admin.get('[data-testid="registration-workspace-tab"]').attributes('aria-selected')).toBe('true')
+    expect(admin.find('[data-testid="registration-panel"]').exists()).toBe(true)
+    expect(admin.find('[data-testid="authorization-browser-mode-server"]').exists()).toBe(false)
+    reactive(mocks.auth).isAdmin = false
+    await flushPromises()
+    expect(admin.find('[data-testid="registration-panel"]').exists()).toBe(false)
+    expect(admin.find('[data-testid="registration-workspace-tab"]').exists()).toBe(false)
+    expect(admin.get('[data-testid="batch-workspace-tab"]').attributes('aria-selected')).toBe('true')
+    admin.unmount()
+    const direct = await mountView()
+    expect(direct.find('[data-testid="registration-workspace-tab"]').exists()).toBe(false)
+    expect(direct.find('[data-testid="registration-panel"]').exists()).toBe(false)
+    direct.unmount()
+    mocks.auth.isWorkbenchAdmin = true
+    const pool = await mountView()
+    expect(pool.get('[data-testid="batch-workspace-tab"]').attributes('aria-selected')).toBe('true')
+    expect(pool.find('[data-testid="oauth-workspace-tab"]').exists()).toBe(true)
+    expect(pool.find('[data-testid="registration-workspace-tab"]').exists()).toBe(false)
+    expect(pool.find('[data-testid="registration-panel"]').exists()).toBe(false)
+    pool.unmount()
+  })
+
+  it('scopes both add tabs and account recovery to the pool workbench', async () => {
+    mocks.auth.isWorkbenchAdmin = true
+    mocks.auth.isAdmin = false
+    mocks.workbenchAPI.options.mockResolvedValue({ groups: [], proxies: [], pools: [{ id: 3, name: 'pool', proxy_id: 9 }], group_id: null })
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [reauthorizationStatus(448)], cooldown_seconds: 604800 })
+    const wrapper = await mountView()
+    const tabs = wrapper.findAll('.oauth-workbench-tablist [role="tab"]')
+    expect(tabs).toHaveLength(5)
+    expect(tabs.slice(0, 2).map(t => t.attributes('data-testid'))).toEqual(['batch-workspace-tab', 'oauth-workspace-tab'])
+    await tabs[1].trigger('click')
+    expect(wrapper.get('[data-testid="batch-oauth"]').attributes('manual-oauth')).toBe('true')
+    expect(wrapper.get('[data-testid="batch-oauth"]').attributes('grant-id')).toBe('8')
+    await wrapper.get('[data-testid="reauthorization-workspace-tab"]').trigger('click')
+    expect(wrapper.find('[data-testid="team-child-creation-entry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="authorization-browser-mode-adspower"]').exists()).toBe(false)
+    expect(mocks.workbenchAPI.options).toHaveBeenCalledOnce()
+    expect(mocks.accountPoolsAPI.list).not.toHaveBeenCalled()
+    expect(mocks.proxiesAPI.getAll).not.toHaveBeenCalled()
+    expect(mocks.groupsAPI.getAll).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="recover-reauthorization-account-448"]').trigger('click')
+    await flushPromises()
+    expect(mocks.workbenchAPI.clearError).toHaveBeenCalledWith(448)
+    await wrapper.get('[data-testid="delete-reauthorization-account-448"]').trigger('click')
+    await wrapper.get('[data-testid="confirm-action"]').trigger('click')
+    await flushPromises()
+    expect(mocks.workbenchAPI.delete).toHaveBeenCalledWith(448)
+    expect(accountsAPI.delete).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="credential-library-workspace-tab"]').trigger('click')
+    await flushPromises()
+    expect(mocks.workbenchAPI.accounts).toHaveBeenCalledOnce()
+    expect(accountsAPI.list).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="batch-workspace-tab"]').trigger('click')
+    expect(wrapper.find('[data-testid="authorization-browser-mode-adspower"]').exists()).toBe(false)
+    await wrapper.get('.oauth-workbench-back').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledWith('/pool-status')
+    wrapper.unmount()
+  })
+
   it('shows the 401 workbench and keeps Team creation as a separate native route', async () => {
     mocks.route.query = { account_ids: '448' }
     openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [reauthorizationStatus(448)], cooldown_seconds: 604800 })
@@ -205,6 +282,42 @@ describe('OpenAIReauthorizationView', () => {
 
     await wrapper.get('[data-testid="team-child-creation-entry"]').trigger('click')
     expect(mocks.routerPush).toHaveBeenCalledWith({ name: 'AdminTeamChildCreation' })
+    wrapper.unmount()
+  })
+
+  it('shows the worker result when there is no operator task and keeps manual retries explicit', async () => {
+    const auto = { last_initiator: 'automatic', has_attempted: true, attempt_count: 1 }
+    openAIReauthorizationAPI.accounts.mockResolvedValueOnce({
+      items: [reauthorizationStatus(11, { ...auto, last_result: 'running' })], cooldown_seconds: 604800,
+    }).mockResolvedValue({
+      items: [reauthorizationStatus(11, { ...auto, last_result: 'failed', last_reason: 'email_code_required' })], cooldown_seconds: 604800,
+    })
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('自动授权中')
+    expect(wrapper.text()).not.toContain('尚未启动')
+    expect(wrapper.find('[data-testid="start-reauthorization-11"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="recover-reauthorization-account-11"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(wrapper.text()).toContain('自动授权未完成')
+    expect(wrapper.text()).toContain('OpenAI 要求邮箱验证码')
+    const retry = wrapper.get('[data-testid="start-reauthorization-11"]')
+    expect(retry.text()).toContain('手动重试')
+    await retry.trigger('click')
+    expect(wrapper.get('[data-testid="confirmation"]').text()).toContain('确认手动重试授权')
+    expect(openAIReauthorizationAPI.start).not.toHaveBeenCalled()
+    expect(openAIReauthorizationAPI.restart).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('gives an active operator task precedence over a previous worker failure', async () => {
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [reauthorizationStatus(11, {
+      last_initiator: 'automatic', last_result: 'failed', last_reason: 'email_code_required',
+    })], cooldown_seconds: 604800 })
+    openAIReauthorizationAPI.list.mockResolvedValue({ items: [task(11)], max_concurrency: 3, max_restarts: 2 })
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('停止')
+    expect(wrapper.text()).not.toContain('自动授权未完成')
+    expect(wrapper.text()).not.toContain('OpenAI 要求邮箱验证码')
     wrapper.unmount()
   })
 
