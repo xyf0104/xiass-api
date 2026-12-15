@@ -79,39 +79,10 @@
         </div>
       </div>
       <div v-if="!delegated && activeWorkspace !== 'oauth' && activeWorkspace !== 'registration'" class="oauth-workbench-actions">
-        <div class="authorization-mode-selector" role="radiogroup" aria-label="当前授权浏览器">
-          <span class="authorization-mode-label">授权方式</span>
-          <button
-            type="button"
-            role="radio"
-            class="authorization-mode-option"
-            :class="authorizationBrowserMode === 'server' ? 'authorization-mode-option-active' : ''"
-            :aria-checked="authorizationBrowserMode === 'server'"
-            data-testid="authorization-browser-mode-server"
-            @click="setAuthorizationBrowserMode('server')"
-          >
-            <Icon name="server" size="sm" :stroke-width="2" />
-            <span>内置浏览器</span>
-            <span v-if="authorizationBrowserMode === 'server'" class="authorization-mode-current">当前</span>
-          </button>
-          <button
-            type="button"
-            role="radio"
-            class="authorization-mode-option"
-            :class="authorizationBrowserMode === 'adspower' ? 'authorization-mode-option-active' : ''"
-            :aria-checked="authorizationBrowserMode === 'adspower'"
-            data-testid="authorization-browser-mode-adspower"
-            @click="setAuthorizationBrowserMode('adspower')"
-          >
-            <Icon name="globe" size="sm" :stroke-width="2" />
-            <span>Ads 指纹浏览器</span>
-            <span v-if="authorizationBrowserMode === 'adspower'" class="authorization-mode-current">当前</span>
-          </button>
-        </div>
-        <button type="button" class="authorization-mode-settings" data-testid="adspower-helper-settings" title="安装和配置 Ads 指纹浏览器" @click="showAdsPowerSetup = true">
-          <Icon name="cog" size="sm" :stroke-width="2" />
-          <span>Ads 设置</span>
-        </button>
+        <span class="authorization-browser" data-testid="authorization-browser-mode-server">
+          <Icon name="server" size="sm" :stroke-width="2" />
+          内置浏览器
+        </span>
       </div>
       <div v-if="!delegated" class="team-child-entry">
         <button type="button" class="team-child-entry-button" data-testid="team-child-creation-entry" @click="openTeamChildCreation">
@@ -121,17 +92,6 @@
         </button>
       </div>
     </nav>
-
-    <div v-if="adsPowerHelperMissing" class="rounded-md border border-red-200 bg-red-50/95 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/80 dark:text-red-200" role="alert" data-testid="reauthorization-adspower-helper-missing">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <p>本次 Ads 授权已停止：{{ adsPowerHelperUnavailableMessage }}</p>
-        <div class="flex flex-wrap gap-2">
-          <a class="btn btn-secondary btn-sm" :href="adsPowerHelperMacDownloadURL"><Icon name="download" size="sm" />macOS 安装包</a>
-          <a class="btn btn-secondary btn-sm" :href="adsPowerHelperWindowsDownloadURL"><Icon name="download" size="sm" />Windows 安装包</a>
-          <button type="button" class="btn btn-primary btn-sm" @click="showAdsPowerSetup = true"><Icon name="cog" size="sm" />Ads 设置</button>
-        </div>
-      </div>
-    </div>
 
     <section v-if="activeWorkspace === 'reauthorization' || activeWorkspace === 'history'" class="oauth-workbench-filterbar" aria-label="授权账号筛选">
       <SearchInput
@@ -178,7 +138,7 @@
             :grant-id="grantId"
             :bound-group-id="boundGroupId"
             :manual-oauth="activeWorkspace === 'oauth'"
-            :browser-mode="delegated ? 'server' : authorizationBrowserMode"
+            browser-mode="server"
             :show-browser-mode-selector="false"
             @created="handleBatchAccountCreated"
           />
@@ -233,7 +193,6 @@
               </div>
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
                 <span class="oauth-mini-tag" :class="loginMethodClass(account)">{{ loginMethodLabel(account) }}</span>
-                <span v-if="adsPowerBindingLabel(account)" class="oauth-mini-tag oauth-mini-tag-fingerprint">{{ adsPowerBindingLabel(account) }}</span>
               </div>
             </div>
 
@@ -385,12 +344,6 @@
       @confirm="confirmAuthorization"
       @cancel="pendingAuthorization = null"
     />
-    <AdsPowerHelperSetupDialog
-      :show="showAdsPowerSetup"
-      :server-origin="adsPowerServerOrigin"
-      :environment-key="adsPowerEnvironmentKey"
-      @close="showAdsPowerSetup = false"
-    />
   </div>
 </template>
 
@@ -403,7 +356,6 @@ import DarkVideoBackground from '@/components/common/DarkVideoBackground.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import Select from '@/components/common/Select.vue'
 import BatchOpenAIOAuthModal from '@/components/account/BatchOpenAIOAuthModal.vue'
-import AdsPowerHelperSetupDialog from '@/components/admin/account/AdsPowerHelperSetupDialog.vue'
 import OpenAIOAuthCredentialLibraryPanel from '@/components/admin/account/OpenAIOAuthCredentialLibraryPanel.vue'
 import { accountsAPI, groupsAPI, proxiesAPI } from '@/api/admin'
 import { useAuthStore } from '@/stores/auth'
@@ -416,13 +368,6 @@ import {
 } from '@/api/admin/openaiReauthorization'
 import type { Account, AdminGroup, Proxy } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import {
-  adsPowerHelperMacDownloadURL,
-  adsPowerHelperUnavailableMessage,
-  adsPowerHelperWindowsDownloadURL,
-  isAdsPowerHelperAvailable,
-} from '@/utils/adspowerHelper'
-
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -462,14 +407,7 @@ const operationNotice = ref('')
 const pendingDeleteAccount = ref<Account | null>(null)
 const workbenchSearch = ref('')
 const workbenchPoolFilter = ref('')
-const showAdsPowerSetup = ref(false)
-const adsPowerHelperMissing = ref(false)
-const adsPowerServerOrigin = window.location.origin
-const adsPowerEnvironmentKey = ref(defaultAdsPowerEnvironmentKey())
-type AuthorizationBrowserMode = 'server' | 'adspower'
-const authorizationBrowserMode = ref<AuthorizationBrowserMode>('server')
-const queuedAuthorizationBrowserMode = ref<AuthorizationBrowserMode>('server')
-const pendingAuthorization = ref<{ accounts: Account[]; batch: boolean; browserMode: AuthorizationBrowserMode } | null>(null)
+const pendingAuthorization = ref<{ accounts: Account[]; batch: boolean } | null>(null)
 type WorkbenchWorkspace = 'batch' | 'oauth' | 'registration' | 'reauthorization' | 'history' | 'credentials'
 type HistoryFilter = 'all' | 'unauthorized' | 'first' | 'second'
 const activeWorkspace = ref<WorkbenchWorkspace>(initialWorkspace())
@@ -500,13 +438,6 @@ function initialWorkspace(): WorkbenchWorkspace {
   if (raw === 'batch' || raw === 'oauth' || raw === 'reauthorization' || raw === 'history' || raw === 'credentials') return raw
   if (delegated.value) return 'batch'
   return 'reauthorization'
-}
-
-function defaultAdsPowerEnvironmentKey(): string {
-  const hostname = window.location.hostname.toLowerCase()
-  if (hostname.startsWith('api2.')) return 'api2'
-  if (hostname.startsWith('api.')) return 'api'
-  return 'api'
 }
 
 const taskByAccountID = computed(() => {
@@ -598,15 +529,13 @@ const authorizationConfirmationTitle = computed(() => {
 const authorizationConfirmationMessage = computed(() => {
   const pending = pendingAuthorization.value
   if (!pending) return ''
-  const browserLabel = pending.browserMode === 'adspower' ? 'Ads 指纹浏览器' : '内置浏览器'
+  const browserLabel = '内置浏览器'
   if (pending.batch) {
     return `本次使用 ${browserLabel}。即将启动 ${pending.accounts.length} 个尚未成功重授权过的 401 账号。系统最多同时处理 ${maxConcurrency.value} 个，不会把第二次掉授权的高风险账号加入批量队列。`
   }
   const account = pending.accounts[0]
   const status = statusFor(account)
-  const browserNote = pending.browserMode === 'adspower'
-    ? ` 本次使用 ${browserLabel}，并会打开该账号固定的 AdsPower 环境。`
-    : ` 本次使用 ${browserLabel}。`
+  const browserNote = ` 本次使用 ${browserLabel}。`
   if (status?.risk_level === 'cooldown') {
     const nextAt = nextAuthorizationAt(status)
     const recommendation = nextAt ? `，建议等到 ${formatHistoryDate(nextAt)}` : ''
@@ -623,7 +552,6 @@ const authorizationConfirmationMessage = computed(() => {
 })
 
 const authorizationConfirmationButton = computed(() => {
-  if (pendingAuthorization.value?.browserMode === 'adspower') return authorizationConfirmationDanger.value ? '我已知风险，打开固定环境' : '确认并打开固定环境'
   return authorizationConfirmationDanger.value ? '我已知风险，继续授权' : '确认开始'
 })
 
@@ -738,16 +666,6 @@ function accountEmail(account: Account): string {
 function accountAvatar(account: Account): string {
   const source = (account.name || accountEmail(account)).trim()
   return (source.match(/[a-z0-9]/i)?.[0] || source.charAt(0) || '?').toUpperCase()
-}
-
-function adsPowerBindingLabel(account: Account): string {
-  const value = (account.extra as Record<string, unknown> | undefined)?.xiass_openai_adspower_binding
-  if (!value || typeof value !== 'object') return ''
-  const binding = value as Record<string, unknown>
-  const environment = typeof binding.environment_key === 'string' ? binding.environment_key.trim() : ''
-  const profileNo = typeof binding.profile_no === 'string' ? binding.profile_no.trim() : ''
-  if (!environment) return ''
-  return `固定环境${profileNo ? ` #${profileNo}` : ''} · ${environment}`
 }
 
 function accountLoginMethod(account: Account): 'password' | 'email_code' | '' {
@@ -1199,7 +1117,7 @@ async function confirmDeleteAccount() {
   }
 }
 
-async function startAccount(account: Account, acknowledgeRisk = false, browserMode: AuthorizationBrowserMode = 'server', popup: Window | null = null) {
+async function startAccount(account: Account, acknowledgeRisk = false) {
   if (!canStart(account)) return
   setBusy(account.id, true)
   const errors = new Map(localErrors.value)
@@ -1212,43 +1130,13 @@ async function startAccount(account: Account, acknowledgeRisk = false, browserMo
 			tasks.value = tasks.value.filter(candidate => candidate.task_id !== current?.task_id)
 			current = undefined
 		}
-    const requestedBrowserMode = delegated.value ? 'server' : browserMode === 'adspower' ? 'adspower' : undefined
-    const restartCurrent = (taskID: string) => requestedBrowserMode
-      ? openAIReauthorizationAPI.restart(taskID, acknowledgeRisk, requestedBrowserMode)
-      : openAIReauthorizationAPI.restart(taskID, acknowledgeRisk)
-    const startCurrent = () => requestedBrowserMode
-      ? openAIReauthorizationAPI.start(account.id, acknowledgeRisk, requestedBrowserMode)
-      : openAIReauthorizationAPI.start(account.id, acknowledgeRisk)
     const task = current?.reason === 'account_state_recovery_failed' && current.account_id
       ? await openAIReauthorizationAPI.complete(current.task_id)
       : current && terminalFailureStatuses.has(current.status)
-        ? await restartCurrent(current.task_id)
-        : await startCurrent()
+        ? await openAIReauthorizationAPI.restart(current.task_id, acknowledgeRisk, 'server')
+        : await openAIReauthorizationAPI.start(account.id, acknowledgeRisk, 'server')
     mergeTask(task)
-    if (browserMode === 'adspower' && task.browser_mode === 'adspower' && task.stage === 'external_browser') {
-      const launch = await openAIReauthorizationAPI.launchAdsPower(task.task_id)
-      if (launch.delivery === 'queued') {
-		adsPowerHelperMissing.value = false
-        popup?.close()
-        operationNotice.value = `#${account.id} ${account.name} 已发送到 XIASS 常驻助手。`
-		} else if (!await isAdsPowerHelperAvailable()) {
-			adsPowerHelperMissing.value = true
-			popup?.close()
-			mergeTask(await openAIReauthorizationAPI.cancel(task.task_id))
-			const next = new Map(localErrors.value)
-			next.set(account.id, adsPowerHelperUnavailableMessage)
-			localErrors.value = next
-			return
-		} else {
-			adsPowerHelperMissing.value = false
-			if (popup) popup.location.href = launch.helper_url
-			else window.location.assign(launch.helper_url)
-		}
-    } else if (popup) {
-      popup.close()
-    }
   } catch (error) {
-    popup?.close()
     const next = new Map(localErrors.value)
     next.set(account.id, extractApiErrorMessage(error, '无法启动该账号的 401 重新授权。'))
     localErrors.value = next
@@ -1275,19 +1163,15 @@ async function stopAccount(account: Account) {
   }
 }
 
-function setAuthorizationBrowserMode(browserMode: AuthorizationBrowserMode) {
-  authorizationBrowserMode.value = browserMode
-}
-
 function requestStartAccount(account: Account) {
   if (!canStart(account)) return
-  pendingAuthorization.value = { accounts: [account], batch: false, browserMode: delegated.value ? 'server' : authorizationBrowserMode.value }
+  pendingAuthorization.value = { accounts: [account], batch: false }
 }
 
 function requestStartAll() {
   const candidates = batchStartableAccounts.value
   if (!candidates.length) return
-  pendingAuthorization.value = { accounts: [...candidates], batch: true, browserMode: delegated.value ? 'server' : authorizationBrowserMode.value }
+  pendingAuthorization.value = { accounts: [...candidates], batch: true }
 }
 
 function confirmAuthorization() {
@@ -1296,13 +1180,9 @@ function confirmAuthorization() {
   pendingAuthorization.value = null
   if (!pending.batch) {
     const account = pending.accounts[0]
-    const popup = pending.browserMode === 'adspower' ? window.open('about:blank', '_blank') : null
-    if (popup) popup.opener = null
-    void startAccount(account, statusFor(account)?.requires_risk_confirmation === true, pending.browserMode, popup)
-    return
+    void startAccount(account, statusFor(account)?.requires_risk_confirmation === true)
   }
   queuedAccountIDs.value = pending.accounts.map(account => account.id)
-  queuedAuthorizationBrowserMode.value = pending.browserMode
   startingAll.value = true
   void pumpQueue()
 }
@@ -1312,9 +1192,7 @@ async function pumpQueue() {
     const accountID = queuedAccountIDs.value.shift()!
     const account = accounts.value.find(candidate => candidate.id === accountID)
     if (!account || !canStart(account)) continue
-    const popup = queuedAuthorizationBrowserMode.value === 'adspower' ? window.open('about:blank', '_blank') : null
-    if (popup) popup.opener = null
-    void startAccount(account, false, queuedAuthorizationBrowserMode.value, popup)
+    void startAccount(account)
   }
   if (!queuedAccountIDs.value.length) startingAll.value = false
 }
@@ -1500,157 +1378,38 @@ onBeforeUnmount(() => {
 }
 
 .oauth-workbench-nav {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  display: flex;
+  flex-wrap: wrap;
   min-width: 0;
-  align-items: stretch;
-  column-gap: 0.75rem;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
   padding: 0.4rem;
 }
 
 .oauth-workbench-primary {
-  display: flex;
+  flex: 1 1 auto;
   min-width: 0;
-  align-items: center;
-  overflow-x: auto;
 }
 
 .oauth-workbench-tablist {
   display: flex;
-  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
 }
 
-.oauth-workbench-actions {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.35rem;
-}
-
-.authorization-mode-selector {
+.authorization-browser {
   display: inline-flex;
-  min-height: 2.75rem;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.2rem;
-  border: 1px solid rgb(148 163 184 / 0.38);
-  border-radius: 7px;
-  background: rgb(255 255 255 / 0.18);
-  padding: 0.2rem;
-}
-
-.authorization-mode-label {
-  flex-shrink: 0;
-  padding-inline: 0.5rem 0.35rem;
-  color: rgb(71 85 105);
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.authorization-mode-option {
-  display: inline-flex;
-  min-height: 2.2rem;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.38rem;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  padding-inline: 0.58rem;
-  color: rgb(100 116 139);
-  font-size: 0.76rem;
-  font-weight: 700;
-  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
-}
-
-.authorization-mode-option:hover {
-  border-color: rgb(148 163 184 / 0.32);
-  background: rgb(255 255 255 / 0.3);
-  color: rgb(3 105 161);
-}
-
-.authorization-mode-option-active {
-  border-color: rgb(14 165 233 / 0.42);
-  background: rgb(14 165 233 / 0.14);
-  color: rgb(3 105 161);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
-}
-
-.authorization-mode-current {
-  display: inline-flex;
-  min-height: 1.2rem;
-  align-items: center;
-  border-radius: 999px;
-  background: rgb(14 165 233 / 0.16);
-  padding-inline: 0.38rem;
-  font-size: 0.62rem;
-  line-height: 1;
-}
-
-.authorization-mode-settings {
-  display: inline-flex;
-  min-height: 2.75rem;
-  flex-shrink: 0;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid rgb(148 163 184 / 0.34);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 0.2);
-  padding-inline: 0.65rem;
-  color: rgb(71 85 105);
-  font-size: 0.74rem;
-  font-weight: 700;
-}
-
-.authorization-mode-settings:hover {
-  border-color: rgb(14 165 233 / 0.46);
-  background: rgb(255 255 255 / 0.32);
   color: rgb(3 105 161);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-:global(.dark .authorization-mode-selector) {
-  border-color: rgb(123 178 199 / 0.26);
-  background: rgb(3 25 40 / 0.52);
-}
-
-:global(.dark .authorization-mode-label) {
-  color: rgb(148 163 184);
-}
-
-:global(.dark .authorization-mode-option) {
-  color: rgb(186 230 253);
-}
-
-:global(.dark .authorization-mode-option:hover) {
-  border-color: rgb(123 178 199 / 0.28);
-  background: rgb(8 39 56 / 0.58);
-  color: rgb(224 242 254);
-}
-
-:global(.dark .authorization-mode-option-active) {
-  border-color: rgb(103 232 249 / 0.52);
-  background: rgb(8 145 178 / 0.24);
+:global(.dark .authorization-browser) {
   color: rgb(165 243 252);
-  box-shadow: 0 0 18px rgb(34 211 238 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.035);
-}
-
-:global(.dark .authorization-mode-current) {
-  background: rgb(34 211 238 / 0.15);
-  color: rgb(207 250 254);
-}
-
-:global(.dark .authorization-mode-settings) {
-  border-color: rgb(123 178 199 / 0.24);
-  background: rgb(3 25 40 / 0.52);
-  color: rgb(186 230 253);
-}
-
-:global(.dark .authorization-mode-settings:hover) {
-  border-color: rgb(56 189 248 / 0.42);
-  background: rgb(8 39 56 / 0.58);
-  color: rgb(224 242 254);
 }
 
 .team-child-entry {
@@ -2174,28 +1933,16 @@ onBeforeUnmount(() => {
   border-radius: 8px;
 }
 
-@media (max-width: 1399px) {
-  .oauth-workbench-nav {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    row-gap: 0.4rem;
-  }
-
-  .oauth-workbench-actions {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    border-top: 1px solid rgb(148 163 184 / 0.22);
-    padding-top: 0.45rem;
+@media (max-width: 1280px) {
+  .oauth-workbench-primary {
+    flex-basis: 100%;
   }
 
   .team-child-entry {
+    margin-left: auto;
     border-left: 0;
     padding-left: 0;
   }
-
-  :global(.dark .oauth-workbench-actions) {
-    border-color: rgb(123 178 199 / 0.2);
-  }
-
 }
 
 @media (max-width: 1199px) {
@@ -2211,31 +1958,20 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
-  .oauth-workbench-nav {
-    grid-template-columns: minmax(0, 1fr);
+  .oauth-workbench-tablist {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .oauth-workbench-primary,
-  .oauth-workbench-actions {
-    overflow-x: auto;
+  .workbench-tab {
+    justify-content: center;
+    gap: 0.25rem;
+    padding-inline: 0.2rem;
   }
 
-  .oauth-workbench-actions {
-    grid-column: 1;
-    grid-row: 3;
-    justify-content: flex-start;
-  }
-
-  .team-child-entry {
-    grid-column: 1;
-    grid-row: 2;
-    justify-content: flex-end;
-    border-top: 1px solid rgb(148 163 184 / 0.22);
-    padding-top: 0.4rem;
-  }
-
-  :global(.dark .team-child-entry) {
-    border-color: rgb(123 178 199 / 0.2);
+  .team-child-entry-button {
+    padding-inline: 0.4rem;
+    gap: 0.25rem;
   }
 }
 
@@ -2250,7 +1986,7 @@ onBeforeUnmount(() => {
 
   .workbench-tab {
     min-height: 2.5rem;
-    padding-inline: 0.7rem;
+    padding-inline: 0.2rem;
     font-size: 0.8rem;
   }
 
