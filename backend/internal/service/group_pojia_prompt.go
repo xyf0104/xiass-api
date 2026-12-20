@@ -180,9 +180,7 @@ func prependPojiaPromptToChatSystem(body []byte, prompt string) ([]byte, bool) {
 				return body, false
 			}
 			raw := content.Raw
-			if strings.HasPrefix(raw, "[") {
-				raw = raw[1:]
-			}
+			raw = strings.TrimPrefix(raw, "[")
 			next, err := sjson.SetRawBytes(body, path, append(append([]byte("["), block...), append([]byte(","), raw...)...))
 			if err != nil {
 				return body, false
@@ -197,9 +195,7 @@ func prependPojiaPromptToChatSystem(body []byte, prompt string) ([]byte, bool) {
 		return body, false
 	}
 	raw := messages.Raw
-	if strings.HasPrefix(raw, "[") {
-		raw = raw[1:]
-	}
+	raw = strings.TrimPrefix(raw, "[")
 	next, err := sjson.SetRawBytes(body, "messages", append(append([]byte("["), systemMsg...), append([]byte(","), raw...)...))
 	if err != nil {
 		return body, false
@@ -247,9 +243,7 @@ func prependPojiaPromptToAnthropicSystem(body []byte, prompt string) ([]byte, bo
 			return body, false
 		}
 		raw := system.Raw
-		if strings.HasPrefix(raw, "[") {
-			raw = raw[1:]
-		}
+		raw = strings.TrimPrefix(raw, "[")
 		next, err := sjson.SetRawBytes(body, "system", append(append([]byte("["), block...), append([]byte(","), raw...)...))
 		if err != nil {
 			return body, false
@@ -299,9 +293,7 @@ func prependPojiaPromptToGeminiSystem(body []byte, prompt string) ([]byte, bool)
 		return body, false
 	}
 	raw := parts.Raw
-	if strings.HasPrefix(raw, "[") {
-		raw = raw[1:]
-	}
+	raw = strings.TrimPrefix(raw, "[")
 	next, err := sjson.SetRawBytes(body, "systemInstruction.parts", append(append([]byte("["), block...), append([]byte(","), raw...)...))
 	if err != nil {
 		return body, false
