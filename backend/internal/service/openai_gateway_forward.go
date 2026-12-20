@@ -503,6 +503,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": codexResult.Error.Error(), "param": "tools"}})
 			return nil, codexResult.Error
 		}
+		// system/developer 兼容转换可能重排 instructions。内置提示词分组必须在
+		// 全部转换结束后做最终覆盖，保证上游收到的 instructions 与原项目
+		// model_instructions_file 的替换语义一致。
+		if replacePojiaPromptInstructions(decoded, pojiaPrompt) {
+			markDecodedModified()
+		}
 		setCodexToolNameReverse(c, codexResult.ToolNameReverse)
 		if codexResult.Modified {
 			markDecodedModified()

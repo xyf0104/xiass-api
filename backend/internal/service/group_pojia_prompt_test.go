@@ -215,6 +215,41 @@ func TestPrependPojiaPromptToInstructions(t *testing.T) {
 	}
 }
 
+func TestReplacePojiaPromptInstructionsAfterCodexTransform(t *testing.T) {
+	prompt := "POJIA-MARKER"
+	reqBody := map[string]any{
+		"instructions": "CLIENT-INSTRUCTIONS",
+		"input": []any{
+			map[string]any{"role": "system", "content": "CLIENT-SYSTEM"},
+			map[string]any{"role": "developer", "content": "CLIENT-DEVELOPER"},
+			map[string]any{"role": "user", "content": "无风"},
+		},
+	}
+
+	applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
+		SkipDefaultInstructions: true,
+		PreserveToolCallIDs:     true,
+	})
+	if current := reqBody["instructions"].(string); !strings.HasPrefix(current, "CLIENT-SYSTEM") {
+		t.Fatalf("fixture must reproduce system promotion, got %q", current)
+	}
+	if !replacePojiaPromptInstructions(reqBody, prompt) {
+		t.Fatal("expected final replacement")
+	}
+	if got := reqBody["instructions"]; got != prompt {
+		t.Fatalf("final instructions must exactly equal prompt, got %q", got)
+	}
+	if replacePojiaPromptInstructions(reqBody, prompt) {
+		t.Fatal("same prompt must be idempotent")
+	}
+	if replacePojiaPromptInstructions(reqBody, " ") {
+		t.Fatal("empty prompt must not modify instructions")
+	}
+	if reqBody["instructions"] != prompt {
+		t.Fatal("empty prompt must preserve instructions")
+	}
+}
+
 func TestPrependPojiaPromptToChatSystem(t *testing.T) {
 	prompt := "POJIA-MARKER"
 

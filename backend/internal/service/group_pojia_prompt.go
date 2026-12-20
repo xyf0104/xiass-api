@@ -140,6 +140,22 @@ func prependPojiaPromptToInstructions(body []byte, prompt string) ([]byte, bool)
 	return next, true
 }
 
+// replacePojiaPromptInstructions 在所有 instructions 兼容转换完成后执行。
+//
+// OAuth 转换会把 input 中的 system 文本提升到 instructions 前面，因此必须
+// 在转换后做最终覆盖，才能与上游 model_instructions_file 的替换语义一致。
+// 只处理 instructions，不删除客户端 input；未开启分组时调用方不会传入提示词。
+func replacePojiaPromptInstructions(reqBody map[string]any, prompt string) bool {
+	if reqBody == nil || strings.TrimSpace(prompt) == "" {
+		return false
+	}
+	if current, ok := reqBody["instructions"].(string); ok && current == prompt {
+		return false
+	}
+	reqBody["instructions"] = prompt
+	return true
+}
+
 // prependPojiaPromptToChatSystem 把内置提示词前置到 Chat Completions 的 messages。
 //
 // 复用第一条 system/developer 消息：存在则把提示词接在其前，不存在则在
