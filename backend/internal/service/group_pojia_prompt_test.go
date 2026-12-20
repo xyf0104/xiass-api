@@ -230,7 +230,11 @@ func TestReplacePojiaPromptInstructionsAfterCodexTransform(t *testing.T) {
 		SkipDefaultInstructions: true,
 		PreserveToolCallIDs:     true,
 	})
-	if current := reqBody["instructions"].(string); !strings.HasPrefix(current, "CLIENT-SYSTEM") {
+	current, ok := reqBody["instructions"].(string)
+	if !ok {
+		t.Fatalf("instructions must remain a string, got %T", reqBody["instructions"])
+	}
+	if !strings.HasPrefix(current, "CLIENT-SYSTEM") {
 		t.Fatalf("fixture must reproduce system promotion, got %q", current)
 	}
 	if !replacePojiaPromptInstructions(reqBody, prompt) {
