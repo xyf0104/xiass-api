@@ -382,7 +382,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	instructions := gjson.GetBytes(body, "instructions")
 	instructionsEmpty := !instructions.Exists() || instructions.Type != gjson.String || strings.TrimSpace(instructions.String()) == ""
-	if instructionsEmpty && account.Type == AccountTypeOAuth && !responsesLite && !compatMessagesBridge && !nativeCNResponses {
+
+	// 分组内置提示词（内置提示词分组）在 OpenAI/Codex 路径是**替换**语义，
+	// 与上游项目一致：原版把 Codex 的 model_instructions_file 指向内置提示词包，
+	// 覆盖掉内置 base prompt，而不是叠加。
+	//
+	// 因此这里必须先于默认 instructions 注入判定，且开启内置提示词时
+	// 不再补 defaultCodexSynthInstructions——那正是被覆盖掉的官方 prompt。
+	pojiaPrompt := ""
+	if !responsesLite && !compatMessagesBridge {
+		pojiaPrompt = groupPojiaPromptForAccount(apiKey, account)
+	}
+	if pojiaPrompt != "" {
+		markPatchSet("instructions", pojiaPrompt)
+	} else if instructionsEmpty && account.Type == AccountTypeOAuth && !responsesLite && !compatMessagesBridge && !nativeCNResponses {
 		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
 	}
 	if strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String()) == "minimal" {

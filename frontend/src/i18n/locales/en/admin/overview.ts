@@ -1174,6 +1174,13 @@ export default {
         bufferRangeError: 'Safety buffer must be between 0 and 99.99',
         sumTooHigh: 'Min gross margin plus safety buffer must be less than 100%, otherwise every account would be excluded'
       },
+      pojiaPrompt: {
+        enable: 'Enable Wufeng Workbench (built-in prompt)',
+        enabledHint: 'When enabled, every request in this group prepends the built-in "wufeng" prompt pack to the upstream prompt. Only this group is affected; groups without it stay untouched.',
+        disabledHint: 'When disabled, this group injects nothing and forwards the client prompt as-is.',
+        custom: 'Custom prompt (leave empty to use the built-in pack)',
+        customHint: 'Overrides the built-in pack. Keep it stable: frequent edits invalidate the upstream prompt prefix cache.'
+      },
       modelAllowlist: {
         title: 'Model Allowlist',
         hint: 'When enabled, models outside the allowlist are rejected with 404 model_not_found, and model listing endpoints only show allowlisted models. Entries support exact model IDs and trailing * wildcards. Note: Claude Code probes with haiku-family models for titles/summaries and /messages/count_tokens is also allowlist-controlled, so make sure the small models you need are selected too.',

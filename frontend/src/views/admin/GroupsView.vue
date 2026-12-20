@@ -1294,6 +1294,37 @@
           </div>
         </div>
 
+
+        <!-- 无风工作台（分组内置提示词） -->
+        <div class="border-t pt-4">
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              v-model="createForm.pojia_prompt_enabled"
+              type="checkbox"
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>{{ t("admin.groups.pojiaPrompt.enable") }}</span>
+          </label>
+          <p class="mb-3 mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+            {{
+              createForm.pojia_prompt_enabled
+                ? t("admin.groups.pojiaPrompt.enabledHint")
+                : t("admin.groups.pojiaPrompt.disabledHint")
+            }}
+          </p>
+          <div v-if="createForm.pojia_prompt_enabled">
+            <label class="input-label">{{ t("admin.groups.pojiaPrompt.custom") }}</label>
+            <textarea
+              v-model="createForm.pojia_prompt"
+              rows="6"
+              class="input font-mono text-xs"
+            ></textarea>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t("admin.groups.pojiaPrompt.customHint") }}
+            </p>
+          </div>
+        </div>
+
         <!-- 支持的模型系列（仅 antigravity 平台） -->
         <div v-if="createForm.platform === 'antigravity'" class="border-t pt-4">
           <div class="mb-1.5 flex items-center gap-1">
@@ -3186,6 +3217,37 @@
                 :title="t('admin.groups.profitControl.safetyBufferHint')"
               />
             </div>
+          </div>
+        </div>
+
+
+        <!-- 无风工作台（分组内置提示词） -->
+        <div class="border-t pt-4">
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              v-model="editForm.pojia_prompt_enabled"
+              type="checkbox"
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>{{ t("admin.groups.pojiaPrompt.enable") }}</span>
+          </label>
+          <p class="mb-3 mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+            {{
+              editForm.pojia_prompt_enabled
+                ? t("admin.groups.pojiaPrompt.enabledHint")
+                : t("admin.groups.pojiaPrompt.disabledHint")
+            }}
+          </p>
+          <div v-if="editForm.pojia_prompt_enabled">
+            <label class="input-label">{{ t("admin.groups.pojiaPrompt.custom") }}</label>
+            <textarea
+              v-model="editForm.pojia_prompt"
+              rows="6"
+              class="input font-mono text-xs"
+            ></textarea>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t("admin.groups.pojiaPrompt.customHint") }}
+            </p>
           </div>
         </div>
 
@@ -6100,6 +6162,9 @@ const createForm = reactive({
   profit_control_enabled: false,
   profit_min_margin_percent: 0,
   profit_safety_buffer_percent: 0,
+  // 分组内置提示词（内置提示词分组）
+  pojia_prompt_enabled: false,
+  pojia_prompt: "",
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
   fallback_group_id: null as number | null,
@@ -6542,6 +6607,9 @@ const editForm = reactive({
   profit_control_enabled: false,
   profit_min_margin_percent: 0,
   profit_safety_buffer_percent: 0,
+  // 分组内置提示词（内置提示词分组）
+  pojia_prompt_enabled: false,
+  pojia_prompt: "",
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
   fallback_group_id: null as number | null,
@@ -7092,6 +7160,8 @@ const closeCreateModal = () => {
   createForm.profit_control_enabled = false;
   createForm.profit_min_margin_percent = 0;
   createForm.profit_safety_buffer_percent = 0;
+  createForm.pojia_prompt_enabled = false;
+  createForm.pojia_prompt = "";
   createForm.claude_code_only = false;
   createForm.fallback_group_id = null;
   createForm.fallback_group_id_on_invalid_request = null;
@@ -7247,6 +7317,11 @@ const handleCreateGroup = async () => {
       profit_safety_buffer: percentToDecimal(
         createForm.profit_safety_buffer_percent,
       ),
+      // 无风工作台：开启即注入内置「无风」包；自定义正文留空时后端回退到内置包
+      pojia_prompt_enabled: createForm.pojia_prompt_enabled,
+      pojia_prompt: createForm.pojia_prompt_enabled
+        ? createForm.pojia_prompt
+        : "",
     };
     delete (requestData as Record<string, unknown>).profit_min_margin_percent;
     delete (requestData as Record<string, unknown>).profit_safety_buffer_percent;
@@ -7365,6 +7440,8 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.peak_end = group.peak_end ?? "";
   editForm.peak_rate_multiplier = group.peak_rate_multiplier ?? 1.0;
   editForm.profit_control_enabled = group.profit_control_enabled ?? false;
+  editForm.pojia_prompt_enabled = group.pojia_prompt_enabled ?? false;
+  editForm.pojia_prompt = group.pojia_prompt ?? "";
   editForm.profit_min_margin_percent = decimalToPercent(
     group.profit_min_margin ?? 0,
   );
@@ -7464,6 +7541,8 @@ const closeEditModal = () => {
   editForm.profit_control_enabled = false;
   editForm.profit_min_margin_percent = 0;
   editForm.profit_safety_buffer_percent = 0;
+  editForm.pojia_prompt_enabled = false;
+  editForm.pojia_prompt = "";
   editForm.video_rate_independent = false;
   editForm.video_rate_multiplier = 1;
   editForm.video_price_480p = null;
@@ -7598,6 +7677,10 @@ const handleUpdateGroup = async () => {
       profit_safety_buffer: percentToDecimal(
         editForm.profit_safety_buffer_percent,
       ),
+      pojia_prompt_enabled: editForm.pojia_prompt_enabled,
+      pojia_prompt: editForm.pojia_prompt_enabled
+        ? editForm.pojia_prompt
+        : "",
     };
     delete (payload as Record<string, unknown>).profit_min_margin_percent;
     delete (payload as Record<string, unknown>).profit_safety_buffer_percent;

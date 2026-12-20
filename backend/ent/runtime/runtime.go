@@ -1232,6 +1232,16 @@ func init() {
 	groupDescProfitSafetyBuffer := groupFields[66].Descriptor()
 	// group.DefaultProfitSafetyBuffer holds the default value on creation for the profit_safety_buffer field.
 	group.DefaultProfitSafetyBuffer = groupDescProfitSafetyBuffer.Default.(float64)
+	// groupDescPojiaPromptEnabled is the schema descriptor for pojia_prompt_enabled field.
+	groupDescPojiaPromptEnabled := groupFields[67].Descriptor()
+	// group.DefaultPojiaPromptEnabled holds the default value on creation for the pojia_prompt_enabled field.
+	group.DefaultPojiaPromptEnabled = groupDescPojiaPromptEnabled.Default.(bool)
+	// groupDescPojiaPrompt is the schema descriptor for pojia_prompt field.
+	groupDescPojiaPrompt := groupFields[68].Descriptor()
+	// group.DefaultPojiaPrompt holds the default value on creation for the pojia_prompt field.
+	group.DefaultPojiaPrompt = groupDescPojiaPrompt.Default.(string)
+	// group.PojiaPromptValidator is a validator for the "pojia_prompt" field. It is called by the builders before save.
+	group.PojiaPromptValidator = groupDescPojiaPrompt.Validators[0].(func(string) error)
 	idempotencyrecordMixin := schema.IdempotencyRecord{}.Mixin()
 	idempotencyrecordMixinFields0 := idempotencyrecordMixin[0].Fields()
 	_ = idempotencyrecordMixinFields0

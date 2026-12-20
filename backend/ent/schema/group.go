@@ -319,6 +319,17 @@ func (Group) Fields() []ent.Field {
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(0).
 			Comment("安全缓冲，小数；与 margin 相加后从下游倍率中扣除，默认 0"),
+		// 分组级内置提示词（破甲/工作流包）。开启后网关在转发 OpenAI/Codex 与
+		// 国产 OpenAI 兼容上游时，把该文本前置注入 instructions / system。
+		// 文本内容在分组生命周期内保持不变，避免破坏上游 prompt 前缀缓存。
+		field.Bool("pojia_prompt_enabled").
+			Default(false).
+			Comment("是否对该分组请求注入内置提示词"),
+		field.String("pojia_prompt").
+			MaxLen(200000).
+			Default("").
+			SchemaType(map[string]string{dialect.Postgres: "text"}).
+			Comment("分组内置提示词正文；为空或未启用时不注入"),
 	}
 }
 

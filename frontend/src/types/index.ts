@@ -651,6 +651,10 @@ export interface AdminGroup extends Group {
   profit_min_margin: number
   profit_safety_buffer: number
 
+  // 分组内置提示词（内置提示词分组）。仅管理员可见：正文属于内部提示词资产。
+  pojia_prompt_enabled: boolean
+  pojia_prompt?: string
+
   // 模型路由配置（仅管理员可见，内部信息）
   model_routing: Record<string, number[]> | null
   model_routing_pools?: Record<string, number[]> | null
@@ -875,6 +879,9 @@ export interface CreateGroupRequest {
   require_oauth_only?: boolean
   require_privacy_set?: boolean
   cost_ratio?: number | null
+  // 分组内置提示词（内置提示词分组）：开启后网关前置注入上游 prompt
+  pojia_prompt_enabled?: boolean
+  pojia_prompt?: string
   // 从指定分组复制账号
   copy_accounts_from_group_ids?: number[]
 }
@@ -945,6 +952,9 @@ export interface UpdateGroupRequest {
   require_oauth_only?: boolean
   require_privacy_set?: boolean
   cost_ratio?: number | null
+  // 分组内置提示词（内置提示词分组）
+  pojia_prompt_enabled?: boolean
+  pojia_prompt?: string
   copy_accounts_from_group_ids?: number[]
 }
 

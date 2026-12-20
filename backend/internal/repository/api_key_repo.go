@@ -242,6 +242,8 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 				group.FieldProfitControlEnabled,
 				group.FieldProfitMinMargin,
 				group.FieldProfitSafetyBuffer,
+				group.FieldPojiaPromptEnabled,
+				group.FieldPojiaPrompt,
 			)
 		}).
 		Only(ctx)
@@ -1200,6 +1202,8 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		ProfitControlEnabled:            g.ProfitControlEnabled,
 		ProfitMinMargin:                 g.ProfitMinMargin,
 		ProfitSafetyBuffer:              g.ProfitSafetyBuffer,
+		PojiaPromptEnabled:              g.PojiaPromptEnabled,
+		PojiaPrompt:                     g.PojiaPrompt,
 		CreatedAt:                       g.CreatedAt,
 		UpdatedAt:                       g.UpdatedAt,
 	}

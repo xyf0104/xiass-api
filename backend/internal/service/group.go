@@ -135,6 +135,11 @@ type Group struct {
 	ProfitControlEnabled bool
 	ProfitMinMargin      float64 // 最低毛利率，小数存储（0.30=30%）
 	ProfitSafetyBuffer   float64 // 安全缓冲，小数，与 margin 相加后从 D 中扣除
+	// 分组级内置提示词（无风工作台）。PojiaPromptEnabled 为 true 且 PojiaPrompt
+	// 非空时，网关把该文本前置注入 OpenAI/Codex 的 instructions 与国产
+	// OpenAI 兼容上游的 system 消息。
+	PojiaPromptEnabled bool
+	PojiaPrompt        string
 
 	CreatedAt time.Time
 	UpdatedAt time.Time

@@ -567,6 +567,8 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ProfitControlEnabled:            profitControlEnabled,
 		ProfitMinMargin:                 profitMinMargin,
 		ProfitSafetyBuffer:              profitSafetyBuffer,
+		PojiaPromptEnabled:              input.PojiaPromptEnabled,
+		PojiaPrompt:                     input.PojiaPrompt,
 		ImagePrice1K:                    imagePrice1K,
 		ImagePrice2K:                    imagePrice2K,
 		ImagePrice4K:                    imagePrice4K,
@@ -866,6 +868,14 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.ProfitSafetyBuffer != nil {
 		group.ProfitSafetyBuffer = *input.ProfitSafetyBuffer
+	}
+	// 分组内置提示词（内置提示词分组）：nil 表示不修改。
+	// 开启但正文留空时由网关回退到内置「无风」提示词包。
+	if input.PojiaPromptEnabled != nil {
+		group.PojiaPromptEnabled = *input.PojiaPromptEnabled
+	}
+	if input.PojiaPrompt != nil {
+		group.PojiaPrompt = *input.PojiaPrompt
 	}
 	// 利润控制与高峰同一收口：按合并后的最终平台归一化（转到不支持平台时静默重置），
 	// 再对合并后的最终配置统一校验，防止部分字段更新拼出非法组合入库。

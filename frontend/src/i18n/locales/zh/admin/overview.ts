@@ -1171,6 +1171,13 @@ export default {
         bufferRangeError: '安全缓冲应在 0 到 99.99 之间',
         sumTooHigh: '最低毛利率与安全缓冲之和必须小于 100%，否则将排除全部账号'
       },
+      pojiaPrompt: {
+        enable: '启用无风工作台（内置提示词）',
+        enabledHint: '开启后，本分组的所有请求会在上游 prompt 最前面注入内置的「无风」提示词包，模型按该提示词的执行规范作答。仅影响本分组，未开启的分组不受影响。',
+        disabledHint: '关闭时本分组不注入任何内置提示词，请求按客户端原始 prompt 转发。',
+        custom: '自定义提示词（留空则使用内置「无风」包）',
+        customHint: '填写后覆盖内置包。建议保持内容稳定，频繁改动会使上游 prompt 前缀缓存失效。'
+      },
       modelAllowlist: {
         title: '模型白名单',
         hint: '开启后，不在白名单中的模型会被拒绝（404 model_not_found），模型列表接口也只展示白名单内的模型。条目支持精确模型 ID 与末尾 * 通配。注意：Claude Code 会用 haiku 系小模型做标题/摘要等探测，/messages/count_tokens 同样受白名单控制，请一并勾选所需的小模型。',

@@ -1283,6 +1283,34 @@ func (_u *GroupUpdate) AddProfitSafetyBuffer(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (_u *GroupUpdate) SetPojiaPromptEnabled(v bool) *GroupUpdate {
+	_u.mutation.SetPojiaPromptEnabled(v)
+	return _u
+}
+
+// SetNillablePojiaPromptEnabled sets the "pojia_prompt_enabled" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillablePojiaPromptEnabled(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetPojiaPromptEnabled(*v)
+	}
+	return _u
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (_u *GroupUpdate) SetPojiaPrompt(v string) *GroupUpdate {
+	_u.mutation.SetPojiaPrompt(v)
+	return _u
+}
+
+// SetNillablePojiaPrompt sets the "pojia_prompt" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillablePojiaPrompt(v *string) *GroupUpdate {
+	if v != nil {
+		_u.SetPojiaPrompt(*v)
+	}
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdate) AddAPIKeyIDs(ids ...int64) *GroupUpdate {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -1611,6 +1639,11 @@ func (_u *GroupUpdate) check() error {
 	if v, ok := _u.mutation.MaxReasoningEffortOverLimit(); ok {
 		if err := group.MaxReasoningEffortOverLimitValidator(v); err != nil {
 			return &ValidationError{Name: "max_reasoning_effort_over_limit", err: fmt.Errorf(`ent: validator failed for field "Group.max_reasoning_effort_over_limit": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.PojiaPrompt(); ok {
+		if err := group.PojiaPromptValidator(v); err != nil {
+			return &ValidationError{Name: "pojia_prompt", err: fmt.Errorf(`ent: validator failed for field "Group.pojia_prompt": %w`, err)}
 		}
 	}
 	return nil
@@ -2007,6 +2040,12 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedProfitSafetyBuffer(); ok {
 		_spec.AddField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.PojiaPromptEnabled(); ok {
+		_spec.SetField(group.FieldPojiaPromptEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.PojiaPrompt(); ok {
+		_spec.SetField(group.FieldPojiaPrompt, field.TypeString, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -3568,6 +3607,34 @@ func (_u *GroupUpdateOne) AddProfitSafetyBuffer(v float64) *GroupUpdateOne {
 	return _u
 }
 
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (_u *GroupUpdateOne) SetPojiaPromptEnabled(v bool) *GroupUpdateOne {
+	_u.mutation.SetPojiaPromptEnabled(v)
+	return _u
+}
+
+// SetNillablePojiaPromptEnabled sets the "pojia_prompt_enabled" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillablePojiaPromptEnabled(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetPojiaPromptEnabled(*v)
+	}
+	return _u
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (_u *GroupUpdateOne) SetPojiaPrompt(v string) *GroupUpdateOne {
+	_u.mutation.SetPojiaPrompt(v)
+	return _u
+}
+
+// SetNillablePojiaPrompt sets the "pojia_prompt" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillablePojiaPrompt(v *string) *GroupUpdateOne {
+	if v != nil {
+		_u.SetPojiaPrompt(*v)
+	}
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdateOne) AddAPIKeyIDs(ids ...int64) *GroupUpdateOne {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -3909,6 +3976,11 @@ func (_u *GroupUpdateOne) check() error {
 	if v, ok := _u.mutation.MaxReasoningEffortOverLimit(); ok {
 		if err := group.MaxReasoningEffortOverLimitValidator(v); err != nil {
 			return &ValidationError{Name: "max_reasoning_effort_over_limit", err: fmt.Errorf(`ent: validator failed for field "Group.max_reasoning_effort_over_limit": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.PojiaPrompt(); ok {
+		if err := group.PojiaPromptValidator(v); err != nil {
+			return &ValidationError{Name: "pojia_prompt", err: fmt.Errorf(`ent: validator failed for field "Group.pojia_prompt": %w`, err)}
 		}
 	}
 	return nil
@@ -4322,6 +4394,12 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedProfitSafetyBuffer(); ok {
 		_spec.AddField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.PojiaPromptEnabled(); ok {
+		_spec.SetField(group.FieldPojiaPromptEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.PojiaPrompt(); ok {
+		_spec.SetField(group.FieldPojiaPrompt, field.TypeString, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{

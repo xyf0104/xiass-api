@@ -355,6 +355,16 @@ func ProfitSafetyBuffer(v float64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldProfitSafetyBuffer, v))
 }
 
+// PojiaPromptEnabled applies equality check predicate on the "pojia_prompt_enabled" field. It's identical to PojiaPromptEnabledEQ.
+func PojiaPromptEnabled(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPojiaPromptEnabled, v))
+}
+
+// PojiaPrompt applies equality check predicate on the "pojia_prompt" field. It's identical to PojiaPromptEQ.
+func PojiaPrompt(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPojiaPrompt, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldCreatedAt, v))
@@ -2728,6 +2738,81 @@ func ProfitSafetyBufferLT(v float64) predicate.Group {
 // ProfitSafetyBufferLTE applies the LTE predicate on the "profit_safety_buffer" field.
 func ProfitSafetyBufferLTE(v float64) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldProfitSafetyBuffer, v))
+}
+
+// PojiaPromptEnabledEQ applies the EQ predicate on the "pojia_prompt_enabled" field.
+func PojiaPromptEnabledEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPojiaPromptEnabled, v))
+}
+
+// PojiaPromptEnabledNEQ applies the NEQ predicate on the "pojia_prompt_enabled" field.
+func PojiaPromptEnabledNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldPojiaPromptEnabled, v))
+}
+
+// PojiaPromptEQ applies the EQ predicate on the "pojia_prompt" field.
+func PojiaPromptEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptNEQ applies the NEQ predicate on the "pojia_prompt" field.
+func PojiaPromptNEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptIn applies the In predicate on the "pojia_prompt" field.
+func PojiaPromptIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldPojiaPrompt, vs...))
+}
+
+// PojiaPromptNotIn applies the NotIn predicate on the "pojia_prompt" field.
+func PojiaPromptNotIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldPojiaPrompt, vs...))
+}
+
+// PojiaPromptGT applies the GT predicate on the "pojia_prompt" field.
+func PojiaPromptGT(v string) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptGTE applies the GTE predicate on the "pojia_prompt" field.
+func PojiaPromptGTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptLT applies the LT predicate on the "pojia_prompt" field.
+func PojiaPromptLT(v string) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptLTE applies the LTE predicate on the "pojia_prompt" field.
+func PojiaPromptLTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptContains applies the Contains predicate on the "pojia_prompt" field.
+func PojiaPromptContains(v string) predicate.Group {
+	return predicate.Group(sql.FieldContains(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptHasPrefix applies the HasPrefix predicate on the "pojia_prompt" field.
+func PojiaPromptHasPrefix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasPrefix(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptHasSuffix applies the HasSuffix predicate on the "pojia_prompt" field.
+func PojiaPromptHasSuffix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasSuffix(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptEqualFold applies the EqualFold predicate on the "pojia_prompt" field.
+func PojiaPromptEqualFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldEqualFold(FieldPojiaPrompt, v))
+}
+
+// PojiaPromptContainsFold applies the ContainsFold predicate on the "pojia_prompt" field.
+func PojiaPromptContainsFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldContainsFold(FieldPojiaPrompt, v))
 }
 
 // HasAPIKeys applies the HasEdge predicate on the "api_keys" edge.

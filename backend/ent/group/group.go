@@ -157,6 +157,10 @@ const (
 	FieldProfitMinMargin = "profit_min_margin"
 	// FieldProfitSafetyBuffer holds the string denoting the profit_safety_buffer field in the database.
 	FieldProfitSafetyBuffer = "profit_safety_buffer"
+	// FieldPojiaPromptEnabled holds the string denoting the pojia_prompt_enabled field in the database.
+	FieldPojiaPromptEnabled = "pojia_prompt_enabled"
+	// FieldPojiaPrompt holds the string denoting the pojia_prompt field in the database.
+	FieldPojiaPrompt = "pojia_prompt"
 	// EdgeAPIKeys holds the string denoting the api_keys edge name in mutations.
 	EdgeAPIKeys = "api_keys"
 	// EdgeRedeemCodes holds the string denoting the redeem_codes edge name in mutations.
@@ -302,6 +306,8 @@ var Columns = []string{
 	FieldProfitControlEnabled,
 	FieldProfitMinMargin,
 	FieldProfitSafetyBuffer,
+	FieldPojiaPromptEnabled,
+	FieldPojiaPrompt,
 }
 
 var (
@@ -451,6 +457,12 @@ var (
 	DefaultProfitMinMargin float64
 	// DefaultProfitSafetyBuffer holds the default value on creation for the "profit_safety_buffer" field.
 	DefaultProfitSafetyBuffer float64
+	// DefaultPojiaPromptEnabled holds the default value on creation for the "pojia_prompt_enabled" field.
+	DefaultPojiaPromptEnabled bool
+	// DefaultPojiaPrompt holds the default value on creation for the "pojia_prompt" field.
+	DefaultPojiaPrompt string
+	// PojiaPromptValidator is a validator for the "pojia_prompt" field. It is called by the builders before save.
+	PojiaPromptValidator func(string) error
 )
 
 // OrderOption defines the ordering options for the Group queries.
@@ -759,6 +771,16 @@ func ByProfitMinMargin(opts ...sql.OrderTermOption) OrderOption {
 // ByProfitSafetyBuffer orders the results by the profit_safety_buffer field.
 func ByProfitSafetyBuffer(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldProfitSafetyBuffer, opts...).ToFunc()
+}
+
+// ByPojiaPromptEnabled orders the results by the pojia_prompt_enabled field.
+func ByPojiaPromptEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPojiaPromptEnabled, opts...).ToFunc()
+}
+
+// ByPojiaPrompt orders the results by the pojia_prompt field.
+func ByPojiaPrompt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPojiaPrompt, opts...).ToFunc()
 }
 
 // ByAPIKeysCount orders the results by api_keys count.

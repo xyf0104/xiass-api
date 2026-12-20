@@ -135,6 +135,8 @@ func apiKeyAuthGroupSnapshotFromService(group *Group) *APIKeyAuthGroupSnapshot {
 		ProfitControlEnabled:            group.ProfitControlEnabled,
 		ProfitMinMargin:                 group.ProfitMinMargin,
 		ProfitSafetyBuffer:              group.ProfitSafetyBuffer,
+		PojiaPromptEnabled:              group.PojiaPromptEnabled,
+		PojiaPrompt:                     group.PojiaPrompt,
 	}
 }
 
@@ -207,5 +209,7 @@ func apiKeyAuthGroupFromSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		ProfitControlEnabled:            snapshot.ProfitControlEnabled,
 		ProfitMinMargin:                 snapshot.ProfitMinMargin,
 		ProfitSafetyBuffer:              snapshot.ProfitSafetyBuffer,
+		PojiaPromptEnabled:              snapshot.PojiaPromptEnabled,
+		PojiaPrompt:                     snapshot.PojiaPrompt,
 	}
 }

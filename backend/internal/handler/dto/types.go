@@ -182,6 +182,10 @@ type AdminGroup struct {
 	ProfitControlEnabled bool    `json:"profit_control_enabled"`
 	ProfitMinMargin      float64 `json:"profit_min_margin"`
 	ProfitSafetyBuffer   float64 `json:"profit_safety_buffer"`
+	// 分组内置提示词（无风工作台）。仅管理员可见：正文属于内部提示词资产，
+	// 与利润控制字段同一处理，不下放到用户侧 dto.Group。
+	PojiaPromptEnabled bool   `json:"pojia_prompt_enabled"`
+	PojiaPrompt        string `json:"pojia_prompt,omitempty"`
 	// ModelPricing is administration-only. It overrides channel and built-in
 	// prices without introducing upstream time-pricing behavior.
 	ModelPricing []service.ChannelModelPricing `json:"model_pricing"`

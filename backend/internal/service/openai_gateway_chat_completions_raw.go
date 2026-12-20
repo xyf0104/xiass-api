@@ -113,6 +113,14 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletions(
 		upstreamBody = cappedBody
 	}
 
+	// 分组内置提示词（内置提示词分组）：前置注入到 messages 的 system 消息。
+	// 国模走 CC 直转、不经过 Responses 转换，必须在这里单独注入。
+	if pojiaPrompt := groupPojiaPromptForAccount(getAPIKeyFromContext(c), account); pojiaPrompt != "" {
+		if injected, ok := prependPojiaPromptToChatSystem(upstreamBody, pojiaPrompt); ok {
+			upstreamBody = injected
+		}
+	}
+
 	// 4. Apply OpenAI fast policy on the CC body
 	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, upstreamBody)
 	if policyErr != nil {

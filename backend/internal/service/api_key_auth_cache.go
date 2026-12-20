@@ -152,6 +152,10 @@ type APIKeyAuthGroupSnapshot struct {
 	ProfitControlEnabled bool    `json:"profit_control_enabled"`
 	ProfitMinMargin      float64 `json:"profit_min_margin"`
 	ProfitSafetyBuffer   float64 `json:"profit_safety_buffer"`
+
+	// 分组内置提示词：网关注入需要它在认证热路径可见，必须进快照。
+	PojiaPromptEnabled bool   `json:"pojia_prompt_enabled"`
+	PojiaPrompt        string `json:"pojia_prompt,omitempty"`
 }
 
 // APIKeyAuthCacheEntry 缓存条目，支持负缓存

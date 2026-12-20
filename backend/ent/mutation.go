@@ -22273,6 +22273,8 @@ type GroupMutation struct {
 	addprofit_min_margin                    *float64
 	profit_safety_buffer                    *float64
 	addprofit_safety_buffer                 *float64
+	pojia_prompt_enabled                    *bool
+	pojia_prompt                            *string
 	clearedFields                           map[string]struct{}
 	api_keys                                map[int64]struct{}
 	removedapi_keys                         map[int64]struct{}
@@ -25865,6 +25867,78 @@ func (m *GroupMutation) ResetProfitSafetyBuffer() {
 	m.addprofit_safety_buffer = nil
 }
 
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (m *GroupMutation) SetPojiaPromptEnabled(b bool) {
+	m.pojia_prompt_enabled = &b
+}
+
+// PojiaPromptEnabled returns the value of the "pojia_prompt_enabled" field in the mutation.
+func (m *GroupMutation) PojiaPromptEnabled() (r bool, exists bool) {
+	v := m.pojia_prompt_enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPojiaPromptEnabled returns the old "pojia_prompt_enabled" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldPojiaPromptEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPojiaPromptEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPojiaPromptEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPojiaPromptEnabled: %w", err)
+	}
+	return oldValue.PojiaPromptEnabled, nil
+}
+
+// ResetPojiaPromptEnabled resets all changes to the "pojia_prompt_enabled" field.
+func (m *GroupMutation) ResetPojiaPromptEnabled() {
+	m.pojia_prompt_enabled = nil
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (m *GroupMutation) SetPojiaPrompt(s string) {
+	m.pojia_prompt = &s
+}
+
+// PojiaPrompt returns the value of the "pojia_prompt" field in the mutation.
+func (m *GroupMutation) PojiaPrompt() (r string, exists bool) {
+	v := m.pojia_prompt
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPojiaPrompt returns the old "pojia_prompt" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldPojiaPrompt(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPojiaPrompt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPojiaPrompt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPojiaPrompt: %w", err)
+	}
+	return oldValue.PojiaPrompt, nil
+}
+
+// ResetPojiaPrompt resets all changes to the "pojia_prompt" field.
+func (m *GroupMutation) ResetPojiaPrompt() {
+	m.pojia_prompt = nil
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by ids.
 func (m *GroupMutation) AddAPIKeyIDs(ids ...int64) {
 	if m.api_keys == nil {
@@ -26223,7 +26297,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 70)
+	fields := make([]string, 0, 72)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26434,6 +26508,12 @@ func (m *GroupMutation) Fields() []string {
 	if m.profit_safety_buffer != nil {
 		fields = append(fields, group.FieldProfitSafetyBuffer)
 	}
+	if m.pojia_prompt_enabled != nil {
+		fields = append(fields, group.FieldPojiaPromptEnabled)
+	}
+	if m.pojia_prompt != nil {
+		fields = append(fields, group.FieldPojiaPrompt)
+	}
 	return fields
 }
 
@@ -26582,6 +26662,10 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ProfitMinMargin()
 	case group.FieldProfitSafetyBuffer:
 		return m.ProfitSafetyBuffer()
+	case group.FieldPojiaPromptEnabled:
+		return m.PojiaPromptEnabled()
+	case group.FieldPojiaPrompt:
+		return m.PojiaPrompt()
 	}
 	return nil, false
 }
@@ -26731,6 +26815,10 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldProfitMinMargin(ctx)
 	case group.FieldProfitSafetyBuffer:
 		return m.OldProfitSafetyBuffer(ctx)
+	case group.FieldPojiaPromptEnabled:
+		return m.OldPojiaPromptEnabled(ctx)
+	case group.FieldPojiaPrompt:
+		return m.OldPojiaPrompt(ctx)
 	}
 	return nil, fmt.Errorf("unknown Group field %s", name)
 }
@@ -27229,6 +27317,20 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetProfitSafetyBuffer(v)
+		return nil
+	case group.FieldPojiaPromptEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPojiaPromptEnabled(v)
+		return nil
+	case group.FieldPojiaPrompt:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPojiaPrompt(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Group field %s", name)
@@ -27974,6 +28076,12 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldProfitSafetyBuffer:
 		m.ResetProfitSafetyBuffer()
+		return nil
+	case group.FieldPojiaPromptEnabled:
+		m.ResetPojiaPromptEnabled()
+		return nil
+	case group.FieldPojiaPrompt:
+		m.ResetPojiaPrompt()
 		return nil
 	}
 	return fmt.Errorf("unknown Group field %s", name)

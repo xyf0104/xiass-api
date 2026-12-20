@@ -164,6 +164,8 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 		ProfitControlEnabled:        g.ProfitControlEnabled,
 		ProfitMinMargin:             g.ProfitMinMargin,
 		ProfitSafetyBuffer:          g.ProfitSafetyBuffer,
+		PojiaPromptEnabled:          g.PojiaPromptEnabled,
+		PojiaPrompt:                 g.PojiaPrompt,
 		ModelPricing:                g.ModelPricing,
 		ModelRouting:                g.ModelRouting,
 		ModelRoutingPools:           g.ModelRoutingPools,

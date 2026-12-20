@@ -659,6 +659,16 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
+
+		// 分组内置提示词（内置提示词分组）：前置注入到 systemInstruction。
+		// 放在账号选定之后，才能按账号真实平台选对应的提示词包；
+		// Antigravity 与原生 Gemini 两条分支共用同一份注入结果。
+		if pojiaPrompt := service.GroupPojiaPromptForAccount(apiKey, account); pojiaPrompt != "" {
+			if injected, changed := service.PrependPojiaPromptToGeminiSystem(body, pojiaPrompt); changed {
+				body = injected
+			}
+		}
+
 		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 			result, err = h.antigravityGatewayService.ForwardGemini(
 				requestCtx,

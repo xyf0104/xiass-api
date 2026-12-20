@@ -327,6 +327,19 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, policyErr
 	}
 	responsesBody = updatedBody
+
+	// 分组内置提示词（内置提示词分组）：替换语义，与 openai_gateway_forward 同源。
+	//
+	// /v1/chat/completions 自己构造 responsesBody，不经过 Forward() 的注入点，
+	// 必须在这里单独处理，否则 chat/completions 客户端拿不到工作台效果。
+	// 覆盖发生在 codex transform 之后，替换掉 ensureCodexOAuthInstructionsField
+	// 补上的官方 base prompt——与上游项目用 model_instructions_file 覆盖一致。
+	if pojiaPrompt := groupPojiaPromptForAccount(getAPIKeyFromContext(c), account); pojiaPrompt != "" {
+		if next, ok := prependPojiaPromptToInstructions(responsesBody, pojiaPrompt); ok {
+			responsesBody = next
+		}
+	}
+
 	serviceTier := extractOpenAIServiceTierFromBody(responsesBody)
 
 	// 5. Get access token

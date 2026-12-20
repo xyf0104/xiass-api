@@ -946,6 +946,34 @@ func (_c *GroupCreate) SetNillableProfitSafetyBuffer(v *float64) *GroupCreate {
 	return _c
 }
 
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (_c *GroupCreate) SetPojiaPromptEnabled(v bool) *GroupCreate {
+	_c.mutation.SetPojiaPromptEnabled(v)
+	return _c
+}
+
+// SetNillablePojiaPromptEnabled sets the "pojia_prompt_enabled" field if the given value is not nil.
+func (_c *GroupCreate) SetNillablePojiaPromptEnabled(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetPojiaPromptEnabled(*v)
+	}
+	return _c
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (_c *GroupCreate) SetPojiaPrompt(v string) *GroupCreate {
+	_c.mutation.SetPojiaPrompt(v)
+	return _c
+}
+
+// SetNillablePojiaPrompt sets the "pojia_prompt" field if the given value is not nil.
+func (_c *GroupCreate) SetNillablePojiaPrompt(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetPojiaPrompt(*v)
+	}
+	return _c
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_c *GroupCreate) AddAPIKeyIDs(ids ...int64) *GroupCreate {
 	_c.mutation.AddAPIKeyIDs(ids...)
@@ -1259,6 +1287,14 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultProfitSafetyBuffer
 		_c.mutation.SetProfitSafetyBuffer(v)
 	}
+	if _, ok := _c.mutation.PojiaPromptEnabled(); !ok {
+		v := group.DefaultPojiaPromptEnabled
+		_c.mutation.SetPojiaPromptEnabled(v)
+	}
+	if _, ok := _c.mutation.PojiaPrompt(); !ok {
+		v := group.DefaultPojiaPrompt
+		_c.mutation.SetPojiaPrompt(v)
+	}
 	return nil
 }
 
@@ -1471,6 +1507,17 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ProfitSafetyBuffer(); !ok {
 		return &ValidationError{Name: "profit_safety_buffer", err: errors.New(`ent: missing required field "Group.profit_safety_buffer"`)}
+	}
+	if _, ok := _c.mutation.PojiaPromptEnabled(); !ok {
+		return &ValidationError{Name: "pojia_prompt_enabled", err: errors.New(`ent: missing required field "Group.pojia_prompt_enabled"`)}
+	}
+	if _, ok := _c.mutation.PojiaPrompt(); !ok {
+		return &ValidationError{Name: "pojia_prompt", err: errors.New(`ent: missing required field "Group.pojia_prompt"`)}
+	}
+	if v, ok := _c.mutation.PojiaPrompt(); ok {
+		if err := group.PojiaPromptValidator(v); err != nil {
+			return &ValidationError{Name: "pojia_prompt", err: fmt.Errorf(`ent: validator failed for field "Group.pojia_prompt": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -1778,6 +1825,14 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ProfitSafetyBuffer(); ok {
 		_spec.SetField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
 		_node.ProfitSafetyBuffer = value
+	}
+	if value, ok := _c.mutation.PojiaPromptEnabled(); ok {
+		_spec.SetField(group.FieldPojiaPromptEnabled, field.TypeBool, value)
+		_node.PojiaPromptEnabled = value
+	}
+	if value, ok := _c.mutation.PojiaPrompt(); ok {
+		_spec.SetField(group.FieldPojiaPrompt, field.TypeString, value)
+		_node.PojiaPrompt = value
 	}
 	if nodes := _c.mutation.APIKeysIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -3054,6 +3109,30 @@ func (u *GroupUpsert) UpdateProfitSafetyBuffer() *GroupUpsert {
 // AddProfitSafetyBuffer adds v to the "profit_safety_buffer" field.
 func (u *GroupUpsert) AddProfitSafetyBuffer(v float64) *GroupUpsert {
 	u.Add(group.FieldProfitSafetyBuffer, v)
+	return u
+}
+
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (u *GroupUpsert) SetPojiaPromptEnabled(v bool) *GroupUpsert {
+	u.Set(group.FieldPojiaPromptEnabled, v)
+	return u
+}
+
+// UpdatePojiaPromptEnabled sets the "pojia_prompt_enabled" field to the value that was provided on create.
+func (u *GroupUpsert) UpdatePojiaPromptEnabled() *GroupUpsert {
+	u.SetExcluded(group.FieldPojiaPromptEnabled)
+	return u
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (u *GroupUpsert) SetPojiaPrompt(v string) *GroupUpsert {
+	u.Set(group.FieldPojiaPrompt, v)
+	return u
+}
+
+// UpdatePojiaPrompt sets the "pojia_prompt" field to the value that was provided on create.
+func (u *GroupUpsert) UpdatePojiaPrompt() *GroupUpsert {
+	u.SetExcluded(group.FieldPojiaPrompt)
 	return u
 }
 
@@ -4411,6 +4490,34 @@ func (u *GroupUpsertOne) AddProfitSafetyBuffer(v float64) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateProfitSafetyBuffer() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateProfitSafetyBuffer()
+	})
+}
+
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (u *GroupUpsertOne) SetPojiaPromptEnabled(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPojiaPromptEnabled(v)
+	})
+}
+
+// UpdatePojiaPromptEnabled sets the "pojia_prompt_enabled" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdatePojiaPromptEnabled() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePojiaPromptEnabled()
+	})
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (u *GroupUpsertOne) SetPojiaPrompt(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPojiaPrompt(v)
+	})
+}
+
+// UpdatePojiaPrompt sets the "pojia_prompt" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdatePojiaPrompt() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePojiaPrompt()
 	})
 }
 
@@ -5934,6 +6041,34 @@ func (u *GroupUpsertBulk) AddProfitSafetyBuffer(v float64) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateProfitSafetyBuffer() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateProfitSafetyBuffer()
+	})
+}
+
+// SetPojiaPromptEnabled sets the "pojia_prompt_enabled" field.
+func (u *GroupUpsertBulk) SetPojiaPromptEnabled(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPojiaPromptEnabled(v)
+	})
+}
+
+// UpdatePojiaPromptEnabled sets the "pojia_prompt_enabled" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdatePojiaPromptEnabled() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePojiaPromptEnabled()
+	})
+}
+
+// SetPojiaPrompt sets the "pojia_prompt" field.
+func (u *GroupUpsertBulk) SetPojiaPrompt(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetPojiaPrompt(v)
+	})
+}
+
+// UpdatePojiaPrompt sets the "pojia_prompt" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdatePojiaPrompt() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdatePojiaPrompt()
 	})
 }
 
