@@ -404,6 +404,10 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		googleError(c, status, message)
 		return
 	}
+	if service.IsPojiaActivationRequest(apiKey, body) {
+		writePojiaActivationGeminiResponse(c, modelName, stream)
+		return
+	}
 
 	// 3) select account (sticky session based on request body)
 	// 优先使用 Gemini CLI 的会话标识（privileged-user-id + tmp 目录哈希）
@@ -663,7 +667,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		// 分组内置提示词（内置提示词分组）：前置注入到 systemInstruction。
 		// 放在账号选定之后，才能按账号真实平台选对应的提示词包；
 		// Antigravity 与原生 Gemini 两条分支共用同一份注入结果。
-		if pojiaPrompt := service.GroupPojiaPromptForAccount(apiKey, account); pojiaPrompt != "" {
+		if pojiaPrompt := service.GroupPojiaPromptForRequest(apiKey, account, reqModel, body); pojiaPrompt != "" {
 			if injected, changed := service.PrependPojiaPromptToGeminiSystem(body, pojiaPrompt); changed {
 				body = injected
 			}

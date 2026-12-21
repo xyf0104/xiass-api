@@ -98,7 +98,6 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "This model is not supported on the Chat Completions endpoint")
 		return
 	}
-
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
 	setOpsRequestContext(c, reqModel, reqStream)
@@ -141,6 +140,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
 		h.handleStreamingAwareError(c, status, code, message, streamStarted)
+		return
+	}
+	if service.IsPojiaActivationRequest(apiKey, body) {
+		writePojiaActivationResponse(c, reqModel, reqStream, false)
 		return
 	}
 

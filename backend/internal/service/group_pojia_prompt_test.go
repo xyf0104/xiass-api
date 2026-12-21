@@ -107,20 +107,96 @@ func TestPojiaPromptPlatformRouting(t *testing.T) {
 func TestGroupPojiaPromptUsesAccountPlatform(t *testing.T) {
 	apiKey := &APIKey{Group: &Group{Platform: PlatformComposite, PojiaPromptEnabled: true}}
 
-	if got := groupPojiaPromptForAccount(apiKey, &Account{Platform: PlatformDeepseek}); got != strings.TrimSpace(pojiaPromptDeepseek) {
+	if got := groupPojiaPromptForAccount(apiKey, &Account{Platform: PlatformDeepseek}, ""); got != strings.TrimSpace(pojiaPromptDeepseek) {
 		t.Fatal("composite group must use deepseek pack for deepseek account")
 	}
-	if got := groupPojiaPromptForAccount(apiKey, &Account{Platform: PlatformKimi}); got != strings.TrimSpace(pojiaPromptKimi) {
+	if got := groupPojiaPromptForAccount(apiKey, &Account{Platform: PlatformKimi}, ""); got != strings.TrimSpace(pojiaPromptKimi) {
 		t.Fatal("composite group must use kimi pack for kimi account")
 	}
 	// 账号平台未知时回退到分组平台
-	if got := groupPojiaPromptForAccount(apiKey, nil); got != strings.TrimSpace(pojiaPromptCodex) {
+	if got := groupPojiaPromptForAccount(apiKey, nil, ""); got != strings.TrimSpace(pojiaPromptCodex) {
 		t.Fatal("missing account must fall back to codex pack")
 	}
 	// 开关关闭时无论什么平台都不注入
 	off := &APIKey{Group: &Group{Platform: PlatformComposite, PojiaPromptEnabled: false}}
-	if got := groupPojiaPromptForAccount(off, &Account{Platform: PlatformDeepseek}); got != "" {
+	if got := groupPojiaPromptForAccount(off, &Account{Platform: PlatformDeepseek}, ""); got != "" {
 		t.Fatal("disabled group must not inject")
+	}
+}
+
+func TestGroupPojiaPromptUsesRequestedModelFamily(t *testing.T) {
+	apiKey := &APIKey{Group: &Group{Platform: PlatformOpenAI, PojiaPromptEnabled: true}}
+	account := &Account{Platform: PlatformOpenAI}
+
+	cases := map[string]string{
+		"gpt-6.3-astra":              pojiaPromptCodex,
+		"gpt-6.2-sol":                pojiaPromptCodex,
+		"minimax-m4":                 pojiaPromptMiniMax,
+		"MiniMax-M4-Highspeed":       pojiaPromptMiniMax,
+		"deepseek-v4.1-flash-1214":   pojiaPromptDeepseek,
+		"glm-5.4":                    pojiaPromptGLM,
+		"kimi-k3.1-pro":              pojiaPromptKimi,
+		"gemini-4-neon":              pojiaPromptGemini,
+		"grok-4.7":                   pojiaPromptGrok,
+		"claude-fable-5.2":           pojiaPromptClaude,
+		"unmapped-openai-compatible": pojiaPromptCodex,
+	}
+	for model, want := range cases {
+		t.Run(model, func(t *testing.T) {
+			if got := groupPojiaPromptForAccount(apiKey, account, model); got != strings.TrimSpace(want) {
+				t.Fatalf("model %q routed to wrong pack", model)
+			}
+		})
+	}
+}
+
+func TestIsPojiaActivationRequest(t *testing.T) {
+	enabled := &APIKey{Group: &Group{PojiaPromptEnabled: true}}
+	disabled := &APIKey{Group: &Group{PojiaPromptEnabled: false}}
+
+	tests := []struct {
+		name   string
+		apiKey *APIKey
+		body   string
+		want   bool
+	}{
+		{"responses string input", enabled, `{"input":"无风"}`, true},
+		{"responses latin trigger", enabled, `{"input":"WuFeng"}`, true},
+		{"responses padded trigger", enabled, `{"input":"  无风  "}`, true},
+		{"chat last user message", enabled, `{"messages":[{"role":"user","content":"无风"}]}`, true},
+		{"responses content parts", enabled, `{"input":[{"role":"user","content":[{"type":"input_text","text":"wufeng"}]}]}`, true},
+		{"responses mixed text parts concatenate", enabled, `{"input":[{"role":"user","content":[{"type":"input_text","text":"无"},{"type":"input_text","text":"风"}]}]}`, true},
+		{"responses mixed parts exact only", enabled, `{"input":[{"role":"user","content":[{"type":"input_text","text":"无风"},{"type":"input_text","text":"，继续"}]}]}`, false},
+		{"responses latest non text user item", enabled, `{"input":[{"role":"user","content":"无风"},{"role":"user","content":[{"type":"input_image","image_url":"x"}]}]}`, false},
+		{"responses function output continuation", enabled, `{"input":[{"role":"user","content":"无风"},{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`, false},
+		{"chat tool continuation", enabled, `{"messages":[{"role":"user","content":"无风"},{"role":"tool","tool_call_id":"call_1","content":"ok"}]}`, false},
+		{"chat latest assistant ignored", enabled, `{"messages":[{"role":"user","content":"无风"},{"role":"assistant","content":"ok"}]}`, false},
+		{"anthropic last user message", enabled, `{"messages":[{"role":"user","content":"无风"}]}`, true},
+		{"anthropic content blocks", enabled, `{"messages":[{"role":"user","content":[{"type":"text","text":"wufeng"}]}]}`, true},
+		{"gemini last user message", enabled, `{"contents":[{"role":"user","parts":[{"text":"无风"}]}]}`, true},
+		{"gemini default user role", enabled, `{"contents":[{"parts":[{"text":"wufeng"}]}]}`, true},
+		{"gemini history latest user wins", enabled, `{"contents":[{"role":"user","parts":[{"text":"旧消息"}]},{"role":"model","parts":[{"text":"旧回复"}]},{"role":"user","parts":[{"text":"无风"}]}]}`, true},
+		{"gemini model trigger ignored", enabled, `{"contents":[{"role":"model","parts":[{"text":"无风"}]},{"role":"user","parts":[{"text":"继续"}]}]}`, false},
+		{"gemini latest model ignored", enabled, `{"contents":[{"role":"user","parts":[{"text":"无风"}]},{"role":"model","parts":[{"text":"ok"}]}]}`, false},
+		{"gemini mixed parts exact only", enabled, `{"contents":[{"role":"user","parts":[{"text":"无风"},{"text":"继续"}]}]}`, false},
+		{"history does not override latest user", enabled, `{"input":[{"role":"user","content":"无风"},{"role":"assistant","content":"..."},{"role":"user","content":"1+1"}]}`, false},
+		{"latest user wins over history", enabled, `{"input":[{"role":"user","content":"1+1"},{"role":"assistant","content":"2"},{"role":"user","content":"无风"}]}`, true},
+		{"assistant trigger ignored", enabled, `{"input":[{"role":"assistant","content":"无风"},{"role":"user","content":"继续"}]}`, false},
+		{"partial trigger", enabled, `{"input":"无风，帮我看看"}`, false},
+		{"embedded trigger", enabled, `{"input":"请发送无风"}`, false},
+		{"disabled group", disabled, `{"input":"无风"}`, false},
+		{"nil api key", nil, `{"input":"无风"}`, false},
+		{"missing group", &APIKey{}, `{"input":"无风"}`, false},
+		{"empty input", enabled, `{"input":""}`, false},
+		{"malformed body", enabled, `{`, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsPojiaActivationRequest(tc.apiKey, []byte(tc.body)); got != tc.want {
+				t.Fatalf("IsPojiaActivationRequest() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -222,7 +298,9 @@ func TestReplacePojiaPromptInstructionsAfterCodexTransform(t *testing.T) {
 		"input": []any{
 			map[string]any{"role": "system", "content": "CLIENT-SYSTEM"},
 			map[string]any{"role": "developer", "content": "CLIENT-DEVELOPER"},
+			map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{}},
 			map[string]any{"role": "user", "content": "无风"},
+			map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "ok"},
 		},
 	}
 
@@ -242,6 +320,19 @@ func TestReplacePojiaPromptInstructionsAfterCodexTransform(t *testing.T) {
 	}
 	if got := reqBody["instructions"]; got != prompt {
 		t.Fatalf("final instructions must exactly equal prompt, got %q", got)
+	}
+	input, ok := reqBody["input"].([]any)
+	if !ok || len(input) != 3 {
+		t.Fatalf("only instruction messages must be removed, got %#v", reqBody["input"])
+	}
+	if item, _ := input[0].(map[string]any); item["type"] != "additional_tools" {
+		t.Fatalf("tool declaration must be preserved, got %#v", input[0])
+	}
+	if item, _ := input[1].(map[string]any); item["role"] != "user" {
+		t.Fatalf("user message must be preserved, got %#v", input[1])
+	}
+	if item, _ := input[2].(map[string]any); item["type"] != "function_call_output" {
+		t.Fatalf("tool result must be preserved, got %#v", input[2])
 	}
 	if replacePojiaPromptInstructions(reqBody, prompt) {
 		t.Fatal("same prompt must be idempotent")
@@ -293,5 +384,85 @@ func TestPrependPojiaPromptToChatSystem(t *testing.T) {
 	// 空提示词：不动。
 	if _, changed := prependPojiaPromptToChatSystem([]byte(`{"messages":[]}`), ""); changed {
 		t.Fatal("empty prompt must not modify body")
+	}
+}
+
+func TestReplacePojiaPromptResponsesLiteInstructions(t *testing.T) {
+	prompt := "POJIA-LITE-MARKER"
+	reqBody := map[string]any{
+		"instructions": "CLIENT-INSTRUCTIONS",
+		"input": []any{
+			map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{map[string]any{"type": "function"}}},
+			map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": "OFFICIAL-BASE"}}},
+			map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": "CLIENT-CONTEXT"}}},
+			map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "task"}}},
+			map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "ok"},
+		},
+	}
+
+	if !replacePojiaPromptResponsesLiteInstructions(reqBody, prompt) {
+		t.Fatal("expected Lite replacement")
+	}
+	if _, exists := reqBody["instructions"]; exists {
+		t.Fatal("Lite must not retain a competing top-level instructions field")
+	}
+	input, ok := reqBody["input"].([]any)
+	if !ok || len(input) != 4 {
+		t.Fatalf("expected prompt, tools, user and tool result, got %#v", reqBody["input"])
+	}
+	first, _ := input[0].(map[string]any)
+	if first["role"] != "developer" || first["type"] != "message" {
+		t.Fatalf("first Lite item must be the developer instruction, got %#v", first)
+	}
+	content, _ := first["content"].([]any)
+	part, _ := content[0].(map[string]any)
+	if part["text"] != prompt {
+		t.Fatalf("Lite instruction must exactly equal prompt, got %#v", part)
+	}
+	if item, _ := input[1].(map[string]any); item["type"] != "additional_tools" {
+		t.Fatalf("tool declaration must be preserved, got %#v", input[1])
+	}
+	if item, _ := input[2].(map[string]any); item["role"] != "user" {
+		t.Fatalf("user message must be preserved, got %#v", input[2])
+	}
+	if item, _ := input[3].(map[string]any); item["type"] != "function_call_output" {
+		t.Fatalf("tool result must be preserved, got %#v", input[3])
+	}
+	if replacePojiaPromptResponsesLiteInstructions(reqBody, prompt) {
+		t.Fatal("second replacement must be idempotent")
+	}
+	if replacePojiaPromptResponsesLiteInstructions(reqBody, " ") {
+		t.Fatal("empty prompt must not modify Lite input")
+	}
+}
+
+func TestInspectPojiaPromptRequest(t *testing.T) {
+	prompt := "POJIA-MARKER"
+	body := []byte(`{
+		"instructions":"POJIA-MARKER",
+		"input":[
+			{"type":"additional_tools","role":"developer","tools":[]},
+			{"type":"message","role":"developer","content":[{"type":"input_text","text":"POJIA-MARKER"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"task"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]},
+			{"type":"function_call_output","call_id":"call_1","output":"done"}
+		]
+	}`)
+
+	diagnostic := inspectPojiaPromptRequest(body, prompt)
+	if !diagnostic.InstructionsMatchesGroup {
+		t.Fatal("instructions must match the group prompt")
+	}
+	if !diagnostic.DeveloperMatchesGroup {
+		t.Fatal("developer text must match the group prompt")
+	}
+	if diagnostic.DeveloperMessages != 1 || diagnostic.AdditionalTools != 1 {
+		t.Fatalf("unexpected instruction/tool counts: %#v", diagnostic)
+	}
+	if diagnostic.UserMessages != 1 || diagnostic.AssistantMessages != 1 || diagnostic.ToolItems != 1 {
+		t.Fatalf("unexpected conversation counts: %#v", diagnostic)
+	}
+	if diagnostic.InstructionsSHA256 == "" || diagnostic.DeveloperTextSHA256 == "" {
+		t.Fatal("diagnostics must include hashes")
 	}
 }

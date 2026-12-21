@@ -334,7 +334,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// 必须在这里单独处理，否则 chat/completions 客户端拿不到工作台效果。
 	// 覆盖发生在 codex transform 之后，替换掉 ensureCodexOAuthInstructionsField
 	// 补上的官方 base prompt——与上游项目用 model_instructions_file 覆盖一致。
-	if pojiaPrompt := groupPojiaPromptForAccount(getAPIKeyFromContext(c), account); pojiaPrompt != "" {
+	if pojiaPrompt := groupPojiaPromptForRequest(getAPIKeyFromContext(c), account, originalModel, responsesBody); pojiaPrompt != "" {
 		if next, ok := prependPojiaPromptToInstructions(responsesBody, pojiaPrompt); ok {
 			responsesBody = next
 		}

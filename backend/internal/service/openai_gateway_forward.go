@@ -390,12 +390,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// 因此这里必须先于默认 instructions 注入判定，且开启内置提示词时
 	// 不再补 defaultCodexSynthInstructions——那正是被覆盖掉的官方 prompt。
 	pojiaPrompt := ""
-	if !responsesLite && !compatMessagesBridge {
-		pojiaPrompt = groupPojiaPromptForAccount(apiKey, account)
-	}
-	if pojiaPrompt != "" {
+	pojiaPrompt = groupPojiaPromptForRequest(apiKey, account, reqModel, body)
+	if pojiaPrompt != "" && !responsesLite {
 		markPatchSet("instructions", pojiaPrompt)
-	} else if instructionsEmpty && account.Type == AccountTypeOAuth && !responsesLite && !compatMessagesBridge && !nativeCNResponses {
+	} else if pojiaPrompt == "" && instructionsEmpty && account.Type == AccountTypeOAuth && !responsesLite && !compatMessagesBridge && !nativeCNResponses {
 		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
 	}
 	if strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String()) == "minimal" {
@@ -503,12 +501,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": codexResult.Error.Error(), "param": "tools"}})
 			return nil, codexResult.Error
 		}
-		// system/developer 兼容转换可能重排 instructions。内置提示词分组必须在
-		// 全部转换结束后做最终覆盖，保证上游收到的 instructions 与原项目
-		// model_instructions_file 的替换语义一致。
-		if replacePojiaPromptInstructions(decoded, pojiaPrompt) {
-			markDecodedModified()
-		}
 		setCodexToolNameReverse(c, codexResult.ToolNameReverse)
 		if codexResult.Modified {
 			markDecodedModified()
@@ -554,6 +546,27 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			promptCacheKey = currentPromptCacheKey
 		} else if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey
+		}
+	}
+
+	// Prompt replacement is a group-level contract and must not depend on the
+	// credential type. OAuth requests need it after the Codex transform, while
+	// upstream API-key accounts carry the same Lite developer instructions
+	// directly in input. Apply one final replacement after every account-type
+	// transform so both upstream kinds receive the same single instruction layer.
+	if pojiaPrompt != "" {
+		decoded, decodeErr := ensureReqBody()
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		changed := false
+		if responsesLite {
+			changed = replacePojiaPromptResponsesLiteInstructions(decoded, pojiaPrompt)
+		} else {
+			changed = replacePojiaPromptInstructions(decoded, pojiaPrompt)
+		}
+		if changed {
+			markDecodedModified()
 		}
 	}
 
@@ -1001,6 +1014,28 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				headerGuard.close()
 			}
 			return nil, err
+		}
+		if pojiaPrompt != "" {
+			diagnostic := inspectPojiaPromptRequest(body, pojiaPrompt)
+			logger.LegacyPrintf(
+				"service.openai_gateway",
+				"[OpenAI][PojiaPrompt] outbound account_id=%d model=%s lite=%v instructions_len=%d instructions_sha256=%s instructions_match=%v developer_messages=%d developer_len=%d developer_sha256=%s developer_match=%v additional_tools=%d user_messages=%d assistant_messages=%d tool_items=%d body_bytes=%d",
+				account.ID,
+				upstreamModel,
+				responsesLite,
+				diagnostic.InstructionsLength,
+				diagnostic.InstructionsSHA256,
+				diagnostic.InstructionsMatchesGroup,
+				diagnostic.DeveloperMessages,
+				diagnostic.DeveloperTextLength,
+				diagnostic.DeveloperTextSHA256,
+				diagnostic.DeveloperMatchesGroup,
+				diagnostic.AdditionalTools,
+				diagnostic.UserMessages,
+				diagnostic.AssistantMessages,
+				diagnostic.ToolItems,
+				len(body),
+			)
 		}
 
 		// Get proxy URL

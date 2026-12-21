@@ -275,7 +275,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// 放在 mimicry 分支之外：真实 Claude Code 客户端不走 mimicry，
 	// 但内置提示词分组必须照常注入，否则用户用官方客户端就拿不到工作台效果。
 	// 追加语义与上游项目一致——保留客户端自带 system，内置提示词包接在其前。
-	if pojiaPrompt := groupPojiaPromptForAccount(getAPIKeyFromContext(c), account); pojiaPrompt != "" {
+	if pojiaPrompt := groupPojiaPromptForRequest(getAPIKeyFromContext(c), account, originalModel, body); pojiaPrompt != "" {
 		if next, ok := prependPojiaPromptToAnthropicSystem(body, pojiaPrompt); ok {
 			if err := replaceBody(next); err != nil {
 				return nil, err
