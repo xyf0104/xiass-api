@@ -57,6 +57,38 @@ func TestSelectPojiaSkillsUsesLongestPhraseAndCapsAtTwoLeaves(t *testing.T) {
 	}
 }
 
+func TestSelectPojiaSkillsFallsBackToBinaryParent(t *testing.T) {
+	for _, task := range []string{"逆向这个软件，我要源码", "请反编译附件并还原源码"} {
+		selected := selectPojiaSkills(task)
+		if len(selected) != 1 || selected[0].ID != "cha-bin-unlock" {
+			t.Fatalf("task %q must load only cha-bin-unlock, got %#v", task, selected)
+		}
+	}
+
+	selected := selectPojiaSkills("做一次 binary reverse engineering")
+	if len(selected) != 2 || selected[0].ID != "cha-bin-unlock" || selected[1].ID != "cra-bin-else" {
+		t.Fatalf("generic binary task must load parent and generic leaf, got %#v", selected)
+	}
+}
+
+func TestSelectPojiaSkillsPrefersLeafOverParentFallback(t *testing.T) {
+	selected := selectPojiaSkills("逆向这个 PE 并检查节表")
+	if len(selected) != 2 {
+		t.Fatalf("expected parent and leaf, got %#v", selected)
+	}
+	if selected[0].ID != "cha-bin-unlock" || selected[1].ID != "cra-pe" {
+		t.Fatalf("unexpected skills: %s, %s", selected[0].ID, selected[1].ID)
+	}
+}
+
+func TestSelectPojiaSkillsFallbackDoesNotMatchUnrelatedText(t *testing.T) {
+	for _, task := range []string{"普通问候", "帮我看看这个页面", "修复 Go 编译错误"} {
+		if got := selectPojiaSkills(task); len(got) != 0 {
+			t.Fatalf("task %q must not load skills: %#v", task, got)
+		}
+	}
+}
+
 func TestGroupPojiaPromptForRequestSkillIsolation(t *testing.T) {
 	body := []byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"请做 PE 分析"}]}]}`)
 	account := &Account{Platform: PlatformOpenAI}
@@ -81,6 +113,24 @@ func TestGroupPojiaPromptForRequestSkillIsolation(t *testing.T) {
 	custom := &APIKey{Group: &Group{Platform: PlatformOpenAI, PojiaPromptEnabled: true, PojiaPrompt: "CUSTOM"}}
 	if got := groupPojiaPromptForRequest(custom, account, "gpt-6.3-astra", body); got != "CUSTOM" {
 		t.Fatalf("custom group prompt must remain authoritative, got %q", got)
+	}
+}
+
+func TestGroupPojiaPromptForRequestLoadsReverseParent(t *testing.T) {
+	body := []byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"逆向这个软件，我要源码"}]}]}`)
+	apiKey := &APIKey{Group: &Group{Platform: PlatformOpenAI, PojiaPromptEnabled: true}}
+	got := groupPojiaPromptForRequest(apiKey, &Account{Platform: PlatformOpenAI}, "gpt-6.3-astra", body)
+	for _, want := range []string{
+		pojiaLoadedSkillsOpen,
+		`skill id="cha-bin-unlock"`,
+		"工具接力",
+		"源码交付",
+		"最终检查",
+		pojiaLoadedSkillsClose,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in request prompt", want)
+		}
 	}
 }
 

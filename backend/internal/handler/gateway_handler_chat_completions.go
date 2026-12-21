@@ -145,11 +145,6 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		h.chatCompletionsErrorResponse(c, status, code, message)
 		return
 	}
-	if service.IsPojiaActivationRequest(apiKey, body) {
-		writePojiaActivationResponse(c, reqModel, reqStream, false)
-		return
-	}
-
 	// Parse request for session hash
 	bodyRef := service.NewRequestBodyRef(body)
 	parsedReq, _ := service.ParseGatewayRequest(bodyRef, "chat_completions")

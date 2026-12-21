@@ -604,10 +604,6 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	if h.rejectIfCyberSessionBlocked(c, apiKey, sessionHashBody, reqModel, cyberBlockFormatResponses) {
 		return
 	}
-	if !isOpenAIRemoteCompactPath(c) && service.IsPojiaActivationRequest(apiKey, body) {
-		writePojiaActivationResponse(c, reqModel, reqStream, true)
-		return
-	}
 	requireCompact := isOpenAIRemoteCompactPath(c)
 
 	maxAccountSwitches := h.maxAccountSwitches
@@ -1249,11 +1245,6 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	if h.rejectIfCyberSessionBlocked(c, apiKey, body, reqModel, cyberBlockFormatAnthropic) {
 		return
 	}
-	if service.IsPojiaActivationRequest(apiKey, body) {
-		writePojiaActivationAnthropicResponse(c, reqModel, reqStream)
-		return
-	}
-
 	maxAccountSwitches := h.maxAccountSwitches
 	switchCount := 0
 	profitVetoCount := 0
@@ -2227,16 +2218,6 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "billing check failed")
 		return
 	}
-	if service.IsPojiaActivationRequest(apiKey, firstMessage) {
-		if err := writePojiaActivationWebSocket(ctx, wsConn, reqModel); err != nil {
-			reqLog.Warn("openai.websocket_activation_write_failed", zap.Error(err))
-			closeOpenAIClientWS(wsConn, coderws.StatusInternalError, "failed to write activation response")
-			return
-		}
-		closeOpenAIClientWS(wsConn, coderws.StatusNormalClosure, "activation response completed")
-		return
-	}
-
 	sessionHash := h.gatewayService.GenerateSessionHashWithFallback(
 		c,
 		firstMessage,

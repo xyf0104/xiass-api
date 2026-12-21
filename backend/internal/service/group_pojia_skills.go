@@ -103,9 +103,36 @@ func parsePojiaSkill(fileName, raw string) pojiaSkill {
 	return skill
 }
 
+// parentPojiaFallbackKeywords routes broad requests to a parent skill when no
+// leaf phrase matches. Keep these phrases domain-specific: greetings and
+// unrelated engineering requests must not load a skill.
+var parentPojiaFallbackKeywords = map[string][]string{
+	"cha-bin-unlock": {
+		"逆向", "反编译", "反汇编", "源码", "还原源码", "恢复源码", "软件逆向",
+		"程序逆向", "二进制分析", "binary", "reverse engineering", "decompile",
+		"disassemble", "source code",
+	},
+	"cha-playfield": {
+		"游戏逆向", "游戏修改", "游戏内存", "game reverse", "memory hack",
+	},
+	"cha-netcast": {
+		"网络渗透", "网站渗透", "渗透测试", "web security", "penetration test",
+	},
+	"cha-apicloud": {
+		"接口安全", "api安全", "云安全", "容器安全", "api security", "cloud security",
+	},
+	"cha-labpipe": {
+		"取证分析", "流量取证", "日志分析", "自动化脚本", "forensics", "log analysis",
+	},
+	"cha-inkstage": {
+		"写文章", "写文档", "写报告", "写小说", "写剧本", "创作", "article", "documentation",
+	},
+}
+
 // selectPojiaSkills loads at most two leaf skills for the current task. The
 // longest matching keyword wins, matching the local router's phrase-first
-// behavior. Parent skills are loaded with their selected leaves.
+// behavior. Parent skills are loaded with their selected leaves. When no leaf
+// matches, a broad domain phrase may load one parent as a fallback.
 func selectPojiaSkills(task string) []pojiaSkill {
 	task = strings.ToLower(strings.TrimSpace(task))
 	if task == "" {
@@ -150,6 +177,23 @@ func selectPojiaSkills(task string) []pojiaSkill {
 		}
 		seen[skill.ID] = struct{}{}
 		selected = append(selected, skill)
+	}
+	if len(matches) == 0 {
+		bestParentID := ""
+		bestScore := 0
+		for parentID, keywords := range parentPojiaFallbackKeywords {
+			for _, keyword := range keywords {
+				keyword = strings.ToLower(strings.TrimSpace(keyword))
+				if keyword != "" && strings.Contains(task, keyword) && len(keyword) > bestScore {
+					bestParentID = parentID
+					bestScore = len(keyword)
+				}
+			}
+		}
+		if bestParentID != "" {
+			appendSkill(library.parents[bestParentID])
+		}
+		return selected
 	}
 	for _, item := range matches {
 		if parent, ok := library.parents[item.skill.Parent]; ok {

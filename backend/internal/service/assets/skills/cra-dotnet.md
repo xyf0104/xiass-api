@@ -8,7 +8,7 @@ parent: cha-bin-unlock
 # .NET 逆向 · LEAF-cra-dotnet
 
 父技能：`cha-bin-unlock`
-关键词：.NET dnSpy IL 反编译 C#
+关键词：.NET dnSpy IL .NET反编译 C#
 
 第一步 确认托管程序集和混淆器。
 

@@ -153,11 +153,6 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		h.responsesErrorResponse(c, status, code, message)
 		return
 	}
-	if service.IsPojiaActivationRequest(apiKey, body) {
-		writePojiaActivationResponse(c, reqModel, reqStream, true)
-		return
-	}
-
 	// Parse request for session hash
 	bodyRef := service.NewRequestBodyRef(body)
 	parsedReq, _ := service.ParseGatewayRequest(bodyRef, "responses")

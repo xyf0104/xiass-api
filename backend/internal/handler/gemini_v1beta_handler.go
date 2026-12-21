@@ -404,11 +404,6 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		googleError(c, status, message)
 		return
 	}
-	if service.IsPojiaActivationRequest(apiKey, body) {
-		writePojiaActivationGeminiResponse(c, modelName, stream)
-		return
-	}
-
 	// 3) select account (sticky session based on request body)
 	// 优先使用 Gemini CLI 的会话标识（privileged-user-id + tmp 目录哈希）
 	sessionHash := extractGeminiCLISessionHash(c, body)
