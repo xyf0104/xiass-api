@@ -98,7 +98,11 @@ func assertPojiaActivationResponsesLifecycle(t *testing.T, body string) {
 		if payload["type"] != wantEvents[index] {
 			t.Fatalf("event %d type = %v, want %s", index, payload["type"], wantEvents[index])
 		}
-		if got := int(payload["sequence_number"].(float64)); got != index {
+		sequence, ok := payload["sequence_number"].(float64)
+		if !ok {
+			t.Fatalf("event %d sequence_number = %#v", index, payload["sequence_number"])
+		}
+		if got := int(sequence); got != index {
 			t.Fatalf("event %d sequence = %d", index, got)
 		}
 		if value, ok := payload["item_id"].(string); ok {
@@ -179,7 +183,10 @@ func TestWritePojiaActivationGeminiResponse(t *testing.T) {
 		if !ok || len(candidates) != 1 {
 			t.Fatalf("stream=%v candidates = %#v", stream, payload["candidates"])
 		}
-		candidate := candidates[0].(map[string]any)
+		candidate, ok := candidates[0].(map[string]any)
+		if !ok {
+			t.Fatalf("stream=%v candidate = %#v", stream, candidates[0])
+		}
 		if candidate["finishReason"] != "STOP" {
 			t.Fatalf("stream=%v finishReason = %v", stream, candidate["finishReason"])
 		}
@@ -194,7 +201,7 @@ func TestPojiaActivationResponsesFramesMatchSSELifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal %s: %v", frame.event, err)
 		}
-		builder.WriteString("event: " + frame.event + "\ndata: " + string(payload) + "\n\n")
+		_, _ = builder.WriteString("event: " + frame.event + "\ndata: " + string(payload) + "\n\n")
 	}
 	assertPojiaActivationResponsesLifecycle(t, builder.String())
 }

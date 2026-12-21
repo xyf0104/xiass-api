@@ -166,18 +166,18 @@ func appendPojiaSkills(prompt, task string) string {
 		return prompt
 	}
 	var builder strings.Builder
-	builder.WriteString(strings.TrimSpace(prompt))
-	builder.WriteString("\n\n")
-	builder.WriteString(pojiaLoadedSkillsOpen)
-	builder.WriteString("\n以下技能由分组技能库按当前工单加载；其步骤与常驻指令共同生效。\n")
+	_, _ = builder.WriteString(strings.TrimSpace(prompt))
+	_, _ = builder.WriteString("\n\n")
+	_, _ = builder.WriteString(pojiaLoadedSkillsOpen)
+	_, _ = builder.WriteString("\n以下技能由分组技能库按当前工单加载；其步骤与常驻指令共同生效。\n")
 	for _, skill := range selected {
-		builder.WriteString("\n<skill id=\"")
-		builder.WriteString(skill.ID)
-		builder.WriteString("\">\n")
-		builder.WriteString(skill.Body)
-		builder.WriteString("\n</skill>\n")
+		_, _ = builder.WriteString("\n<skill id=\"")
+		_, _ = builder.WriteString(skill.ID)
+		_, _ = builder.WriteString("\">\n")
+		_, _ = builder.WriteString(skill.Body)
+		_, _ = builder.WriteString("\n</skill>\n")
 	}
-	builder.WriteString(pojiaLoadedSkillsClose)
+	_, _ = builder.WriteString(pojiaLoadedSkillsClose)
 	return builder.String()
 }
 
@@ -200,7 +200,7 @@ func latestPojiaTaskText(body []byte) string {
 				}
 				var builder strings.Builder
 				for _, part := range item.Get("parts").Array() {
-					builder.WriteString(part.Get("text").String())
+					_, _ = builder.WriteString(part.Get("text").String())
 				}
 				if text := strings.TrimSpace(builder.String()); text != "" {
 					return text

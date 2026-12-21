@@ -44,7 +44,7 @@ func pojiaPromptMessageText(message map[string]any) string {
 				continue
 			}
 			if text, ok := part["text"].(string); ok {
-				builder.WriteString(text)
+				_, _ = builder.WriteString(text)
 			}
 		}
 		return builder.String()
@@ -73,7 +73,11 @@ func inspectPojiaPromptRequest(body []byte, prompt string) pojiaPromptRequestDia
 			diagnostic.AdditionalTools++
 		case role == "system" || role == "developer":
 			diagnostic.DeveloperMessages++
-			developerText.WriteString(pojiaPromptMessageText(item.Value().(map[string]any)))
+			message, ok := item.Value().(map[string]any)
+			if !ok {
+				continue
+			}
+			_, _ = developerText.WriteString(pojiaPromptMessageText(message))
 		case role == "user":
 			diagnostic.UserMessages++
 		case role == "assistant":
@@ -289,7 +293,7 @@ func lastPojiaGeminiUserText(items []gjson.Result) string {
 	}
 	var builder strings.Builder
 	for _, part := range item.Get("parts").Array() {
-		builder.WriteString(part.Get("text").String())
+		_, _ = builder.WriteString(part.Get("text").String())
 	}
 	return builder.String()
 }
@@ -318,7 +322,7 @@ func pojiaContentText(content gjson.Result) string {
 	for _, part := range content.Array() {
 		switch part.Get("type").String() {
 		case "input_text", "output_text", "text":
-			builder.WriteString(part.Get("text").String())
+			_, _ = builder.WriteString(part.Get("text").String())
 		}
 	}
 	return builder.String()
