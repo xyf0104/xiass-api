@@ -69,6 +69,49 @@ func TestModelsForAPIKeyGroupOpenAIOAuthMatchesFirstFrameCatalog(t *testing.T) {
 	}
 }
 
+func TestModelIDsFromAvailableAccountsMergesUnmappedOAuthCatalog(t *testing.T) {
+	accounts := []Account{
+		{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{
+				"gpt-6-sol":   "gpt-6-sol",
+				"gpt-6.1-sol": "gpt-6.1-sol",
+			}},
+		},
+		{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+			Status: StatusActive, Schedulable: true,
+		},
+	}
+
+	models := modelIDsFromAvailableAccounts(accounts, PlatformOpenAI)
+	require.Contains(t, models, "gpt-6-sol")
+	require.Contains(t, models, "gpt-6.1-sol")
+	for _, modelID := range openai.DefaultModelIDs() {
+		require.Contains(t, models, modelID)
+	}
+}
+
+func TestModelIDsFromAvailableAccountsKeepsMappedAPIKeyCatalogNarrow(t *testing.T) {
+	accounts := []Account{
+		{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{
+				"custom-chat": "upstream-custom-chat",
+			}},
+		},
+		{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true,
+		},
+	}
+
+	models := modelIDsFromAvailableAccounts(accounts, PlatformOpenAI)
+	require.Equal(t, []string{"custom-chat"}, models)
+}
+
 func TestModelsForAPIKeyGroupPassthroughUsesSyncedModelIDs(t *testing.T) {
 	modelIDs := []string{"codex-auto-review", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
 	for _, tc := range []struct {

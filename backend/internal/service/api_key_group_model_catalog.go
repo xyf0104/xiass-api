@@ -228,6 +228,7 @@ func modelIDsFromAvailableAccounts(accounts []Account, platform string) []string
 	modelSet := make(map[string]struct{})
 	hasAnyMapping := false
 	hasOpenAIPassthrough := false
+	hasUnmappedOpenAIOAuth := false
 
 	for i := range accounts {
 		account := &accounts[i]
@@ -250,6 +251,9 @@ func modelIDsFromAvailableAccounts(accounts []Account, platform string) []string
 
 		mapping := account.GetModelMapping()
 		if len(mapping) == 0 {
+			if platform == PlatformOpenAI && account.IsOpenAIOAuth() {
+				hasUnmappedOpenAIOAuth = true
+			}
 			continue
 		}
 		hasAnyMapping = true
@@ -275,6 +279,15 @@ func modelIDsFromAvailableAccounts(accounts []Account, platform string) []string
 		return nil
 	}
 	if hasOpenAIPassthrough {
+		for _, modelID := range openai.DefaultModelIDs() {
+			modelSet[modelID] = struct{}{}
+		}
+	}
+	// An unmapped OAuth account is governed by the built-in catalog. When it
+	// shares a group with explicitly mapped accounts, taking only the mapped
+	// union hides models the OAuth account can still serve and makes
+	// multi-group routing reject them before scheduling runs.
+	if hasUnmappedOpenAIOAuth {
 		for _, modelID := range openai.DefaultModelIDs() {
 			modelSet[modelID] = struct{}{}
 		}
