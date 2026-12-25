@@ -428,6 +428,16 @@ describe('admin GroupsView column settings', () => {
     expect(getCapacitySummary).toHaveBeenCalledTimes(1)
   })
 
+  it('starts both summaries before the list resolves and defers editor-only lookups', async () => {
+    listGroups.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountView()
+    expect(getUsageSummary).toHaveBeenCalledTimes(1)
+    expect(getCapacitySummary).toHaveBeenCalledTimes(1)
+    expect(getLiveCapability).not.toHaveBeenCalled()
+    expect(getModelAllowlistCandidates).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('refreshes visible capacity while the page remains open', async () => {
     vi.useFakeTimers()
     const wrapper = await mountView()

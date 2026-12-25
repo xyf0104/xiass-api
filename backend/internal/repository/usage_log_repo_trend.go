@@ -720,13 +720,18 @@ func (r *usageLogRepository) GetUserBreakdownStats(ctx context.Context, startTim
 	return results, nil
 }
 
-// GetAllGroupUsageSummary returns today's and cumulative actual_cost for every group.
-// The daily window is [todayStart, tomorrowStart) in absolute time.
-// TODO(perf): This query scans ALL usage_logs rows for total_cost aggregation.
-// When usage_logs exceeds ~1M rows, consider adding a short-lived cache (30s)
-// or a materialized view / pre-aggregation table for cumulative costs.
+type groupUsageHistory struct {
+	start, end, expires time.Time
+	outsideDay          map[int64]float64
+}
+
+// GetAllGroupUsageSummary keeps one immutable snapshot for the admin display only.
+// Polls always read today's costs and current group membership from PostgreSQL.
 func (r *usageLogRepository) GetAllGroupUsageSummary(ctx context.Context, todayStart, tomorrowStart time.Time) ([]usagestats.GroupUsageSummary, error) {
-	query := `
+	now := time.Now()
+	history := r.groupHistory.Load()
+	warm := history != nil && now.Before(history.expires) && history.start.Equal(todayStart) && history.end.Equal(tomorrowStart)
+	const full = `
 		SELECT
 			g.id AS group_id,
 			COALESCE(SUM(ul.actual_cost), 0) AS total_cost,
@@ -738,7 +743,17 @@ func (r *usageLogRepository) GetAllGroupUsageSummary(ctx context.Context, todayS
 		LEFT JOIN usage_logs ul ON ul.group_id = g.id
 		GROUP BY g.id
 	`
-
+	const day = `
+		SELECT g.id, 0, COALESCE(SUM(ul.actual_cost), 0)
+		FROM groups g
+		LEFT JOIN usage_logs ul ON ul.group_id = g.id
+			AND ul.created_at >= $1 AND ul.created_at < $2
+		GROUP BY g.id
+	`
+	query := full
+	if warm {
+		query = day
+	}
 	rows, err := r.sql.QueryContext(ctx, query, todayStart, tomorrowStart)
 	if err != nil {
 		return nil, err
@@ -750,10 +765,22 @@ func (r *usageLogRepository) GetAllGroupUsageSummary(ctx context.Context, todayS
 		if err := rows.Scan(&row.GroupID, &row.TotalCost, &row.TodayCost); err != nil {
 			return nil, err
 		}
+		if warm {
+			row.TotalCost = history.outsideDay[row.GroupID] + row.TodayCost
+		}
 		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if !warm && r.db != nil && !now.Before(todayStart) && now.Before(tomorrowStart) {
+		prior := make(map[int64]float64, len(results))
+		for _, row := range results {
+			prior[row.GroupID] = row.TotalCost - row.TodayCost
+		}
+		r.groupHistory.CompareAndSwap(history, &groupUsageHistory{
+			start: todayStart, end: tomorrowStart, expires: now.Add(time.Minute), outsideDay: prior,
+		})
 	}
 	return results, nil
 }

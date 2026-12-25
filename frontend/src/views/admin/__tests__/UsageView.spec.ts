@@ -319,7 +319,7 @@ describe('admin UsageView distribution metric toggles', () => {
         EndpointDistributionChart: true, UserTokenRanking: true,
       } },
     })
-    vi.advanceTimersByTime(120)
+    expect(getSnapshotV2).toHaveBeenCalledTimes(1)
     await flushPromises()
     expect((wrapper.vm as any).requestedModelStats).toEqual([{ model: 'A', total_tokens: 10 }])
 

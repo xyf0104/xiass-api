@@ -621,6 +621,68 @@ describe('OpenAIReauthorizationView', () => {
     wrapper.unmount()
   })
 
+  it('replaces a stale operator error and cooldown with the newer account result on the next status poll', async () => {
+    const oldTask = {
+      ...task(37, 'failed', 'password', 'page_interaction_failed'),
+      created_at: '2026-12-01T10:00:00Z', finished_at: '2026-12-01T10:00:23Z',
+    }
+    const previous = reauthorizationStatus(37, {
+      has_history: true, attempt_count: 2, success_count: 1, current_authorization_number: 2,
+      risk_level: 'cooldown', cooldown_remaining_seconds: 300, last_result: 'failed',
+      last_reason: oldTask.reason, last_attempt_at: oldTask.created_at, last_result_at: oldTask.finished_at,
+    })
+    openAIReauthorizationAPI.list.mockResolvedValue({ items: [oldTask], max_concurrency: 3, max_restarts: 2 })
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [previous] })
+    const wrapper = await mountView()
+    const row = wrapper.get('[data-testid="reauthorization-account-37"]')
+    expect(row.text()).toContain('页面控件')
+    expect(row.text()).toContain('冷静期剩余')
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [{
+      ...previous, last_initiator: 'manual', risk_level: 'blocked', last_reason: 'account_deleted_or_disabled',
+      last_attempt_at: '2026-12-01T10:00:32Z', last_result_at: '2026-12-01T10:00:43Z',
+    }] })
+    await vi.advanceTimersByTimeAsync(11000)
+    expect(row.get('[role="alert"]').text()).toContain('账号已删除或停用')
+    expect(row.text()).toContain('11 秒')
+    expect(row.text()).not.toMatch(/冷静期剩余|页面控件|填写保存的登录密码|23 秒|等待授权|尚未启动/)
+    expect(row.find('[data-testid="start-reauthorization-37"]').exists()).toBe(false)
+    expect(row.find('[data-testid="recover-reauthorization-account-37"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="authorization-history-workspace-tab"]').trigger('click')
+    expect(wrapper.get('[data-testid="authorization-history-account-37"] .oauth-history-result').text()).toBe('账号已删除或停用')
+    expect(openAIReauthorizationAPI.start).not.toHaveBeenCalled()
+    expect(openAIReauthorizationAPI.restart).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('shows a manual terminal result even when the task has expired and risk is still cooldown', async () => {
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [reauthorizationStatus(37, {
+      has_history: true, risk_level: 'cooldown', cooldown_remaining_seconds: 600, last_initiator: 'manual',
+      last_result: 'failed', last_reason: 'account_deleted_or_disabled',
+    })] })
+    const wrapper = await mountView()
+    const row = wrapper.get('[data-testid="reauthorization-account-37"]')
+    expect(row.get('[role="alert"]').text()).toContain('账号已删除或停用')
+    expect(row.text()).not.toMatch(/冷静期剩余|继续授权|恢复状态|等待授权/)
+    wrapper.unmount()
+  })
+
+  it('ignores a retained restriction from before a newer successful authorization', async () => {
+    openAIReauthorizationAPI.accounts.mockResolvedValue({ items: [reauthorizationStatus(37, {
+      has_history: true, current_authorization_number: 2, success_count: 1, last_result: 'success',
+      last_attempt_at: '2026-12-01T10:10:00Z', last_result_at: '2026-12-01T10:10:12Z',
+      risk_level: 'cooldown', cooldown_remaining_seconds: 600,
+    })] })
+    openAIReauthorizationAPI.list.mockResolvedValue({ items: [{
+      ...task(37, 'blocked', 'totp', 'account_deleted_or_disabled'),
+      created_at: '2026-12-01T10:00:00Z', finished_at: '2026-12-01T10:00:17Z',
+    }] })
+    const wrapper = await mountView()
+    const row = wrapper.get('[data-testid="reauthorization-account-37"]')
+    expect(row.text()).not.toContain('账号已删除或停用')
+    expect(row.text()).toContain('冷静期剩余')
+    wrapper.unmount()
+  })
+
   it('shows legacy restricted results as an unknown retryable error', async () => {
     mocks.route.query = { account_ids: '11' }
     openAIReauthorizationAPI.accounts.mockResolvedValue({

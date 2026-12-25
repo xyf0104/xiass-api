@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -157,6 +158,7 @@ type usageLogRepository struct {
 	sql               sqlExecutor
 	db                *sql.DB
 	proxyLatencyCache service.ProxyLatencyCache
+	groupHistory      atomic.Pointer[groupUsageHistory]
 
 	createBatchOnce     sync.Once
 	createBatchCh       chan usageLogCreateRequest

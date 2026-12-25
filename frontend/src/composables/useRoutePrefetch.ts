@@ -21,11 +21,12 @@ type ComponentImportFn = () => Promise<unknown>
  */
 const PREFETCH_ADJACENCY: Record<string, string[]> = {
   // Admin routes - 预加载最常访问的相邻页面
-  '/admin/dashboard': ['/admin/accounts', '/admin/users'],
-  '/admin/accounts': ['/admin/dashboard', '/admin/users', '/token-converter'],
+  '/admin/dashboard': ['/admin/accounts', '/admin/groups', '/admin/usage', '/admin/users'],
+  '/admin/accounts': ['/admin/groups', '/admin/usage', '/admin/dashboard', '/admin/users', '/token-converter'],
+  '/admin/usage': ['/admin/accounts', '/admin/groups'],
   '/token-converter': ['/admin/accounts'],
   '/admin/users': ['/admin/groups', '/admin/dashboard'],
-  '/admin/groups': ['/admin/subscriptions', '/admin/users'],
+  '/admin/groups': ['/admin/accounts', '/admin/usage', '/admin/subscriptions', '/admin/users'],
   '/admin/subscriptions': ['/admin/groups', '/admin/redeem'],
   // User routes
   '/dashboard': ['/keys', '/usage'],
@@ -130,6 +131,11 @@ export function useRoutePrefetch(router?: Router) {
    */
   const triggerPrefetch = (route: RouteLocationNormalized): void => {
     cancelPendingPrefetch()
+
+    const connection = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string }
+    }).connection
+    if (connection?.saveData || connection?.effectiveType?.endsWith('2g')) return
 
     const prefetchPaths = getPrefetchPaths(route)
     if (prefetchPaths.length === 0) return

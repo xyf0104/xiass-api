@@ -6863,6 +6863,9 @@ const loadGroups = async () => {
   abortController = currentController;
   const { signal } = currentController;
   loading.value = true;
+  // Both summaries cover every group and don't depend on the list response.
+  void loadUsageSummary();
+  void loadCapacitySummary();
   try {
     const response = await adminAPI.groups.list(
       pagination.page,
@@ -6886,14 +6889,6 @@ const loadGroups = async () => {
     groups.value = response.items;
     pagination.total = response.total;
     pagination.pages = response.pages;
-    if (hasVisibleUsageSummaryConsumer.value) {
-      loadUsageSummary();
-    } else {
-      usageLoading.value = false;
-    }
-    if (hasVisibleCapacityColumn.value) {
-      loadCapacitySummary();
-    }
   } catch (error: any) {
     if (
       signal.aborted ||
@@ -6949,7 +6944,7 @@ const loadUsageSummary = (): Promise<void> => {
   }
 
   groupUsageRefreshPromise = (async () => {
-    usageLoading.value = true;
+    usageLoading.value = usageMap.value.size === 0;
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const data = await adminAPI.groups.getUsageSummary(tz);
@@ -8248,10 +8243,6 @@ const saveSortOrder = async () => {
 
 onMounted(() => {
   void loadGroups().then(openRequestedAccountAllowlist);
-  if (!authStore.isSimpleMode) {
-    void loadLiveCapability();
-    loadModelAllowlistCandidates("create", 0, createForm.platform);
-  }
   if (!authStore.isSimpleMode) {
     startCapacityRefresh();
     startGroupUsageRefresh();

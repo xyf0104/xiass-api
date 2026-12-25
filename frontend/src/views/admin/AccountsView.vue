@@ -804,6 +804,7 @@ const showCreate = ref(false)
 const usageReauthAccountIDs = ref(new Set<number>())
 const announcedReauthAccountIDs = new Set<number>()
 const accountActionsReady = ref(false)
+let disposed = false
 const showEdit = ref(false)
 const showSync = ref(false)
 const showImportData = ref(false)
@@ -1308,8 +1309,8 @@ const load = async () => {
   resetAutoRefreshCache()
   pendingTodayStatsRefresh.value = false
   await baseLoad()
-  await refreshTodayStatsBatch()
-  await refreshRealtimeConcurrency()
+  if (disposed) return
+  await Promise.all([refreshTodayStatsBatch(), refreshRealtimeConcurrency()])
 }
 
 const reload = async () => {
@@ -1526,7 +1527,6 @@ const refreshRealtimeConcurrency = async () => {
 
 const startRealtimeConcurrencyPolling = () => {
   if (realtimeConcurrencyTimer) return
-  void refreshRealtimeConcurrency()
   realtimeConcurrencyTimer = setInterval(() => {
     void refreshRealtimeConcurrency()
   }, REALTIME_CONCURRENCY_POLL_INTERVAL_MS)
@@ -2796,6 +2796,8 @@ onMounted(async () => {
     // Keep the workbench and account actions in one loading state.
     accountActionsReady.value = true
   }
+  // The proxy and group lists can finish after navigation to another page.
+  if (disposed) return
   window.addEventListener('scroll', handleScroll, true)
   window.addEventListener('resize', handleViewportResize)
   document.addEventListener('click', handleClickOutside)
@@ -2810,6 +2812,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   stopRealtimeConcurrencyPolling()
   window.removeEventListener('scroll', handleScroll, true)
   window.removeEventListener('resize', handleViewportResize)

@@ -28,6 +28,7 @@ const createMockRouter = (): Router => {
     { path: '/admin/accounts', components: { default: mockImportFn } },
     { path: '/admin/users', components: { default: mockImportFn } },
     { path: '/admin/groups', components: { default: mockImportFn } },
+    { path: '/admin/usage', components: { default: mockImportFn } },
     { path: '/admin/subscriptions', components: { default: mockImportFn } },
     { path: '/admin/redeem', components: { default: mockImportFn } },
     { path: '/dashboard', components: { default: mockImportFn } },
@@ -91,7 +92,7 @@ describe('useRoutePrefetch', () => {
       const route = createMockRoute('/admin/dashboard')
       const config = _getPrefetchConfig(route)
 
-      expect(config).toHaveLength(2)
+      expect(config).toHaveLength(4)
     })
 
     it('普通用户 dashboard 应该返回正确的预加载配置', () => {
@@ -190,7 +191,10 @@ describe('useRoutePrefetch', () => {
   describe('预加载映射表', () => {
     it('管理员预加载映射表应该包含正确的路由', () => {
       expect(_adminPrefetchMap).toHaveProperty('/admin/dashboard')
-      expect(_adminPrefetchMap['/admin/dashboard']).toHaveLength(2)
+      const targets = ['/admin/accounts', '/admin/groups', '/admin/usage']
+      for (const route of ['/admin/dashboard', ...targets]) {
+        expect(_adminPrefetchMap[route]).toEqual(expect.arrayContaining(targets.filter(t => t !== route)))
+      }
     })
 
     it('用户预加载映射表应该包含正确的路由', () => {

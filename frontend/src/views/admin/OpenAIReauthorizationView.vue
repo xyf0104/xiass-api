@@ -426,6 +426,7 @@ const smsTaskIDs = new Set<string>()
 const historyRefreshedTaskEvents = new Set<string>()
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let lastStatusRead = 0
+let accountReadVersion = 0
 let disposed = false
 
 const activeStatuses = new Set(['queued', 'running', 'ready'])
@@ -450,7 +451,35 @@ const taskByAccountID = computed(() => {
   return result
 })
 
-const statusByAccountID = computed(() => new Map(accountStatuses.value.map(item => [item.account.id, item])))
+const authorizationRows = computed(() => {
+  const result = new Map<number, { status: OpenAIReauthorizationAccountStatus; task?: OpenAIReauthorizationTask }>()
+  for (const status of accountStatuses.value) {
+    const id = status.account.id
+    let task = taskByAccountID.value.get(id)
+    // Operator tasks survive for 24 hours, but a newer attempt can run in another window or on the worker.
+    if (task?.status === 'completed' && status.current_needs_reauthorization) task = undefined
+    if (task && terminalFailureStatuses.has(task.status)
+      && Date.parse(task.finished_at || task.created_at) < Date.parse(status.last_attempt_at || '')) {
+      task = undefined
+    }
+    if (status.current_needs_reauthorization && (!task || terminalFailureStatuses.has(task.status))) {
+      const recorded = restrictionReasons.has(status.last_reason || '')
+        && status.last_result !== 'success' && status.last_result !== 'running'
+        && !(task && Date.parse(task.created_at) > Date.parse(status.last_result_at || ''))
+      const reason = recorded ? status.last_reason : task?.reason
+      if (reason && restrictionReasons.has(reason)) {
+        // Never pair a confirmed restriction with another attempt's step, duration or retry button.
+        result.set(id, {
+          status: { ...status, risk_level: 'blocked', last_reason: reason },
+          task: task?.reason === reason ? task : undefined,
+        })
+        continue
+      }
+    }
+    result.set(id, { status, task })
+  }
+  return result
+})
 const accountPoolLookup = computed(() => {
   if (!delegated.value) return buildAccountPoolLookup(accountPools.value)
   const pools = new Map(accountPools.value.map(pool => [pool.id, pool]))
@@ -562,7 +591,9 @@ function queryAccountIDs(): number[] {
 }
 
 async function loadAccounts() {
+  const version = ++accountReadVersion
   const result = await openAIReauthorizationAPI.accounts(queryAccountIDs())
+  if (version !== accountReadVersion || disposed) return
   lastStatusRead = Date.now()
   accountStatuses.value = result.items.map(normalizeUntrackedAuthorizationStatus)
   accounts.value = accountStatuses.value.map(item => item.account)
@@ -638,17 +669,18 @@ function resetWorkbenchFilters() {
 }
 
 function taskFor(account: Account): OpenAIReauthorizationTask | undefined {
-  const task = taskByAccountID.value.get(account.id)
-  const status = statusByAccountID.value.get(account.id)
-  // Completed tasks remain in the process-local store for up to 24 hours. If
-  // the account has since returned to 401, that success belongs to the previous
-  // authorization round and must not replace the current pending state.
-  if (task?.status === 'completed' && status?.current_needs_reauthorization) return undefined
-  return task
+  return authorizationRows.value.get(account.id)?.task
 }
 
 function statusFor(account: Account): OpenAIReauthorizationAccountStatus | undefined {
-  return statusByAccountID.value.get(account.id)
+  return authorizationRows.value.get(account.id)?.status
+}
+
+function restrictionMessage(account: Account): string {
+  const status = statusFor(account)
+  if (isActive(account)) return ''
+  const reason = status?.last_reason || ''
+  return status?.risk_level === 'blocked' && restrictionReasons.has(reason) ? reasonLabels[reason] : ''
 }
 
 // Server jobs belong to the worker, not the operator's list of controllable tasks.
@@ -806,6 +838,7 @@ const reasonLabels: Record<string, string> = {
 }
 
 function statusLabel(account: Account): string {
+  if (restrictionMessage(account)) return '授权失败'
   if (localErrors.value.has(account.id)) return '启动失败'
   if (automaticResult(account) === 'running') return '自动授权中'
   if (automaticResult(account) === 'failed') return '自动授权未完成'
@@ -818,6 +851,7 @@ function statusLabel(account: Account): string {
 }
 
 function stepLabel(account: Account): string {
+  if (restrictionMessage(account) && !taskFor(account)) return '本次授权已停止'
   if (automaticResult(account) === 'running') return '后台处理中'
   if (automaticResult(account) === 'failed') return '自动任务已停止'
   const task = taskFor(account)
@@ -828,6 +862,8 @@ function stepLabel(account: Account): string {
 }
 
 function failureText(account: Account): string {
+  const restriction = restrictionMessage(account)
+  if (restriction) return restriction
   const local = localErrors.value.get(account.id)
   if (local) return local
   if (automaticResult(account) === 'failed') {
@@ -850,14 +886,14 @@ function progressPercent(account: Account): number {
 
 function progressClass(account: Account): string {
   const task = taskFor(account)
-  if (localErrors.value.has(account.id) || (task && terminalFailureStatuses.has(task.status))) return 'bg-red-500'
+  if (restrictionMessage(account) || localErrors.value.has(account.id) || (task && terminalFailureStatuses.has(task.status))) return 'bg-red-500'
   if (task?.status === 'completed') return 'bg-green-500'
   return 'bg-primary-500'
 }
 
 function statusClass(account: Account): string {
   const task = taskFor(account)
-  if (localErrors.value.has(account.id) || automaticResult(account) === 'failed' || (task && terminalFailureStatuses.has(task.status))) return 'text-red-600 dark:text-red-400'
+  if (restrictionMessage(account) || localErrors.value.has(account.id) || automaticResult(account) === 'failed' || (task && terminalFailureStatuses.has(task.status))) return 'text-red-600 dark:text-red-400'
   if (task?.status === 'completed') return 'text-green-600 dark:text-green-400'
   if (task && activeStatuses.has(task.status)) return 'text-primary-600 dark:text-primary-400'
   return 'text-gray-800 dark:text-gray-200'
@@ -865,7 +901,7 @@ function statusClass(account: Account): string {
 
 function elapsedText(account: Account): string {
   const task = taskFor(account)
-  if (!task && automaticResult(account)) {
+  if (!task && (automaticResult(account) || restrictionMessage(account))) {
     const status = statusFor(account)
     const start = Date.parse(status?.last_attempt_at || '')
     const end = status?.last_result === 'running' ? now.value : Date.parse(status?.last_result_at || '')
@@ -951,7 +987,7 @@ function authorizationRiskHintClass(account: Account): string {
 function reauthorizationRowNotice(account: Account): string {
   const status = statusFor(account)
   if (!status) return ''
-  if (status.risk_level === 'blocked' || restrictionReasons.has(taskFor(account)?.reason || '')) return accountRestrictionLabel(account)
+  if (status.risk_level === 'blocked') return accountRestrictionLabel(account)
   if (status.risk_level === 'cooldown') {
     const nextAt = nextAuthorizationAt(status)
     const recommendation = nextAt ? `，建议 ${formatHistoryDate(nextAt)}` : ''
@@ -961,7 +997,7 @@ function reauthorizationRowNotice(account: Account): string {
 }
 
 function accountRestrictionLabel(account: Account): string {
-  const reason = taskFor(account)?.reason || statusFor(account)?.last_reason || ''
+  const reason = statusFor(account)?.last_reason || taskFor(account)?.reason || ''
   if (reason === 'account_deleted_or_disabled') return '账号已删除或停用'
   if (reason === 'account_banned') return '账号已封禁'
   return '未知错误'
@@ -1233,14 +1269,19 @@ async function syncTasks(showError = true) {
     await Promise.all(result.items.map(processTask))
     const terminalEvents = result.items
       .filter(task => terminalFailureStatuses.has(task.status) || task.status === 'completed')
-      .map(task => `${task.task_id}:${task.status}:${task.reason || ''}`)
+      .map(task => `${task.task_id}:${task.restart_count}:${task.created_at}:${task.status}:${task.reason || ''}`)
     if (terminalEvents.some(event => !historyRefreshedTaskEvents.has(event))) {
-      terminalEvents.forEach(event => historyRefreshedTaskEvents.add(event))
       await loadAccounts()
-    } else if (!document.hidden && Date.now() - lastStatusRead >= 5000 && reauthorizationAccounts.value.some(account =>
-      !taskFor(account) && (automaticResult(account) === 'running' || (statusFor(account)?.risk_level === 'first' && !statusFor(account)?.last_result && accountLoginMethod(account)))
-    )) {
-      lastStatusRead = Date.now()
+      terminalEvents.forEach(event => historyRefreshedTaskEvents.add(event))
+    } else if (!document.hidden && Date.now() - lastStatusRead >= 5000 && reauthorizationAccounts.value.some(account => {
+      const status = statusFor(account)
+      if (!status || status.risk_level === 'blocked' || isActive(account)) return false
+      if (automaticResult(account) === 'running' || (status.risk_level === 'first' && !status.last_result && !taskFor(account) && accountLoginMethod(account))) return true
+      // A new attempt in another window or by the worker may never appear in this task list.
+      return (activeWorkspace.value === 'reauthorization' || activeWorkspace.value === 'history')
+        && Date.now() - lastStatusRead >= 10000
+        && (status.last_result === 'failed' || status.risk_level === 'cooldown' || status.risk_level === 'repeated')
+    })) {
       await loadAccounts()
     }
     void pumpQueue()

@@ -33,3 +33,31 @@ func TestGetAllGroupUsageSummaryUsesHalfOpenDayWindow(t *testing.T) {
 	require.InDelta(t, 0.8242453760, rows[0].TodayCost, 1e-12)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestGroupSummaryRefreshesTodayAndRespectsWindow(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repo := &usageLogRepository{sql: db, db: db}
+	start := time.Now().UTC().Add(-time.Hour)
+	end := start.Add(24 * time.Hour)
+	cols := []string{"group_id", "total_cost", "today_cost"}
+	full := regexp.QuoteMeta("WHEN ul.created_at >= $1 AND ul.created_at < $2")
+	mock.ExpectQuery(full).WithArgs(start, end).WillReturnRows(sqlmock.NewRows(cols).AddRow(1, 42, 2))
+	_, err = repo.GetAllGroupUsageSummary(context.Background(), start, end)
+	require.NoError(t, err)
+	mock.ExpectQuery(regexp.QuoteMeta("AND ul.created_at >= $1 AND ul.created_at < $2")).
+		WithArgs(start, end).WillReturnRows(sqlmock.NewRows(cols).AddRow(1, 0, 3).AddRow(2, 0, 1))
+	rows, err := repo.GetAllGroupUsageSummary(context.Background(), start, end)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.InDelta(t, 43, rows[0].TotalCost, 1e-9)
+	require.InDelta(t, 3, rows[0].TodayCost, 1e-9)
+	require.InDelta(t, 1, rows[1].TotalCost, 1e-9)
+	start = start.Add(-time.Hour)
+	end = end.Add(-time.Hour)
+	mock.ExpectQuery(full).WithArgs(start, end).WillReturnRows(sqlmock.NewRows(cols).AddRow(1, 44, 4))
+	_, err = repo.GetAllGroupUsageSummary(context.Background(), start, end)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
