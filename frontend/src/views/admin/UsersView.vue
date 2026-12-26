@@ -816,7 +816,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, nextTick, onBeforeMount, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -1395,6 +1395,7 @@ const REALTIME_USER_CONCURRENCY_POLL_INTERVAL_MS = 5_000
 let realtimeUserConcurrencyTimer: ReturnType<typeof setInterval> | null = null
 let realtimeUserConcurrencyFetching = false
 let usersViewDisposed = false
+let initialDefinitions: Promise<void> | undefined
 
 const loadUsersSecondaryData = async (
   userIds: number[],
@@ -1402,7 +1403,10 @@ const loadUsersSecondaryData = async (
   expectedSeq?: number
 ) => {
   if (userIds.length === 0) return
-
+  // Saved filters already contain their attribute IDs. Only the auxiliary
+  // cells need the definitions, not the first page of user records.
+  await initialDefinitions
+  if (usersViewDisposed || signal?.aborted || (expectedSeq !== undefined && expectedSeq !== secondaryDataSeq)) return
   const tasks: Promise<void>[] = []
 
   if (hasVisibleUsageColumn.value) {
@@ -1826,7 +1830,7 @@ const refreshRealtimeUserConcurrency = async () => {
   realtimeUserConcurrencyFetching = true
   try {
     const snapshot = await getUserConcurrencyStats()
-    if (!snapshot.enabled) return
+    if (usersViewDisposed || !snapshot.enabled) return
 
     const liveUsers = snapshot.user ?? {}
     let changed = false
@@ -2089,11 +2093,11 @@ const handleFloatingMenuViewportChange = () => {
   updateExpandedGroupMenuPosition()
 }
 
-onMounted(async () => {
+onBeforeMount(() => {
   usersViewDisposed = false
-  await loadAttributeDefinitions()
   loadSavedFilters()
   loadSavedColumns()
+  initialDefinitions = loadAttributeDefinitions()
   void loadUsers().then(() => {
     if (!usersViewDisposed) startRealtimeUserConcurrencyPolling()
   })
@@ -2103,6 +2107,9 @@ onMounted(async () => {
   if (visibleFilters.has('apiKeyGroup')) {
     loadAllGroupsForApiKeyFilter()
   }
+})
+
+onMounted(() => {
   document.addEventListener('click', handleClickOutside)
   document.addEventListener('keydown', handleDocumentKeydown)
   window.addEventListener('scroll', handleFloatingMenuViewportChange, true)
@@ -2113,6 +2120,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   usersViewDisposed = true
+  secondaryDataSeq++
   document.removeEventListener('click', handleClickOutside)
   document.removeEventListener('keydown', handleDocumentKeydown)
   window.removeEventListener('scroll', handleFloatingMenuViewportChange, true)

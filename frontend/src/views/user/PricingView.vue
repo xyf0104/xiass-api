@@ -10,17 +10,7 @@
       </div>
 
       <!-- 产品类别 Tab -->
-      <div v-if="weekendScheduled && weekendStatus" class="border-y border-orange-200 bg-orange-50 px-4 py-3 text-sm leading-6 text-orange-800 dark:border-orange-900 dark:bg-orange-950/30 dark:text-orange-200" data-test="weekend-promotion">
-        <strong class="inline-flex items-center gap-1.5"><DiscountIcon />{{ weekendActive ? (weekendStatus.mode === 'custom' ? '限时八折生效中' : '周末八折生效中') : (weekendStatus.mode === 'custom' ? '限时八折活动' : '周末八折活动') }}</strong>
-        <span class="ml-2">{{ weekendStatus.mode === 'custom' ? '活动时段内，全部分组在原价基础上再享 8 折。' : '北京时间每周六、周日，全部分组在原价基础上再享 8 折。' }}</span>
-        <span v-if="weekendStatus.starts_at" class="ml-2">开始：{{ promotionDate(weekendStatus.starts_at) }}</span>
-        <span v-if="weekendStatus.ends_at" class="ml-2">结束：{{ promotionDate(weekendStatus.ends_at) }}</span>
-        <div v-if="weekendCountdown !== null && weekendNextChange !== null" class="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1" data-test="promotion-countdown">
-          <span>{{ weekendActive ? '优惠剩余时间' : '距优惠开启' }}</span>
-          <strong class="whitespace-nowrap text-base font-bold tabular-nums text-orange-700 dark:text-orange-400" role="timer" aria-live="off">{{ weekendCountdown }}</strong>
-          <span class="text-xs text-orange-700/80 dark:text-orange-300/80">{{ weekendActive ? '截止' : '开启' }}：{{ promotionDate(weekendNextChange) }}（北京时间）</span>
-        </div>
-      </div>
+      <PricingPromotionBanner />
       <div class="custom-scrollbar flex max-w-full items-center gap-3 overflow-x-auto rounded-xl border border-gray-200/60 bg-white/40 p-2 shadow-sm backdrop-blur-sm dark:border-dark-700/60 dark:bg-dark-800/40">
         <button
           v-for="cat in productCategories"
@@ -324,6 +314,7 @@ import Icon from '@/components/icons/Icon.vue'
 import DiscountIcon from '@/components/common/DiscountIcon.vue'
 import PlatformBrandIcon from '@/components/common/PlatformBrandIcon.vue'
 import PriceCell from '@/components/pricing/PriceCell.vue'
+import PricingPromotionBanner from '@/components/pricing/PricingPromotionBanner.vue'
 import { useWeekendDiscount, formatPromotionRate } from '@/composables/useWeekendDiscount'
 import userChannelsAPI, {
   type UserAvailableChannel,
@@ -349,8 +340,7 @@ import {
 } from '@/views/admin/groupsImagePricing'
 
 const appStore = useAppStore()
-const { status: weekendStatus, multiplier: weekendMultiplier, scheduled: weekendScheduled, active: weekendActive, nextChangeAt: weekendNextChange, countdown: weekendCountdown } = useWeekendDiscount()
-const promotionDate = (value: string | number) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value))
+const { multiplier: weekendMultiplier, active: weekendActive } = useWeekendDiscount()
 
 // ==================== 状态 ====================
 
@@ -453,8 +443,9 @@ function baseMultiplierForGroup(group: PricingGroup): number {
 }
 
 function isGroupPeakActive(group: PricingGroup): boolean {
+  if (group.subscription_type !== 'subscription' || !hasPeakRate(group)) return false
   void clock.value
-  return group.subscription_type === 'subscription' && isPeakRateActive(
+  return isPeakRateActive(
     group,
     appStore.cachedPublicSettings?.server_utc_offset
   )

@@ -28,7 +28,14 @@
     </div>
 
     <!-- Navigation -->
-    <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
+    <nav
+      ref="sidebarNavRef"
+      class="sidebar-nav scrollbar-hide"
+      @pointerover="onMenuIntent"
+      @pointerout="cancelMenuIntent"
+      @focusin="onMenuIntent"
+      @pointerdown="onMenuIntent"
+    >
       <!-- Admin View: Admin menu first, then personal menu -->
       <template v-if="isAdmin">
         <!-- Admin Section -->
@@ -240,6 +247,8 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { prefetchMenuRoute } from '@/composables/useRoutePrefetch'
+import { useAdminComplianceStore } from '@/stores/adminCompliance'
 import { useI18n } from 'vue-i18n'
 import { apiClient } from '@/api/client'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -302,6 +311,7 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
+const adminComplianceStore = useAdminComplianceStore()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
 const poolStatus = usePoolStatusStore()
 
@@ -941,12 +951,34 @@ function closeMobile() {
   appStore.setMobileOpen(false)
 }
 
-function handleMenuItemClick(itemPath: string) {
-  if (mobileOpen.value) {
-    setTimeout(() => {
-      appStore.setMobileOpen(false)
-    }, 150)
+let menuIntentTimer: ReturnType<typeof setTimeout> | undefined
+
+function cancelMenuIntent(event?: PointerEvent) {
+  if (event?.target instanceof Element && event.relatedTarget instanceof Node &&
+      event.target.closest('a')?.contains(event.relatedTarget)) return
+  clearTimeout(menuIntentTimer)
+  menuIntentTimer = undefined
+}
+
+function onMenuIntent(event: PointerEvent | FocusEvent) {
+  if (!(event.target instanceof Element)) return
+  const link = event.target.closest('a')
+  const path = link?.getAttribute('href')
+  if (!link || !path || path === route.path) return
+  if (event.type === 'pointerover') {
+    if (('pointerType' in event && event.pointerType === 'touch') ||
+        (event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) return
+    cancelMenuIntent()
+    menuIntentTimer = setTimeout(() => prefetchMenuRoute(router, path), 65)
+  } else {
+    cancelMenuIntent()
+    if ('pointerType' in event && event.pointerType === 'touch') return
+    prefetchMenuRoute(router, path)
   }
+}
+
+function handleMenuItemClick(itemPath: string) {
+  if (mobileOpen.value) closeMobile()
 
   // Map paths to tour selectors
   const pathToSelector: Record<string, string> = {
@@ -1098,10 +1130,8 @@ async function performUpdate() {
   window.location.reload()
 }
 
-watch(isAdmin, (v) => {
-  if (v) {
-    adminSettingsStore.fetch()
-  }
+watch(() => isAdmin.value && !adminComplianceStore.deferInitialReads, (ready) => {
+  if (ready) void adminSettingsStore.fetch()
 }, { immediate: true })
 
 function recheckPoolScope() {
@@ -1123,6 +1153,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelMenuIntent()
   document.removeEventListener('visibilitychange', recheckPoolScope)
   window.removeEventListener('focus', recheckPoolScope)
   if (sidebarNavRef.value) {

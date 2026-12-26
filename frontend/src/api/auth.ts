@@ -346,13 +346,17 @@ export function isAuthenticated(): boolean {
   return getAuthToken() !== null
 }
 
-/**
- * Get public settings (no auth required)
- * @returns Public settings including registration and Turnstile config
- */
-export async function getPublicSettings(): Promise<PublicSettings> {
-  const { data } = await apiClient.get<PublicSettings>('/settings/public')
-  return data
+let publicSettingsInFlight: Promise<PublicSettings> | undefined
+
+// Coalesce concurrent reads only. Later logins and refreshes must always
+// observe the current registration, agreement and CAPTCHA configuration.
+export function getPublicSettings(): Promise<PublicSettings> {
+  if (!publicSettingsInFlight) {
+    publicSettingsInFlight = apiClient.get<PublicSettings>('/settings/public')
+      .then(({ data }) => data)
+      .finally(() => { publicSettingsInFlight = undefined })
+  }
+  return publicSettingsInFlight
 }
 
 export type WeChatOAuthMode = 'open' | 'mp'

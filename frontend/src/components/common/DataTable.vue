@@ -80,13 +80,13 @@
               {{ column.label }}
             </span>
             <div class="min-w-0 max-w-full text-right text-sm text-gray-900 dark:text-gray-100">
-              <slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]" :expanded="actionsExpanded">
+              <slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]" :expanded="false">
                 {{ column.formatter ? column.formatter(row[column.key], row) : row[column.key] }}
               </slot>
             </div>
           </div>
           <div v-if="hasActionsColumn" class="border-t border-gray-200 pt-3 dark:border-dark-700">
-            <slot name="cell-actions" :row="row" :value="row['actions']" :expanded="actionsExpanded"></slot>
+            <slot name="cell-actions" :row="row" :value="row['actions']" :expanded="false"></slot>
           </div>
         </div>
       </div>
@@ -97,10 +97,6 @@
     v-else
     ref="tableWrapperRef"
     class="table-wrapper"
-    :class="{
-      'actions-expanded': actionsExpanded,
-      'is-scrollable': isScrollable
-    }"
   >
     <table class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700">
       <thead class="table-header bg-gray-50 dark:bg-dark-800">
@@ -247,7 +243,7 @@
               <slot :name="`cell-${column.key}`"
                     :row="item.row"
                     :value="item.row[column.key]"
-                    :expanded="actionsExpanded">
+                    :expanded="false">
                 {{ column.formatter
                    ? column.formatter(item.row[column.key], item.row)
                    : item.row[column.key] }}
@@ -266,7 +262,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useVirtualizer, observeElementRect as observeElementRectDefault } from '@tanstack/vue-virtual'
 import { useI18n } from 'vue-i18n'
 import type { Column } from './types'
@@ -288,8 +284,6 @@ const emit = defineEmits<{
 
 // 表格容器引用
 const tableWrapperRef = ref<HTMLElement | null>(null)
-const isScrollable = ref(false)
-const actionsColumnNeedsExpanding = ref(false)
 
 // --- 虚拟滚动「整表空白」根治 ---
 // 根因:本组件根 .table-wrapper 为 flex:1 / min-h-0,高度由父级 flex 链决定。@tanstack 虚拟化器
@@ -312,98 +306,32 @@ const observeElementRectNonZero = (
   if (rect.height > 0) cb(rect)
 })
 
-// 检查是否可滚动
-const checkScrollable = () => {
-  if (tableWrapperRef.value) {
-    isScrollable.value = tableWrapperRef.value.scrollWidth > tableWrapperRef.value.clientWidth
-  }
-}
-
-// 检查操作列是否需要展开
-const checkActionsColumnWidth = () => {
-  if (!props.expandableActions) {
-    actionsColumnNeedsExpanding.value = false
-    actionsExpanded.value = false
-    return
-  }
-  if (!tableWrapperRef.value) return
-
-  // 查找第一行的操作列单元格
-  const firstActionCell = tableWrapperRef.value.querySelector('tbody tr:first-child td:last-child')
-  if (!firstActionCell) return
-
-  // 查找操作列内容的容器div
-  const actionsContainer = firstActionCell.querySelector('div')
-  if (!actionsContainer) return
-
-  // 临时展开以测量完整宽度
-  const wasExpanded = actionsExpanded.value
-  actionsExpanded.value = true
-
-  // 等待DOM更新
-  nextTick(() => {
-    // 测量所有按钮的总宽度
-    const actionItems = actionsContainer.querySelectorAll('button, a, [role="button"]')
-    if (actionItems.length <= 2) {
-      actionsColumnNeedsExpanding.value = false
-      actionsExpanded.value = wasExpanded
-      return
-    }
-
-    // 计算所有按钮的总宽度（包括gap）
-    let totalWidth = 0
-    actionItems.forEach((item, index) => {
-      totalWidth += (item as HTMLElement).offsetWidth
-      if (index < actionItems.length - 1) {
-        totalWidth += 4 // gap-1 = 4px
-      }
-    })
-
-    // 获取单元格可用宽度（减去padding）
-    const cellWidth = (firstActionCell as HTMLElement).clientWidth - 32 // 减去左右padding
-
-    // 如果总宽度超过可用宽度，需要展开功能
-    actionsColumnNeedsExpanding.value = totalWidth > cellWidth
-
-    // 恢复原来的展开状态
-    actionsExpanded.value = wasExpanded
-  })
-}
-
-// 监听尺寸变化
-let resizeObserver: ResizeObserver | null = null
-let resizeHandler: (() => void) | null = null
 let desktopViewportMediaQuery: MediaQueryList | null = null
 let desktopViewportListener: ((event: MediaQueryListEvent) => void) | null = null
 
-const detachDesktopTableTracking = () => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  if (resizeHandler) {
-    window.removeEventListener('resize', resizeHandler)
-    resizeHandler = null
+// Only the sticky shadows depend on overflow. Avoid invalidating all row slots
+// or expanding the action buttons to measure them during a table update.
+watch(tableWrapperRef, (wrapper, _, onCleanup) => {
+  if (!wrapper) return
+  const updateShadows = () => {
+    wrapper.classList.toggle('is-scrollable', wrapper.scrollWidth > wrapper.clientWidth)
   }
-}
-
-const attachDesktopTableTracking = () => {
-  checkScrollable()
-  checkActionsColumnWidth()
-  if (tableWrapperRef.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      checkScrollable()
-      checkActionsColumnWidth()
-    })
-    resizeObserver.observe(tableWrapperRef.value)
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(updateShadows)
+    observer.observe(wrapper)
+    const table = wrapper.querySelector('table')
+    if (table) observer.observe(table)
+    onCleanup(() => observer.disconnect())
   } else {
-    // 降级方案：不支持 ResizeObserver 时使用 window resize
-    resizeHandler = () => {
-      checkScrollable()
-      checkActionsColumnWidth()
-    }
-    window.addEventListener('resize', resizeHandler)
+    updateShadows()
+    window.addEventListener('resize', updateShadows)
+    const stop = watch([() => props.data, columnsSignature, () => props.loading], updateShadows, { flush: 'post' })
+    onCleanup(() => {
+      stop()
+      window.removeEventListener('resize', updateShadows)
+    })
   }
-}
-
+}, { flush: 'post' })
 onMounted(() => {
   if (typeof window !== 'undefined') {
     desktopViewportMediaQuery = window.matchMedia(desktopViewportQuery)
@@ -420,7 +348,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  detachDesktopTableTracking()
   if (desktopViewportMediaQuery && desktopViewportListener) {
     if (typeof desktopViewportMediaQuery.removeEventListener === 'function') {
       desktopViewportMediaQuery.removeEventListener('change', desktopViewportListener)
@@ -498,7 +425,6 @@ const handleMobileRowKeydown = (event: KeyboardEvent, row: any) => {
 
 const sortKey = ref<string>('')
 const sortOrder = ref<'asc' | 'desc'>('asc')
-const actionsExpanded = ref(false)
 
 type PersistedSortState = {
   key: string
@@ -651,35 +577,6 @@ const columnsSignature = computed(() =>
   props.columns.map((column) => `${column.key}:${column.sortable ? '1' : '0'}`).join('|')
 )
 
-watch(
-  isDesktopViewport,
-  async (isDesktop) => {
-    detachDesktopTableTracking()
-    if (!isDesktop) return
-    await nextTick()
-    attachDesktopTableTracking()
-  },
-  { immediate: true, flush: 'post' }
-)
-
-// 数据/列变化时重新检查滚动状态
-// 注意：不能监听 actionsExpanded，因为 checkActionsColumnWidth 会临时修改它，会导致无限循环
-watch(
-  [() => props.data.length, columnsSignature],
-  async () => {
-    await nextTick()
-    checkScrollable()
-    checkActionsColumnWidth()
-  },
-  { flush: 'post' }
-)
-
-// 单独监听展开状态变化，只更新滚动状态
-watch(actionsExpanded, async () => {
-  await nextTick()
-  checkScrollable()
-})
-
 const handleSort = (key: string) => {
   let newOrder: 'asc' | 'desc' = 'asc'
   if (sortKey.value === key) {
@@ -770,6 +667,7 @@ const shouldVirtualize = computed(() =>
 )
 
 const rowVirtualizer = useVirtualizer(computed(() => ({
+  enabled: shouldVirtualize.value,
   count: shouldVirtualize.value ? (sortedData.value?.length ?? 0) : 0,
   getScrollElement: () => tableWrapperRef.value,
   // 用行主键(与模板 :key 一致)而非默认的 index 作为 itemSizeCache 键,
@@ -814,14 +712,14 @@ const measureElement = (el: any) => {
 type RowIdentityToken = string | number | object | symbol
 
 const rowIdentityKeys = computed<RowIdentityToken[]>(() =>
-  (sortedData.value ?? []).map((row) => {
+  shouldVirtualize.value ? (sortedData.value ?? []).map((row) => {
     const stableKey = resolveStableRowKey(row)
     if (stableKey !== undefined) return stableKey
 
     // Object references survive pure reordering but change across page/filter results.
     // Primitive rows have no stable identity, so force conservative invalidation.
     return row !== null && typeof row === 'object' ? row : Symbol('unstable-row')
-  })
+  }) : []
 )
 
 const hasSameRowIdentitySet = (

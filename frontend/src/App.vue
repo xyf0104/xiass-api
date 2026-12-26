@@ -2,6 +2,7 @@
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import AdminComplianceDialog from '@/components/admin/AdminComplianceDialog.vue'
 import { usePoolStatusStore } from '@/stores/poolStatus'
@@ -31,6 +32,9 @@ let themeObserver: MutationObserver | null = null
 // announcements and admin acknowledgement flow scoped to the main domain.
 const isStandaloneSMSHost = window.location.hostname.split('.')[0]?.toLowerCase() === 'sms'
 const isStandaloneTeamMailboxPage = computed(() => route.name === 'TeamMailboxShare')
+const deferAdminView = computed(() =>
+  !isStandaloneSMSHost && authStore.isAdmin && route.meta.requiresAdmin && adminComplianceStore.deferInitialReads
+)
 
 // These views already use AppLayout. Keeping one layout instance above the
 // routed content prevents a route change from recreating the video background,
@@ -135,7 +139,7 @@ watch(
     () => adminSettingsStore.customMenuItems,
   ],
   updateDocumentTitle,
-  { deep: true }
+  { deep: true, immediate: true }
 )
 
 // Watch for authentication state and manage subscription data + announcements
@@ -218,6 +222,10 @@ onMounted(async () => {
     attributeFilter: ['class']
   })
 
+  // With server-injected settings we can reconcile alongside the setup
+  // check, sharing the in-flight public request with the active auth view.
+  const refresh = window.__APP_CONFIG__ ? appStore.fetchPublicSettings(true) : null
+
   // Check if setup is needed
   try {
     const status = await getSetupStatus()
@@ -232,10 +240,7 @@ onMounted(async () => {
   // The injected settings keep the first paint stable. Reconcile once with the
   // authoritative endpoint so a stale HTML cache cannot leave feature flags or
   // branding permanently out of sync with the saved settings.
-  await appStore.fetchPublicSettings(true)
-
-  // Re-resolve document title now that site settings are available
-  updateDocumentTitle()
+  await (refresh ?? appStore.fetchPublicSettings(true))
 })
 </script>
 
@@ -243,8 +248,12 @@ onMounted(async () => {
   <NavigationProgress />
   <RouterView v-slot="{ Component }">
     <AppLayout v-if="usesPersistentAppLayout">
-      <component :is="Component" />
+      <div v-if="deferAdminView" class="flex justify-center py-12"><LoadingSpinner /></div>
+      <template v-else>
+        <component :is="Component" />
+      </template>
     </AppLayout>
+    <div v-else-if="deferAdminView" class="flex justify-center py-12"><LoadingSpinner /></div>
     <component
       :is="Component"
       v-else-if="(route.name !== 'AdminOpenAIReauthorization' && route.name !== 'PoolWorkbench') || !adminComplianceStore.shouldShow"

@@ -632,7 +632,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, onBeforeMount, onMounted, onUnmounted, toRaw, watch, defineAsyncComponent } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -2779,8 +2779,11 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
+onBeforeMount(() => {
+  void load()
+})
+
 onMounted(async () => {
-  load()
   void loadAccountPools()
   loadUpstreamBillingProbeGlobalState()
   try {

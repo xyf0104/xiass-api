@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -383,24 +383,24 @@ watch(
   }
 )
 
-onMounted(() => {
+onMounted(onDateChange)
+
+watch(isOpen, (open, _, onCleanup) => {
+  if (!open) return
   document.addEventListener('click', handleClickOutside)
   document.addEventListener('keydown', handleEscape)
   window.addEventListener('resize', updateDropdownPosition)
   window.addEventListener('scroll', updateDropdownPosition, true)
   window.visualViewport?.addEventListener('resize', updateDropdownPosition)
   window.visualViewport?.addEventListener('scroll', updateDropdownPosition)
-  // Initialize active preset detection
-  onDateChange()
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleEscape)
-  window.removeEventListener('resize', updateDropdownPosition)
-  window.removeEventListener('scroll', updateDropdownPosition, true)
-  window.visualViewport?.removeEventListener('resize', updateDropdownPosition)
-  window.visualViewport?.removeEventListener('scroll', updateDropdownPosition)
+  onCleanup(() => {
+    document.removeEventListener('click', handleClickOutside)
+    document.removeEventListener('keydown', handleEscape)
+    window.removeEventListener('resize', updateDropdownPosition)
+    window.removeEventListener('scroll', updateDropdownPosition, true)
+    window.visualViewport?.removeEventListener('resize', updateDropdownPosition)
+    window.visualViewport?.removeEventListener('scroll', updateDropdownPosition)
+  })
 })
 </script>
 

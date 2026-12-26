@@ -240,7 +240,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -360,12 +360,10 @@ function handleClickOutside(event: MouseEvent) {
   }
 }
 
-onMounted(() => {
+watch(dropdownOpen, (open, _, onCleanup) => {
+  if (!open) return
   document.addEventListener('click', handleClickOutside)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside)
+  onCleanup(() => document.removeEventListener('click', handleClickOutside))
 })
 </script>
 

@@ -125,6 +125,7 @@ const chartData = computed(() => {
 
 const lineOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   interaction: {
     intersect: false,

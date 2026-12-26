@@ -47,7 +47,7 @@ let dialogIdCounter = 0
 </script>
 
 <script setup lang="ts">
-import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
+import { computed, watch, onUnmounted, ref, nextTick } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
 import { isTopmostDialog, registerOpenDialog, unregisterOpenDialog } from './dialogStack'
 
@@ -124,11 +124,13 @@ const handleEscape = (event: KeyboardEvent) => {
 // Prevent body scroll when modal is open and manage focus
 watch(
   () => props.show,
-  async (isOpen) => {
+  async (isOpen, _, onCleanup) => {
     if (isOpen) {
       // 保存当前焦点元素
       previousActiveElement = document.activeElement as HTMLElement
       registerOpenDialog(dialogInstanceId, props.zIndex)
+      document.addEventListener('keydown', handleEscape)
+      onCleanup(() => document.removeEventListener('keydown', handleEscape))
 
       // 等待DOM更新后设置焦点到对话框
       await nextTick()
@@ -162,12 +164,7 @@ watch(
   }
 )
 
-onMounted(() => {
-  document.addEventListener('keydown', handleEscape)
-})
-
 onUnmounted(() => {
-  document.removeEventListener('keydown', handleEscape)
   unregisterOpenDialog(dialogInstanceId)
 })
 </script>

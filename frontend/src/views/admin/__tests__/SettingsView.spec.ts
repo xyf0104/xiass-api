@@ -778,6 +778,23 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(wrapper.find('[data-testid="settings-save-button"]').exists()).toBe(false);
   });
 
+  it("defers independent tab requests without dropping edits when switching tabs", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    expect(getPanelRateLimitSettings).not.toHaveBeenCalled();
+    expect(getUpstreamBillingProbeSettings).not.toHaveBeenCalled();
+    expect(getProviders).not.toHaveBeenCalled();
+    expect(getWebSearchEmulationConfig).toHaveBeenCalledTimes(1);
+    await openSecurityTab(wrapper);
+    const selector = '[data-testid="panel-rate-limit-user-rpm"]';
+    await wrapper.get(selector).setValue("123");
+    await wrapper.get("#settings-tab-general").trigger("click");
+    await openSecurityTab(wrapper);
+    expect(getPanelRateLimitSettings).toHaveBeenCalledTimes(1);
+    expect((wrapper.get(selector).element as HTMLInputElement).value).toBe("123");
+    expect(getUpstreamBillingProbeSettings).not.toHaveBeenCalled();
+  });
+
   it("renders panel rate limit card and saves settings", async () => {
     getPanelRateLimitSettings.mockClear();
     updatePanelRateLimitSettings.mockClear();
@@ -793,7 +810,10 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(getPanelRateLimitSettings).toHaveBeenCalled();
+    expect(getPanelRateLimitSettings).not.toHaveBeenCalled();
+    await openSecurityTab(wrapper);
+    await flushPromises();
+    expect(getPanelRateLimitSettings).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("admin.settings.panelRateLimit.title");
     expect(wrapper.text()).toContain("admin.settings.panelRateLimit.proxySafeNote");
 
@@ -1343,6 +1363,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
+    await openGatewayTab(wrapper);
 
     expect(wrapper.text()).toContain("OpenAI 实验调度策略");
     expect(wrapper.text()).toContain(
@@ -1478,6 +1499,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
+    await openGatewayTab(wrapper);
     expect(
       wrapper.find('[data-testid="openai-oauth-scheduling-rate-multiplier"]').exists(),
     ).toBe(false);
@@ -1582,8 +1604,10 @@ describe("admin SettingsView payment visible method controls", () => {
         },
       },
       setup(props) {
-        receivedProviders = props.providers as Array<Record<string, unknown>>;
-        return () => h("div", { class: "provider-list-capture" });
+        return () => {
+          receivedProviders = props.providers as Array<Record<string, unknown>>;
+          return h("div", { class: "provider-list-capture" });
+        };
       },
     });
 
@@ -1607,6 +1631,7 @@ describe("admin SettingsView payment visible method controls", () => {
     });
 
     await flushPromises();
+    expect(getProviders).not.toHaveBeenCalled();
     await openPaymentTab(wrapper);
 
     // The provider should still be in the list

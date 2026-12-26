@@ -90,6 +90,7 @@ const modelData = computed(() => !props.models?.length ? null : {
 
 const doughnutOptions = {
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   plugins: {
     legend: { display: false },

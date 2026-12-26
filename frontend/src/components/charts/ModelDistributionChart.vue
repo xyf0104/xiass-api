@@ -444,6 +444,7 @@ const rankingDisplayItems = computed<RankingDisplayItem[]>(() => {
 
 const doughnutOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   plugins: {
     legend: {
@@ -467,6 +468,7 @@ const doughnutOptions = computed(() => ({
 
 const rankingDoughnutOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   plugins: {
     legend: {

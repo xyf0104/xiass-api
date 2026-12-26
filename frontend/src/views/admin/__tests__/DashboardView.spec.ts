@@ -115,8 +115,8 @@ describe('admin DashboardView', () => {
     })
   })
 
-  it('uses last 24 hours as default dashboard range', async () => {
-    mount(DashboardView, {
+  function mountDashboard() {
+    return mount(DashboardView, {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
@@ -130,7 +130,22 @@ describe('admin DashboardView', () => {
         }
       }
     })
+  }
 
+  it('can retry a failed first snapshot without reloading the application', async () => {
+    getSnapshotV2.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountDashboard()
+    await flushPromises()
+    await wrapper.get('[data-test="dashboard-retry"]').trigger('click')
+    await flushPromises()
+    expect(getSnapshotV2).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="dashboard-retry"]').exists()).toBe(false)
+    expect(wrapper.find('.card').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('uses last 24 hours as default dashboard range', async () => {
+    const wrapper = mountDashboard()
     await flushPromises()
 
     const now = new Date()
@@ -142,5 +157,6 @@ describe('admin DashboardView', () => {
       end_date: formatLocalDate(now),
       granularity: 'hour'
     }))
+    wrapper.unmount()
   })
 })

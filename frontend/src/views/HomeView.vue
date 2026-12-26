@@ -509,7 +509,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { useBackgroundParticles } from '@/composables/useBackgroundParticles'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
@@ -567,102 +568,13 @@ function initTheme() {
 // ==================== Canvas 粒子动画 ====================
 
 const homeCanvasRef = ref<HTMLCanvasElement | null>(null)
-let homeAnimationId = 0
-let homeResizeHandler: (() => void) | null = null
-
-interface HomeParticle {
-  x: number; y: number; vx: number; vy: number; radius: number; opacity: number
-}
-
-function initHomeParticles() {
-  const canvas = homeCanvasRef.value
-  if (!canvas) return
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-
-  const dpr = window.devicePixelRatio || 1
-  const resize = () => {
-    canvas.width = window.innerWidth * dpr
-    canvas.height = window.innerHeight * dpr
-    canvas.style.width = window.innerWidth + 'px'
-    canvas.style.height = window.innerHeight + 'px'
-    ctx.scale(dpr, dpr)
-  }
-  resize()
-  homeResizeHandler = resize
-  window.addEventListener('resize', resize)
-
-  const count = Math.min(100, Math.floor(window.innerWidth / 12))
-  const particles: HomeParticle[] = []
-  const maxDist = 160
-
-  for (let i = 0; i < count; i++) {
-    particles.push({
-      x: Math.random() * window.innerWidth,
-      y: Math.random() * window.innerHeight,
-      vx: (Math.random() - 0.5) * 0.4,
-      vy: (Math.random() - 0.5) * 0.4,
-      radius: Math.random() * 1.8 + 0.3,
-      opacity: Math.random() * 0.5 + 0.15,
-    })
-  }
-
-  function draw() {
-    if (!ctx) return
-    const w = window.innerWidth, h = window.innerHeight
-    ctx.clearRect(0, 0, w, h)
-
-    // 动态检测深色模式并适配粒子与连线
-    const isDark = document.documentElement.classList.contains('dark')
-    const color = isDark ? { r: 14, g: 165, b: 233 } : { r: 37, g: 99, b: 235 }
-    const lineOpacity = isDark ? 0.12 : 0.18
-    const pOpacityMult = isDark ? 1.0 : 1.4
-
-    for (const p of particles) {
-      p.x += p.vx; p.y += p.vy
-      if (p.x < 0 || p.x > w) p.vx *= -1
-      if (p.y < 0 || p.y > h) p.vy *= -1
-    }
-    for (let i = 0; i < particles.length; i++) {
-      for (let j = i + 1; j < particles.length; j++) {
-        const dx = particles[i].x - particles[j].x, dy = particles[i].y - particles[j].y
-        const dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist < maxDist) {
-          ctx.beginPath()
-          ctx.strokeStyle = `rgba(${color.r},${color.g},${color.b},${(1 - dist / maxDist) * lineOpacity})`
-          ctx.lineWidth = 0.5
-          ctx.moveTo(particles[i].x, particles[i].y)
-          ctx.lineTo(particles[j].x, particles[j].y)
-          ctx.stroke()
-        }
-      }
-    }
-    for (const p of particles) {
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2)
-      ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${p.opacity * pOpacityMult})`
-      ctx.fill()
-    }
-    homeAnimationId = requestAnimationFrame(draw)
-  }
-  draw()
-}
+useBackgroundParticles(homeCanvasRef, 'home')
 
 onMounted(() => {
   initTheme()
   authStore.checkAuth()
   if (!appStore.publicSettingsLoaded) {
     appStore.fetchPublicSettings()
-  }
-  // 启动粒子动画
-  initHomeParticles()
-})
-
-onUnmounted(() => {
-  cancelAnimationFrame(homeAnimationId)
-  if (homeResizeHandler) {
-    window.removeEventListener('resize', homeResizeHandler)
-    homeResizeHandler = null
   }
 })
 </script>

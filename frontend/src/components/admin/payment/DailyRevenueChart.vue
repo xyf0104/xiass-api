@@ -87,6 +87,7 @@ const chartData = computed(() => {
 
 const chartOptions = {
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   interaction: { mode: 'index' as const, intersect: false },
   scales: {

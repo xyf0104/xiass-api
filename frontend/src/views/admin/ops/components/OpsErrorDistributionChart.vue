@@ -96,6 +96,7 @@ const chartData = computed(() => {
 
 const options = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   plugins: {
     legend: { display: false },

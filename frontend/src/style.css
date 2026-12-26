@@ -546,7 +546,7 @@ html.theme-transitioning .dropdown {
     @apply w-64 bg-white dark:bg-dark-900;
     @apply border-r border-gray-200 dark:border-dark-800;
     @apply flex flex-col;
-    @apply transition-transform duration-300;
+    @apply transition-transform duration-150 ease-out lg:duration-200 motion-reduce:transition-none;
     transition-property: width, transform;
   }
 

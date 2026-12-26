@@ -177,7 +177,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Icon from '@/components/icons/Icon.vue'
@@ -295,6 +295,8 @@ const updateDropdownPosition = () => {
 }
 
 const startPositionTracking = () => {
+  document.addEventListener('click', handleClickOutside)
+  document.addEventListener('keydown', handleEscape)
   window.addEventListener('scroll', updateDropdownPosition, true)
   window.addEventListener('resize', updateDropdownPosition)
   window.visualViewport?.addEventListener('scroll', updateDropdownPosition)
@@ -302,6 +304,8 @@ const startPositionTracking = () => {
 }
 
 const stopPositionTracking = () => {
+  document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('keydown', handleEscape)
   window.removeEventListener('scroll', updateDropdownPosition, true)
   window.removeEventListener('resize', updateDropdownPosition)
   window.visualViewport?.removeEventListener('scroll', updateDropdownPosition)
@@ -377,16 +381,7 @@ const handleEscape = (event: KeyboardEvent) => {
   }
 }
 
-onMounted(() => {
-  document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleEscape)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleEscape)
-  stopPositionTracking()
-})
+onUnmounted(stopPositionTracking)
 </script>
 
 <style scoped>

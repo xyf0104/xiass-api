@@ -4,7 +4,9 @@ const THEME_STORAGE_KEY = 'theme'
 const TRANSITION_CLASS = 'theme-transitioning'
 const TRANSITION_DURATION_MS = 520
 const THEME_BACKGROUND_READY_EVENT = 'xiass-theme-background-ready'
-const THEME_BACKGROUND_READY_TIMEOUT_MS = 2400
+// The inline boot layer already paints the correct theme. A slow poster
+// should not keep the login form or dashboard invisible.
+const THEME_BACKGROUND_READY_TIMEOUT_MS = 120
 
 let transitionTimer: number | undefined
 

@@ -229,8 +229,23 @@ describe('user UsageView', () => {
       include_group_stats: true,
     }))
     expect(list).toHaveBeenCalledTimes(1)
-    expect(list).toHaveBeenCalledWith(1, 100)
+    expect(list).toHaveBeenCalledWith(1, 100, undefined, { signal: expect.any(AbortSignal) })
     expect(getAvailable).toHaveBeenCalled()
+  })
+
+  it('stops fetching key pages after navigating away, even if the first page arrives late', async () => {
+    let finishPage!: (value: unknown) => void
+    list.mockReturnValueOnce(new Promise(resolve => { finishPage = resolve }))
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(list).toHaveBeenCalledOnce()
+    const { signal } = list.mock.calls[0][3]
+    expect(signal.aborted).toBe(false)
+    wrapper.unmount()
+    expect(signal.aborted).toBe(true)
+    finishPage({ items: [{ id: 1, name: 'late' }], pages: 3 })
+    await flushPromises()
+    expect(list).toHaveBeenCalledOnce()
   })
 
   it('includes API keys after the first page in both record filters and queries by the selected key', async () => {
@@ -246,7 +261,7 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
 
-    expect(list.mock.calls).toEqual([[1, 100], [2, 100]])
+    expect(list.mock.calls.map(args => args.slice(0, 2))).toEqual([[1, 100], [2, 100]])
     const usageKeySelect = wrapper.findAllComponents(Select).find((select) =>
       select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
     )!
@@ -290,7 +305,7 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
 
-    expect(list.mock.calls).toEqual([[1, 100]])
+    expect(list.mock.calls.map(args => args.slice(0, 2))).toEqual([[1, 100]])
     const keySelect = wrapper.findAllComponents(Select).find((select) =>
       select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
     )!
@@ -311,7 +326,7 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
 
-    expect(list.mock.calls).toEqual([[1, 100], [2, 100]])
+    expect(list.mock.calls.map(args => args.slice(0, 2))).toEqual([[1, 100], [2, 100]])
     const keySelect = wrapper.findAllComponents(Select).find((select) =>
       select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
     )!

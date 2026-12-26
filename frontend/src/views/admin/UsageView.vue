@@ -29,7 +29,7 @@
             :model-stats="requestedModelStats"
             :upstream-model-stats="upstreamModelStats"
             :mapping-model-stats="mappingModelStats"
-            :loading="modelStatsLoading"
+            :loading="deferCharts || modelStatsLoading"
             :show-source-toggle="true"
             :show-metric-toggle="true"
             :start-date="startDate"
@@ -39,7 +39,7 @@
           <GroupDistributionChart
             v-model:metric="groupDistributionMetric"
             :group-stats="groupStats"
-            :loading="chartsLoading"
+            :loading="deferCharts || chartsLoading"
             :show-metric-toggle="true"
             :start-date="startDate"
             :end-date="endDate"
@@ -53,7 +53,7 @@
             :endpoint-stats="inboundEndpointStats"
             :upstream-endpoint-stats="upstreamEndpointStats"
             :endpoint-path-stats="endpointPathStats"
-            :loading="endpointStatsLoading"
+            :loading="deferCharts || endpointStatsLoading"
             :show-source-toggle="true"
             :show-metric-toggle="true"
             :title="t('usage.endpointDistribution')"
@@ -61,7 +61,7 @@
             :end-date="endDate"
             :filters="breakdownFilters"
           />
-          <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
+          <TokenUsageTrend :trend-data="trendData" :loading="deferCharts || chartsLoading" />
         </div>
       </div>
       <!-- 明细区：tab 栏 + 筛选 + 内容收进同一张卡片，消除割裂感 -->
@@ -191,7 +191,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { ref, shallowRef, reactive, computed, nextTick, onBeforeMount, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
@@ -934,16 +934,37 @@ const handleColumnDropdownViewportChange = () => {
   if (showColumnDropdown.value) updateColumnDropdownPosition()
 }
 
-onMounted(() => {
+// Fetch all datasets in parallel. Let rows paint before mounting the canvases,
+// but never hold a ready chart behind a slow or failed list request.
+const deferCharts = ref(true)
+let chartFrame = 0
+let chartDeadline = 0
+const revealCharts = () => {
+  window.clearTimeout(chartDeadline)
+  window.cancelAnimationFrame(chartFrame)
+  deferCharts.value = false
+}
+
+onBeforeMount(() => {
   applyRouteQueryFilters()
-  loadLogs()
+  loadSavedColumns()
+  loadSavedErrColumns()
+  void loadLogs()
+  chartDeadline = window.setTimeout(revealCharts, 180)
+  watch(loading, () => {
+    if (!deferCharts.value) return
+    chartFrame = window.requestAnimationFrame(() => {
+      chartFrame = window.requestAnimationFrame(revealCharts)
+    })
+  }, { once: true, flush: 'post' })
+})
+
+onMounted(() => {
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
   void loadChartData()
   void loadAccountPools()
   void loadRouteUserFilterLabel()
-  loadSavedColumns()
-  loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)
   window.addEventListener('scroll', handleColumnDropdownViewportChange, true)
   window.addEventListener('resize', handleColumnDropdownViewportChange)
@@ -951,6 +972,8 @@ onMounted(() => {
   window.visualViewport?.addEventListener('scroll', handleColumnDropdownViewportChange)
 })
 onUnmounted(() => {
+  window.clearTimeout(chartDeadline)
+  window.cancelAnimationFrame(chartFrame)
   abortController?.abort()
   exportAbortController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)

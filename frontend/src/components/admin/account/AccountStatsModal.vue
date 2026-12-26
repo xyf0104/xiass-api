@@ -554,6 +554,7 @@ const trendChartData = computed(() => {
 // Line chart options with dual Y-axis
 const lineChartOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   interaction: {
     intersect: false,

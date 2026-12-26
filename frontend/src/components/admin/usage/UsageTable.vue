@@ -66,12 +66,9 @@
                 data-testid="account-egress"
                 :data-request-id="row.request_id"
                 class="min-w-0 max-w-full truncate text-[11px] leading-4"
-                :class="accountEgressPresentation(row).muted ? 'text-gray-400 dark:text-gray-500' : 'text-gray-600 dark:text-gray-400'"
-                :title="accountEgressPresentation(row).title"
+                v-bind="accountEgressAttrs(row)"
                 dir="auto"
-              >
-                {{ accountEgressPresentation(row).display }}
-              </span>
+              ></span>
             </div>
           </div>
         </template>
@@ -683,6 +680,15 @@ const egressProbeTitle = (egress: AdminUsageLogEgress): string[] => {
   return observedAt
     ? [egressTitleLine('admin.usage.egressIpObservedAt', formatDateTime(observedAt))]
     : []
+}
+
+const accountEgressAttrs = (row: AdminUsageLog) => {
+  const { display, title, muted } = accountEgressPresentation(row)
+  return {
+    textContent: display,
+    title,
+    class: muted ? 'text-gray-400 dark:text-gray-500' : 'text-gray-600 dark:text-gray-400',
+  }
 }
 
 const accountEgressPresentation = (row: AdminUsageLog): AccountEgressPresentation => {

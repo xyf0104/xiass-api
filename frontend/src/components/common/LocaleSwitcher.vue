@@ -42,7 +42,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { setLocale, availableLocales } from '@/i18n'
@@ -80,12 +80,10 @@ function handleClickOutside(event: MouseEvent) {
   }
 }
 
-onMounted(() => {
+watch(isOpen, (open, _, onCleanup) => {
+  if (!open) return
   document.addEventListener('click', handleClickOutside)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside)
+  onCleanup(() => document.removeEventListener('click', handleClickOutside))
 })
 </script>
 

@@ -336,12 +336,18 @@
           </div>
         </div>
       </template>
+      <div v-else class="flex justify-center py-12">
+        <button type="button" class="btn btn-secondary" data-test="dashboard-retry" @click="loadDashboardStats">
+          <Icon name="refresh" size="sm" />
+          {{ t('common.retry') }}
+        </button>
+      </div>
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeMount, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
@@ -450,6 +456,7 @@ const chartColors = computed(() => ({
 // Line chart options (for user trend chart)
 const lineOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   interaction: {
     intersect: false,
@@ -733,8 +740,10 @@ const loadUserSpendingRanking = async () => {
 }
 
 let secondaryPanelLoadToken = 0
+let cancelSecondaryPanels: (() => void) | undefined
 
 const loadDashboardStats = async () => {
+  cancelSecondaryPanels?.()
   secondaryPanelLoadToken += 1
   await Promise.all([
     loadDashboardSnapshot(true),
@@ -746,22 +755,26 @@ const loadDashboardStats = async () => {
 const scheduleSecondaryDashboardPanels = () => {
   const token = ++secondaryPanelLoadToken
   const loadSecondaryPanels = () => {
+    cancelSecondaryPanels = undefined
     if (token !== secondaryPanelLoadToken) return
     void loadUsersTrend()
     void loadUserSpendingRanking()
   }
 
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(loadSecondaryPanels, { timeout: 1500 })
+    const id = window.requestIdleCallback(loadSecondaryPanels, { timeout: 1500 })
+    cancelSecondaryPanels = () => window.cancelIdleCallback?.(id)
     return
   }
 
   // Safari lacks requestIdleCallback. Give the core snapshot a short head
   // start, then populate secondary cards without delaying the first paint.
-  window.setTimeout(loadSecondaryPanels, 500)
+  const timer = window.setTimeout(loadSecondaryPanels, 120)
+  cancelSecondaryPanels = () => window.clearTimeout(timer)
 }
 
 const loadChartData = async () => {
+  cancelSecondaryPanels?.()
   secondaryPanelLoadToken += 1
   await Promise.all([
     loadDashboardSnapshot(false),
@@ -770,10 +783,18 @@ const loadChartData = async () => {
   ])
 }
 
-onMounted(() => {
+onBeforeMount(() => {
   void refreshBatchImageAccess()
   void loadDashboardSnapshot(true)
   scheduleSecondaryDashboardPanels()
+})
+
+onBeforeUnmount(() => {
+  cancelSecondaryPanels?.()
+  secondaryPanelLoadToken++
+  chartLoadSeq++
+  usersTrendLoadSeq++
+  rankingLoadSeq++
 })
 </script>
 

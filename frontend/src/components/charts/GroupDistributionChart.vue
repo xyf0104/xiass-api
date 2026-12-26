@@ -217,6 +217,7 @@ const chartData = computed(() => {
 
 const doughnutOptions = computed(() => ({
   responsive: true,
+  animation: false as const,
   maintainAspectRatio: false,
   plugins: {
     legend: {

@@ -58,7 +58,7 @@
         </div>
 
         <!-- Tab: Security — Admin API Key -->
-        <div v-show="activeTab === 'security'" class="space-y-6">
+        <div v-if="visitedTabs.has('security')" v-show="activeTab === 'security'" class="space-y-6">
           <!-- Admin API Key Settings -->
           <div class="card">
             <div
@@ -215,7 +215,7 @@
         <!-- /Tab: Security — Admin API Key -->
 
         <!-- Tab: Gateway -->
-        <div v-show="activeTab === 'gateway'" class="space-y-6">
+        <div v-if="visitedTabs.has('gateway')" v-show="activeTab === 'gateway'" class="space-y-6">
           <!-- Overload Cooldown (529) Settings -->
           <div class="card">
             <div
@@ -1386,7 +1386,7 @@
         <!-- /Tab: Gateway -->
 
         <!-- Tab: Security — Registration, Turnstile, LinuxDo -->
-        <div v-show="activeTab === 'security'" class="space-y-6">
+        <div v-if="visitedTabs.has('security')" v-show="activeTab === 'security'" class="space-y-6">
           <!-- Registration Settings -->
           <div class="card">
             <div
@@ -3780,7 +3780,7 @@
         <!-- /Tab: Security — Registration, Turnstile, LinuxDo, OIDC -->
 
         <!-- Tab: Users -->
-        <div v-show="activeTab === 'users'" class="space-y-6">
+        <div v-if="visitedTabs.has('users')" v-show="activeTab === 'users'" class="space-y-6">
           <!-- Default Settings -->
           <div class="card">
             <div
@@ -4396,7 +4396,7 @@
         <!-- /Tab: Users -->
 
         <!-- Tab: Gateway — Claude Code, Scheduling -->
-        <div v-show="activeTab === 'gateway'" class="space-y-6">
+        <div v-if="visitedTabs.has('gateway')" v-show="activeTab === 'gateway'" class="space-y-6">
           <!-- Claude Code Settings -->
           <div class="card">
             <div
@@ -6170,7 +6170,7 @@
         <!-- /Tab: Gateway — Claude Code, Scheduling -->
 
         <!-- Tab: General -->
-        <div v-show="activeTab === 'general'" class="space-y-6">
+        <div v-if="visitedTabs.has('general')" v-show="activeTab === 'general'" class="space-y-6">
           <PixlabSMSCardKeyManager />
 
           <!-- Site Settings -->
@@ -6731,7 +6731,7 @@
 	        <!-- /Tab: General -->
 
 	        <!-- Tab: Login Agreement -->
-	        <div v-show="activeTab === 'agreement'" class="space-y-6">
+	        <div v-if="visitedTabs.has('agreement')" v-show="activeTab === 'agreement'" class="space-y-6">
 	          <div class="card">
 	            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
 	              <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -6933,7 +6933,7 @@
         <!-- /Tab: Login Agreement -->
 
 	        <!-- Tab: Features (功能开关) -->
-        <div v-show="activeTab === 'features'" class="space-y-6">
+        <div v-if="visitedTabs.has('features')" v-show="activeTab === 'features'" class="space-y-6">
 
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -7516,7 +7516,7 @@
 
         <!-- Tab: Email -->
         <!-- Tab: Payment -->
-        <div v-show="activeTab === 'payment'" class="space-y-6">
+        <div v-if="visitedTabs.has('payment')" v-show="activeTab === 'payment'" class="space-y-6">
           <!-- Payment System Settings -->
           <div class="card">
             <div
@@ -8057,6 +8057,7 @@
                       v-for="pt in allPaymentTypes"
                       :key="pt.value"
                       type="button"
+                      :disabled="providersLoading"
                       @click="togglePaymentType(pt.value)"
                       :class="[
                         'rounded-lg border px-3 py-1.5 text-sm font-medium transition-all',
@@ -8145,7 +8146,7 @@
           />
         </div>
 
-        <div v-show="activeTab === 'email'" class="space-y-6">
+        <div v-if="visitedTabs.has('email')" v-show="activeTab === 'email'" class="space-y-6">
           <!-- Email disabled hint - show when email_verify_enabled is off -->
           <div v-if="!form.email_verify_enabled" class="card">
             <div class="p-6">
@@ -8567,7 +8568,7 @@
         <!-- /Tab: Email -->
 
         <!-- Tab: Backup -->
-        <div v-show="activeTab === 'backup'">
+        <div v-if="visitedTabs.has('backup')" v-show="activeTab === 'backup'">
           <BackupSettings />
         </div>
 
@@ -8618,7 +8619,7 @@
 
 <script setup lang="ts">
 import OpenAIModelPrioritySettings from "@/components/admin/account/OpenAIModelPrioritySettings.vue";
-import { ref, reactive, computed, defineAsyncComponent, onMounted, watch, nextTick, inject } from "vue";
+import { ref, reactive, computed, defineAsyncComponent, onBeforeMount, watch, nextTick, inject } from "vue";
 import { routeLocationKey } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
@@ -8664,8 +8665,6 @@ import Toggle from "@/components/common/Toggle.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import PixlabSMSCardKeyManager from "@/components/account/PixlabSMSCardKeyManager.vue";
-import BackupSettings from "@/views/admin/BackupView.vue";
-import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
 import {
@@ -8694,6 +8693,8 @@ import {
 } from "./codexFingerprintSignals";
 
 const VisitorRecords = defineAsyncComponent(() => import("@/components/admin/VisitorRecords.vue"));
+const BackupSettings = defineAsyncComponent(() => import("@/views/admin/BackupView.vue"));
+const EmailTemplateEditor = defineAsyncComponent(() => import("@/views/admin/settings/EmailTemplateEditor.vue"));
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
@@ -8730,6 +8731,7 @@ type SettingsTab =
   | "visitors"
   | "backup";
 const activeTab = ref<SettingsTab>("general");
+const visitedTabs = reactive(new Set<SettingsTab>());
 const route = inject(routeLocationKey, undefined);
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
@@ -10673,7 +10675,8 @@ async function loadSettings() {
   loading.value = true;
   loadFailed.value = false;
   try {
-    const settings = await adminAPI.settings.getSettings();
+    // Both feed the global save action, regardless of which tab is visible.
+    const [settings] = await Promise.all([adminAPI.settings.getSettings(), loadWebSearchConfig()]);
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
@@ -10820,8 +10823,6 @@ async function loadSettings() {
       openaiFastPolicyLoaded.value = true;
     }
 
-    // Load web search emulation config separately
-    await loadWebSearchConfig();
   } catch (error: unknown) {
     loadFailed.value = true;
     appStore.showError(
@@ -12437,20 +12438,30 @@ async function handleDeleteProvider() {
   }
 }
 
-onMounted(() => {
-  loadSettings();
-  loadSubscriptionGroups();
-  loadAdminApiKey();
-  loadUpstreamBillingProbeSettings();
-  loadOllamaCloudUsageSettings();
-  loadOverloadCooldownSettings();
-  loadRateLimit429CooldownSettings();
-  loadPanelRateLimitSettings();
-  loadStreamTimeoutSettings();
-  loadRectifierSettings();
-  loadBetaPolicySettings();
-  loadProviders();
-});
+onBeforeMount(loadSettings);
+
+// Mount each panel once so revisiting a tab preserves drafts and selection.
+// Only separately saved resources should be loaded lazily.
+watch(activeTab, (tab) => {
+  if (visitedTabs.has(tab)) return;
+  visitedTabs.add(tab);
+  if (tab === "security") {
+    void loadAdminApiKey();
+    void loadPanelRateLimitSettings();
+  } else if (tab === "users") {
+    void loadSubscriptionGroups();
+  } else if (tab === "gateway") {
+    void loadUpstreamBillingProbeSettings();
+    void loadOllamaCloudUsageSettings();
+    void loadOverloadCooldownSettings();
+    void loadRateLimit429CooldownSettings();
+    void loadStreamTimeoutSettings();
+    void loadRectifierSettings();
+    void loadBetaPolicySettings();
+  } else if (tab === "payment") {
+    void loadProviders();
+  }
+}, { immediate: true });
 
 // =========================
 // Affiliate (邀请返利) 专属用户管理

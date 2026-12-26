@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DataTable from '../DataTable.vue'
@@ -45,6 +46,60 @@ describe('DataTable', () => {
   beforeEach(() => {
     stubDesktopMatchMedia()
     localStorage.clear()
+  })
+
+  it('updates sticky shadows without expanding or rendering action slots again', async () => {
+    let resize = () => {}
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { resize = cb }
+      observe() {}
+      disconnect = disconnect
+    })
+    try {
+      const actions = vi.fn(({ expanded }: { expanded: boolean }) =>
+        h('div', [h('button', expanded ? 'Expanded' : 'Edit')]))
+      const wrapper = mount(DataTable, {
+        props: { columns: [{ key: 'actions', label: 'Actions' }], data: [{ id: 1 }] },
+        slots: { 'cell-actions': actions }
+      })
+      await wrapper.vm.$nextTick()
+      const el = wrapper.get('.table-wrapper').element
+      Object.defineProperty(el, 'scrollWidth', { value: 720 })
+      Object.defineProperty(el, 'clientWidth', { value: 320, configurable: true })
+      const renders = actions.mock.calls.length
+      resize()
+      await wrapper.vm.$nextTick()
+      expect(el.classList.contains('is-scrollable')).toBe(true)
+      Object.defineProperty(el, 'clientWidth', { value: 800 })
+      resize()
+      await wrapper.vm.$nextTick()
+      expect(el.classList.contains('is-scrollable')).toBe(false)
+      expect(actions).toHaveBeenCalledTimes(renders)
+      expect(wrapper.get('tbody button').text()).toBe('Edit')
+      wrapper.unmount()
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('only tracks virtual rows while a page exceeds the threshold', async () => {
+    const data = Array.from({ length: 12 }, (_, i) => ({ id: i + 1 }))
+    const wrapper = mount(DataTable, {
+      props: { columns: [{ key: 'id', label: 'ID' }], data: data.slice(0, 2), virtualizeThreshold: 3 }
+    })
+    await wrapper.vm.$nextTick()
+    const exposed = (wrapper.vm as any).virtualizer
+    const instance = exposed?.value ?? exposed
+    expect(instance.options.enabled).toBe(false)
+    await wrapper.setProps({ data })
+    expect(instance.options.enabled).toBe(true)
+    expect(wrapper.findAll('tbody tr[data-index]').length).toBeGreaterThan(0)
+    await wrapper.setProps({ data: data.slice(4, 6) })
+    expect(instance.options.enabled).toBe(false)
+    expect(wrapper.findAll('tbody tr[data-index]').map(row => row.text())).toEqual(['5', '6'])
+    wrapper.unmount()
   })
 
   it('renders paired sort arrows and highlights the active direction', async () => {

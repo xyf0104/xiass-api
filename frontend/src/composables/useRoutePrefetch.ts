@@ -15,6 +15,39 @@ import type { RouteLocationNormalized, Router } from 'vue-router'
  */
 type ComponentImportFn = () => Promise<unknown>
 
+// Share imports between idle preloading and the sidebar. No route data or
+// component instances are cached here, and a failed import can be retried.
+const warmed = new WeakSet<ComponentImportFn>()
+
+function canPrefetch() {
+  const connection = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string }
+  }).connection
+  return !connection?.saveData && !connection?.effectiveType?.endsWith('2g')
+}
+
+async function prefetchComponent(importFn: ComponentImportFn) {
+  if (warmed.has(importFn)) return
+  warmed.add(importFn)
+  try {
+    await importFn()
+  } catch (error) {
+    warmed.delete(importFn)
+    if (import.meta.env.DEV) console.debug('[Prefetch] Failed to prefetch component:', error)
+  }
+}
+
+function getComponentImporter(router: Router | undefined, path: string): ComponentImportFn | null {
+  const component = router?.getRoutes().find(r => r.path === path)?.components?.default
+  return typeof component === 'function' ? component as ComponentImportFn : null
+}
+
+export function prefetchMenuRoute(router: Router, path: string) {
+  if (!canPrefetch() || !path.startsWith('/') || path.startsWith('//')) return
+  const importer = getComponentImporter(router, path)
+  if (importer) void prefetchComponent(importer)
+}
+
 /**
  * 预加载邻接表：定义每个路由应该预加载哪些相邻路由
  * 只存储路由路径，不存储 import 函数，避免打包问题
@@ -77,43 +110,10 @@ export function useRoutePrefetch(router?: Router) {
   const prefetchedRoutes = ref<Set<string>>(new Set())
 
   /**
-   * 从路由配置中获取组件的 import 函数
-   */
-  const getComponentImporter = (path: string): ComponentImportFn | null => {
-    if (!router) return null
-
-    const routes = router.getRoutes()
-    const route = routes.find((r) => r.path === path)
-
-    if (route && route.components?.default) {
-      const component = route.components.default
-      // 检查是否是懒加载组件（函数形式）
-      if (typeof component === 'function') {
-        return component as ComponentImportFn
-      }
-    }
-    return null
-  }
-
-  /**
    * 获取当前路由应该预加载的路由路径列表
    */
   const getPrefetchPaths = (route: RouteLocationNormalized): string[] => {
     return PREFETCH_ADJACENCY[route.path] || []
-  }
-
-  /**
-   * 执行单个组件的预加载
-   */
-  const prefetchComponent = async (importFn: ComponentImportFn): Promise<void> => {
-    try {
-      await importFn()
-    } catch (error) {
-      // 静默处理预加载错误
-      if (import.meta.env.DEV) {
-        console.debug('[Prefetch] Failed to prefetch component:', error)
-      }
-    }
   }
 
   /**
@@ -132,10 +132,7 @@ export function useRoutePrefetch(router?: Router) {
   const triggerPrefetch = (route: RouteLocationNormalized): void => {
     cancelPendingPrefetch()
 
-    const connection = (navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string }
-    }).connection
-    if (connection?.saveData || connection?.effectiveType?.endsWith('2g')) return
+    if (!canPrefetch()) return
 
     const prefetchPaths = getPrefetchPaths(route)
     if (prefetchPaths.length === 0) return
@@ -147,14 +144,7 @@ export function useRoutePrefetch(router?: Router) {
         const routePath = route.path
         if (prefetchedRoutes.value.has(routePath)) return
 
-        // 获取需要预加载的组件 import 函数
-        const importFns: ComponentImportFn[] = []
-        for (const path of prefetchPaths) {
-          const importFn = getComponentImporter(path)
-          if (importFn) {
-            importFns.push(importFn)
-          }
-        }
+        const importFns = getPrefetchConfig(route)
 
         if (importFns.length > 0) {
           Promise.all(importFns.map(prefetchComponent)).then(() => {
@@ -188,7 +178,7 @@ export function useRoutePrefetch(router?: Router) {
     const paths = getPrefetchPaths(route)
     const importFns: ComponentImportFn[] = []
     for (const path of paths) {
-      const importFn = getComponentImporter(path)
+      const importFn = getComponentImporter(router, path)
       if (importFn) importFns.push(importFn)
     }
     return importFns

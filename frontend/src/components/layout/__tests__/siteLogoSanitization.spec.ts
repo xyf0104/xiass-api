@@ -40,7 +40,9 @@ describe('HomeView runtime wiring', () => {
   })
 
   it('removes the particle resize listener when the home page unmounts', () => {
-    expect(homeViewSource).toContain("window.addEventListener('resize', resize)")
-    expect(homeViewSource).toContain("window.removeEventListener('resize', homeResizeHandler)")
+    const particles = readFileSync(resolve(dir, '../../../composables/useBackgroundParticles.ts'), 'utf8')
+    expect(homeViewSource).toContain("useBackgroundParticles(homeCanvasRef, 'home')")
+    expect(particles).toContain("window.addEventListener('resize', sync)")
+    expect(particles).toContain("window.removeEventListener('resize', sync)")
   })
 })

@@ -3,16 +3,17 @@ import { createPinia, setActivePinia } from 'pinia'
 
 const complianceApiMocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
+  accept: vi.fn(),
 }))
 
 vi.mock('@/api/admin/compliance', () => ({
   default: {
     getStatus: complianceApiMocks.getStatus,
-    accept: vi.fn(),
+    accept: complianceApiMocks.accept,
   },
   adminComplianceAPI: {
     getStatus: complianceApiMocks.getStatus,
-    accept: vi.fn(),
+    accept: complianceApiMocks.accept,
   },
 }))
 
@@ -22,6 +23,35 @@ describe('admin compliance status', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     complianceApiMocks.getStatus.mockReset()
+    complianceApiMocks.accept.mockReset()
+  })
+
+  it('defers first admin reads until acknowledgement, without dropping drafts on a later check', async () => {
+    const store = useAdminComplianceStore()
+    complianceApiMocks.getStatus.mockResolvedValue({ required: true })
+    const checking = store.fetchStatus()
+    expect(store.deferInitialReads).toBe(true)
+    await checking
+    expect(store.deferInitialReads).toBe(true)
+    complianceApiMocks.accept.mockRejectedValueOnce(new Error('not accepted'))
+    await expect(store.accept('test')).rejects.toThrow('not accepted')
+    expect(store.deferInitialReads).toBe(true)
+    complianceApiMocks.accept.mockResolvedValue({ required: false })
+    await store.accept('test')
+    expect(store.deferInitialReads).toBe(false)
+    store.requireAcknowledgement()
+    expect(store.shouldShow).toBe(true)
+    expect(store.deferInitialReads).toBe(false)
+    store.reset()
+    await store.fetchStatus()
+    expect(store.deferInitialReads).toBe(true)
+  })
+
+  it('does not leave a permanent loading screen after a failed status check', async () => {
+    const store = useAdminComplianceStore()
+    complianceApiMocks.getStatus.mockRejectedValueOnce(new Error('offline'))
+    await expect(store.fetchStatus()).rejects.toThrow('offline')
+    expect(store.deferInitialReads).toBe(false)
   })
 
   it('coalesces concurrent status checks into one request', async () => {
@@ -60,5 +90,6 @@ describe('admin compliance status', () => {
     await expect(first).resolves.toEqual(await second)
     expect(store.loading).toBe(false)
     expect(store.initialized).toBe(true)
+    expect(store.deferInitialReads).toBe(false)
   })
 })

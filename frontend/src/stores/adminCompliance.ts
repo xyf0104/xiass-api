@@ -12,10 +12,15 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
   const submitting = ref(false)
   const initialized = ref(false)
   const forceVisible = ref(false)
+  const started = ref(false)
   let statusRequest: Promise<AdminComplianceStatus> | null = null
 
   const required = computed(() => status.value?.required === true)
   const shouldShow = computed(() => required.value || forceVisible.value)
+  // Only defer the first mount. A later acknowledgement must not discard
+  // drafts in an already mounted view. The server still enforces every read.
+  const deferInitialReads = computed(() => !started.value &&
+    (shouldShow.value || (!initialized.value && loading.value)))
   const currentLocale = computed(() => getLocale())
   const expectedPhrase = computed(() => {
     if (currentLocale.value === 'zh') {
@@ -36,6 +41,7 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
         status.value = nextStatus
         initialized.value = true
         forceVisible.value = nextStatus.required
+        if (!nextStatus.required) started.value = true
         return nextStatus
       })
       .finally(() => {
@@ -58,6 +64,7 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
       }, grantId)
       status.value = nextStatus
       forceVisible.value = nextStatus.required
+      if (!nextStatus.required) started.value = true
       return nextStatus
     } finally {
       submitting.value = false
@@ -87,6 +94,7 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
     submitting.value = false
     initialized.value = false
     forceVisible.value = false
+    started.value = false
   }
 
   return {
@@ -96,6 +104,7 @@ export const useAdminComplianceStore = defineStore('adminCompliance', () => {
     initialized,
     required,
     shouldShow,
+    deferInitialReads,
     expectedPhrase,
     fetchStatus,
     accept,

@@ -183,7 +183,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useSubscriptionStore } from '@/stores'
@@ -367,12 +367,23 @@ function handleViewportChange() {
   updatePopoverPosition()
 }
 
-onMounted(() => {
+watch(tooltipOpen, (open, _, onCleanup) => {
+  if (!open) return
   document.addEventListener('click', handleClickOutside)
   window.addEventListener('resize', handleViewportChange)
   window.addEventListener('scroll', handleViewportChange, true)
   window.visualViewport?.addEventListener('resize', handleViewportChange)
   window.visualViewport?.addEventListener('scroll', handleViewportChange)
+  onCleanup(() => {
+    document.removeEventListener('click', handleClickOutside)
+    window.removeEventListener('resize', handleViewportChange)
+    window.removeEventListener('scroll', handleViewportChange, true)
+    window.visualViewport?.removeEventListener('resize', handleViewportChange)
+    window.visualViewport?.removeEventListener('scroll', handleViewportChange)
+  })
+})
+
+onMounted(() => {
   // Trigger initial fetch if not already loaded
   // The actual data loading is handled by App.vue globally
   if (!subscriptionFeatureEnabled.value) return
@@ -381,13 +392,6 @@ onMounted(() => {
   })
 })
 
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside)
-  window.removeEventListener('resize', handleViewportChange)
-  window.removeEventListener('scroll', handleViewportChange, true)
-  window.visualViewport?.removeEventListener('resize', handleViewportChange)
-  window.visualViewport?.removeEventListener('scroll', handleViewportChange)
-})
 </script>
 
 <style scoped>

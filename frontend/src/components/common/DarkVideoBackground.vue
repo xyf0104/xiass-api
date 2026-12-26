@@ -1,10 +1,12 @@
 <template>
   <div class="theme-video-background pointer-events-none fixed inset-0" aria-hidden="true">
     <img
+      v-if="!isDark || activePoster === 'light'"
       ref="lightPosterRef"
+      decoding="async"
       class="theme-video-background__media theme-video-background__poster theme-video-background__media--light"
       :class="[
-        { 'theme-video-background__media--active': !isDark },
+        { 'theme-video-background__media--active': activePoster === 'light' },
         { 'theme-video-background__media--blurred': blurred }
       ]"
       :src="lightPoster"
@@ -13,7 +15,7 @@
       @error="handlePosterSettled('light')"
     />
     <video
-      v-if="!isDark"
+      v-if="!isDark && motionAllowed && activePoster === 'light'"
       ref="lightVideoRef"
       class="theme-video-background__media theme-video-background__video theme-video-background__media--light"
       :class="[
@@ -29,10 +31,12 @@
       @ended="handleEnded('light')"
     ></video>
     <img
+      v-if="isDark || activePoster === 'dark'"
       ref="darkPosterRef"
+      decoding="async"
       class="theme-video-background__media theme-video-background__poster theme-video-background__media--dark"
       :class="[
-        { 'theme-video-background__media--active': isDark },
+        { 'theme-video-background__media--active': activePoster === 'dark' },
         { 'theme-video-background__media--blurred': blurred }
       ]"
       :src="darkPoster"
@@ -41,7 +45,7 @@
       @error="handlePosterSettled('dark')"
     />
     <video
-      v-if="isDark"
+      v-if="isDark && motionAllowed && activePoster === 'dark'"
       ref="darkVideoRef"
       class="theme-video-background__media theme-video-background__video theme-video-background__media--dark"
       :class="[
@@ -60,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { notifyThemeBackgroundReady } from '@/utils/theme'
 
 type ThemeVideo = 'light' | 'dark'
@@ -94,8 +98,13 @@ const lightPosterRef = ref<HTMLImageElement | null>(null)
 const darkLoopFading = ref(false)
 const lightLoopFading = ref(false)
 const isDark = ref(props.forceTheme ? props.forceTheme === 'dark' : document.documentElement.classList.contains('dark'))
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection
+const motionAllowed = ref(false)
 const resetInProgress: Record<ThemeVideo, boolean> = { light: false, dark: false }
-const posterSettled: Record<ThemeVideo, boolean> = { light: false, dark: false }
+// Keep the previous poster until the next one settles. Only then start the
+// much larger video, so it never competes with its own placeholder.
+const activePoster = ref<ThemeVideo | null>(null)
 let themeObserver: MutationObserver | null = null
 let unmounted = false
 
@@ -116,15 +125,15 @@ function themeIsVisible(theme: ThemeVideo): boolean {
 }
 
 function handlePosterSettled(theme: ThemeVideo) {
-  posterSettled[theme] = true
-  if (themeIsVisible(theme)) notifyThemeBackgroundReady(theme)
+  if (unmounted || !themeIsVisible(theme)) return
+  activePoster.value = theme
+  notifyThemeBackgroundReady(theme)
+  syncPlayback()
 }
 
 function notifyIfActivePosterSettled() {
   const theme: ThemeVideo = isDark.value ? 'dark' : 'light'
-  const poster = posterFor(theme)
-  if (poster?.complete) posterSettled[theme] = true
-  if (posterSettled[theme]) notifyThemeBackgroundReady(theme)
+  if (posterFor(theme)?.complete) handlePosterSettled(theme)
 }
 
 function setLoopFading(theme: ThemeVideo, fading: boolean) {
@@ -170,21 +179,21 @@ async function resetLoop(theme: ThemeVideo) {
   resetInProgress[theme] = true
   setLoopFading(theme, true)
   await wait(950)
-  if (unmounted) return
+  if (unmounted || video !== videoFor(theme)) return
 
   video.pause()
   video.currentTime = 0
   configurePlaybackRate(video, playbackRateFor(theme))
 
   try {
-    if (themeIsVisible(theme)) {
+    if (themeIsVisible(theme) && !document.hidden && motionAllowed.value) {
       await video.play()
       await waitForFirstFrame(video)
     }
   } catch {
     // The poster remains visible when autoplay is temporarily unavailable.
   } finally {
-    if (!unmounted) {
+    if (!unmounted && video === videoFor(theme)) {
       setLoopFading(theme, false)
       resetInProgress[theme] = false
     }
@@ -206,34 +215,71 @@ function handleEnded(theme: ThemeVideo) {
   if (themeIsVisible(theme)) void resetLoop(theme)
 }
 
-function syncPlaybackWithTheme() {
-  isDark.value = props.forceTheme ? props.forceTheme === 'dark' : document.documentElement.classList.contains('dark')
-  notifyIfActivePosterSettled()
-
+function syncPlayback() {
+  const active: ThemeVideo = isDark.value ? 'dark' : 'light'
+  const allowed = !reducedMotion?.matches && !connection?.saveData
+  const video = videoFor(active)
+  if (!allowed) {
+    releaseVideo(video)
+    motionAllowed.value = false
+    resetInProgress[active] = false
+    setLoopFading(active, false)
+    return
+  }
+  if (document.hidden) {
+    video?.pause()
+    return
+  }
+  motionAllowed.value = true
   void nextTick(() => {
-    configurePlaybackRate(darkVideoRef.value, props.darkPlaybackRate)
-    configurePlaybackRate(lightVideoRef.value, props.lightPlaybackRate)
-    const activeVideo = isDark.value ? darkVideoRef.value : lightVideoRef.value
-    const inactiveVideo = isDark.value ? lightVideoRef.value : darkVideoRef.value
-    inactiveVideo?.pause()
-    void activeVideo?.play().catch(() => undefined)
+    if (unmounted || document.hidden || !motionAllowed.value || !themeIsVisible(active)) return
+    const current = videoFor(active)
+    configurePlaybackRate(current, playbackRateFor(active))
+    if (current?.paused && !resetInProgress[active]) void current.play().catch(() => undefined)
   })
 }
 
+function syncTheme() {
+  const dark = props.forceTheme ? props.forceTheme === 'dark' : document.documentElement.classList.contains('dark')
+  if (isDark.value === dark) return
+  const old = isDark.value ? 'dark' : 'light'
+  releaseVideo(videoFor(old))
+  resetInProgress[old] = false
+  setLoopFading(old, false)
+  isDark.value = dark
+  void nextTick(notifyIfActivePosterSettled)
+}
+
+function releaseVideo(video: HTMLVideoElement | null) {
+  if (!video) return
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+}
+
+watch(() => props.forceTheme, syncTheme)
+
 onMounted(() => {
-  syncPlaybackWithTheme()
-  themeObserver = new MutationObserver(syncPlaybackWithTheme)
+  notifyIfActivePosterSettled()
+  syncPlayback()
+  document.addEventListener('visibilitychange', syncPlayback)
+  reducedMotion?.addEventListener?.('change', syncPlayback)
+  connection?.addEventListener?.('change', syncPlayback)
+  themeObserver = new MutationObserver(syncTheme)
   themeObserver.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['class']
   })
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
   unmounted = true
+  document.removeEventListener('visibilitychange', syncPlayback)
+  reducedMotion?.removeEventListener?.('change', syncPlayback)
+  connection?.removeEventListener?.('change', syncPlayback)
   themeObserver?.disconnect()
-  darkVideoRef.value?.pause()
-  lightVideoRef.value?.pause()
+  releaseVideo(darkVideoRef.value)
+  releaseVideo(lightVideoRef.value)
 })
 </script>
 
@@ -257,6 +303,11 @@ onUnmounted(() => {
   transform: scale(1.03);
   transform-origin: center;
   transition: opacity 520ms ease, filter 520ms ease;
+}
+
+.theme-video-background__poster {
+  /* The previous poster is unmounted in the same frame as the new one. */
+  transition: filter 520ms ease;
 }
 
 .theme-video-background__video {

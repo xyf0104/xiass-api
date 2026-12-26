@@ -197,6 +197,35 @@ describe('admin UsageView route filters', () => {
     vi.useRealTimers()
   })
 
+  it('starts chart requests immediately but leaves the first paint to the rows', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    expect(getModelStats).toHaveBeenCalledTimes(1)
+    expect(getSnapshotV2).toHaveBeenCalledTimes(1)
+    expect((wrapper.vm as any).deferCharts).toBe(true)
+    await vi.advanceTimersByTimeAsync(48)
+    expect((wrapper.vm as any).deferCharts).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not block charts indefinitely on a slow list', async () => {
+    list.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(200)
+    expect((wrapper.vm as any).deferCharts).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('cancels scheduled chart work on navigation', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(vm.deferCharts).toBe(true)
+  })
+
   it('shows the routed user while applying user_id to usage requests', async () => {
     routeQuery.user_id = '42'
     getById.mockResolvedValue({ id: 42, email: 'route-user@test.com' })

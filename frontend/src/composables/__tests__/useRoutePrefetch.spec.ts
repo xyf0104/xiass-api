@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { RouteLocationNormalized, Router, RouteRecordNormalized } from 'vue-router'
 
-import { useRoutePrefetch, _adminPrefetchMap, _userPrefetchMap } from '../useRoutePrefetch'
+import { prefetchMenuRoute, useRoutePrefetch, _adminPrefetchMap, _userPrefetchMap } from '../useRoutePrefetch'
 
 // Mock 路由对象
 const createMockRoute = (path: string): RouteLocationNormalized => ({
@@ -113,6 +113,40 @@ describe('useRoutePrefetch', () => {
   })
 
   describe('triggerPrefetch', () => {
+    it('shares in-flight imports between menu intent and idle without navigating', async () => {
+      const importer = vi.fn().mockResolvedValue({ default: {} })
+      const router = {
+        getRoutes: () => [{ path: '/keys', components: { default: importer } }],
+        push: vi.fn()
+      } as unknown as Router
+      prefetchMenuRoute(router, '/keys')
+      prefetchMenuRoute(router, '/keys')
+      useRoutePrefetch(router).triggerPrefetch(createMockRoute('/dashboard'))
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(importer).toHaveBeenCalledTimes(1)
+      expect(router.push).not.toHaveBeenCalled()
+    })
+
+    it('does not prefetch external or unknown links, retries failures and respects save-data', async () => {
+      const importer = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({})
+      const router = { getRoutes: () => [{ path: '/keys', components: { default: importer } }] } as unknown as Router
+      prefetchMenuRoute(router, '//elsewhere/keys')
+      prefetchMenuRoute(router, '/other')
+      const property = Object.getOwnPropertyDescriptor(navigator, 'connection')
+      try {
+        Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } })
+        prefetchMenuRoute(router, '/keys')
+        expect(importer).not.toHaveBeenCalled()
+      } finally {
+        if (property) Object.defineProperty(navigator, 'connection', property)
+        else Reflect.deleteProperty(navigator, 'connection')
+      }
+      prefetchMenuRoute(router, '/keys')
+      await Promise.resolve()
+      prefetchMenuRoute(router, '/keys')
+      expect(importer).toHaveBeenCalledTimes(2)
+    })
+
     it('应该在浏览器空闲时触发预加载', async () => {
       const { triggerPrefetch, prefetchedRoutes } = useRoutePrefetch(mockRouter)
       const route = createMockRoute('/admin/dashboard')

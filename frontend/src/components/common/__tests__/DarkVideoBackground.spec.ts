@@ -1,0 +1,60 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import DarkVideoBackground from '../DarkVideoBackground.vue'
+
+describe('theme media loading', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    delete document.documentElement.dataset.themeBackgroundReady
+  })
+
+  it('loads only the selected theme, keeping the old poster visible until the next one settles', async () => {
+    const motion = Object.assign(new EventTarget(), { matches: false })
+    vi.stubGlobal('matchMedia', () => motion)
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const release = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    const wrapper = mount(DarkVideoBackground, { props: { forceTheme: 'dark' } })
+    expect(wrapper.findAll('img')).toHaveLength(1)
+    expect(wrapper.get('img').attributes('src')).toContain('dark')
+    expect(wrapper.find('video').exists()).toBe(false)
+    await wrapper.get('img').trigger('load')
+    await flushPromises()
+    expect(wrapper.get('video').attributes('src')).toContain('dark')
+    expect(play).toHaveBeenCalled()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    pause.mockClear()
+    play.mockClear()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(pause).toHaveBeenCalledOnce()
+    expect(play).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(play).toHaveBeenCalledOnce()
+    pause.mockClear()
+    await wrapper.setProps({ forceTheme: 'light' })
+    expect(pause).toHaveBeenCalled()
+    expect(wrapper.get('img.theme-video-background__media--active').attributes('src')).toContain('dark')
+    expect(wrapper.find('video').exists()).toBe(false)
+    await wrapper.get('img[src*="light"]').trigger('load')
+    await flushPromises()
+    expect(wrapper.findAll('img')).toHaveLength(1)
+    expect(wrapper.get('video').attributes('src')).toContain('light')
+    release.mockClear()
+    motion.matches = true
+    motion.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(wrapper.find('video').exists()).toBe(false)
+    expect(release).toHaveBeenCalledOnce()
+    expect(wrapper.get('img').attributes('src')).toContain('light')
+    motion.matches = false
+    motion.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(wrapper.get('video').attributes('src')).toContain('light')
+    wrapper.unmount()
+  })
+})

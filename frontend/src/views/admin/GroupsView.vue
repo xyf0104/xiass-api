@@ -5013,7 +5013,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch, defineAsyncComponent } from "vue";
+import { ref, reactive, computed, onBeforeMount, onMounted, onUnmounted, watch, defineAsyncComponent } from "vue";
 import { useWeekendDiscount, formatPromotionRate } from '@/composables/useWeekendDiscount';
 const { multiplier: weekendMultiplier, active: weekendActive } = useWeekendDiscount();
 const WeekendDiscountDialog = defineAsyncComponent(() => import('@/components/admin/group/WeekendDiscountDialog.vue'));
@@ -5971,6 +5971,7 @@ const restoreUserAccountAllowlist = async () => {
 };
 
 const openRequestedAccountAllowlist = () => {
+  if (abortController?.signal.aborted) return;
   const query = route?.query ?? {};
   const groupID = Number(query.user_account_allowlist_group);
   const accountID = Number(query.user_account_allowlist_account);
@@ -8241,8 +8242,11 @@ const saveSortOrder = async () => {
   }
 };
 
-onMounted(() => {
+onBeforeMount(() => {
   void loadGroups().then(openRequestedAccountAllowlist);
+});
+
+onMounted(() => {
   if (!authStore.isSimpleMode) {
     startCapacityRefresh();
     startGroupUsageRefresh();
@@ -8252,6 +8256,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  abortController?.abort();
   clearRuntimeUserSearch();
   stopRuntimeConcurrencyRefresh();
   stopCapacityRefresh();

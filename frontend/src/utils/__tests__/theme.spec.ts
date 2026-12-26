@@ -9,6 +9,7 @@ import {
 
 describe('theme bootstrap guard', () => {
   afterEach(() => {
+    vi.useRealTimers()
     document.documentElement.className = ''
     delete document.documentElement.dataset.theme
     delete document.documentElement.dataset.themeBackgroundReady
@@ -51,6 +52,18 @@ describe('theme bootstrap guard', () => {
 
     frames.shift()?.(0)
     expect(document.documentElement.dataset.themeBooting).toBeUndefined()
+  })
+
+  it('shows a usable page even when the theme poster never finishes loading', () => {
+    vi.useFakeTimers()
+    const bg = document.createElement('div')
+    bg.className = 'theme-video-background'
+    document.body.appendChild(bg)
+    document.documentElement.dataset.themeBooting = 'true'
+    releaseThemeBootstrapGuard()
+    vi.advanceTimersByTime(200)
+    expect(document.documentElement.dataset.themeBooting).toBeUndefined()
+    bg.remove()
   })
 
   it('keeps the application hidden until the active theme background is ready', () => {

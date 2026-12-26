@@ -221,7 +221,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeMount, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
@@ -407,7 +407,7 @@ const billingModeOptions = computed<SelectOption[]>(() => [
   { value: 'video', label: t('admin.usage.billingModeVideo') },
 ])
 
-const apiKeys = ref<ApiKey[]>([])
+const apiKeys = ref<Pick<ApiKey, 'id' | 'name'>[]>([])
 const groups = ref<Group[]>([])
 const modelOptionValues = ref<string[]>([])
 
@@ -550,11 +550,12 @@ const applyFilters = () => {
 }
 
 const refreshData = () => {
-  void loadLogs()
+  const logs = loadLogs()
   void loadStats()
   void loadModelStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
+  return logs
 }
 
 const resetFilters = () => {
@@ -862,27 +863,24 @@ const handleColumnDropdownViewportChange = () => {
   if (showColumnDropdown.value) updateColumnDropdownPosition()
 }
 
-const loadApiKeys = async () => {
-  const firstPage = await keysAPI.list(1, 100)
-  const keys = [...firstPage.items]
-  for (let page = 2; page <= firstPage.pages && keys.length > 0; page++) {
-    const response = await keysAPI.list(page, 100)
-    if (response.items.length === 0) break
-    keys.push(...response.items)
-  }
-  return keys
-}
+const filterController = new AbortController()
+let filterTimer: number | undefined
 
-const loadFilterOptions = async () => {
+const loadKeyOptions = async () => {
+  const { signal } = filterController
+  const keys: Pick<ApiKey, 'id' | 'name'>[] = []
   try {
-    const [keys, availableGroups] = await Promise.all([
-      loadApiKeys(),
-      userGroupsAPI.getAvailable(),
-    ])
+    let pages = 1
+    for (let page = 1; page <= pages; page++) {
+      const response = await keysAPI.list(page, 100, undefined, { signal })
+      if (signal.aborted) return
+      if (!response.items.length) break
+      if (page === 1) pages = response.pages
+      for (const { id, name } of response.items) keys.push({ id, name })
+    }
     apiKeys.value = keys
-    groups.value = availableGroups
   } catch (error) {
-    console.error('Failed to load usage filter options:', error)
+    if (!signal.aborted) console.error('Failed to load usage key options:', error)
   }
 }
 
@@ -944,28 +942,48 @@ const switchToErrors = () => {
   if (errorRows.value.length === 0) void loadErrors()
 }
 
-onMounted(() => {
+onBeforeMount(() => {
   loadSavedColumns()
   loadSavedErrColumns()
+  const logs = refreshData()
+  void userGroupsAPI.getAvailable().then(result => {
+    if (!filterController.signal.aborted) groups.value = result
+  }).catch(error => console.error('Failed to load usage group options:', error))
+
+  // Give the visible records a head start over the much larger, paginated
+  // key selector. A slow log query must not block access to the filters.
+  const startKeys = () => {
+    if (filterTimer === undefined || filterController.signal.aborted) return
+    window.clearTimeout(filterTimer)
+    filterTimer = undefined
+    void loadKeyOptions()
+  }
+  filterTimer = window.setTimeout(startKeys, 65)
+  void logs.then(startKeys)
+})
+
+watch(showColumnDropdown, (visible, _, onCleanup) => {
+  if (!visible) return
   document.addEventListener('click', handleColumnClickOutside)
   window.addEventListener('scroll', handleColumnDropdownViewportChange, true)
   window.addEventListener('resize', handleColumnDropdownViewportChange)
   window.visualViewport?.addEventListener('resize', handleColumnDropdownViewportChange)
   window.visualViewport?.addEventListener('scroll', handleColumnDropdownViewportChange)
-  void loadFilterOptions()
-  refreshData()
+  onCleanup(() => {
+    document.removeEventListener('click', handleColumnClickOutside)
+    window.removeEventListener('scroll', handleColumnDropdownViewportChange, true)
+    window.removeEventListener('resize', handleColumnDropdownViewportChange)
+    window.visualViewport?.removeEventListener('resize', handleColumnDropdownViewportChange)
+    window.visualViewport?.removeEventListener('scroll', handleColumnDropdownViewportChange)
+  })
 })
 
 onUnmounted(() => {
+  statsReqSeq++
+  modelStatsReqSeq++
+  chartReqSeq++
   abortController?.abort()
-  document.removeEventListener('click', handleColumnClickOutside)
-  window.removeEventListener('scroll', handleColumnDropdownViewportChange, true)
-  window.removeEventListener('resize', handleColumnDropdownViewportChange)
-  window.visualViewport?.removeEventListener('resize', handleColumnDropdownViewportChange)
-  window.visualViewport?.removeEventListener('scroll', handleColumnDropdownViewportChange)
-})
-
-watch(endpointDistributionSource, () => {
-  // Endpoint source switching is handled by the chart component using already loaded stats.
+  window.clearTimeout(filterTimer)
+  filterController.abort()
 })
 </script>

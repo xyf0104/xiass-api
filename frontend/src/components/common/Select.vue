@@ -120,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -427,7 +427,13 @@ const toggle = () => {
   isOpen.value = !isOpen.value
 }
 
-watch(isOpen, (open) => {
+function onViewportScroll(event: Event) {
+  // Scrolling the list does not move its anchor.
+  if (event.target instanceof Node && dropdownRef.value?.contains(event.target)) return
+  calculateDropdownPosition()
+}
+
+watch(isOpen, (open, _, onCleanup) => {
   if (open) {
     calculateDropdownPosition()
     // Reset focused index to current selection or first item
@@ -444,11 +450,18 @@ watch(isOpen, (open) => {
     if (isSearchable.value) {
       nextTick(() => searchInputRef.value?.focus())
     }
-    // Add scroll listener to update position
-    window.addEventListener('scroll', calculateDropdownPosition, { capture: true, passive: true })
+    document.addEventListener('click', handleClickOutside)
+    window.addEventListener('scroll', onViewportScroll, { capture: true, passive: true })
     window.addEventListener('resize', calculateDropdownPosition)
     window.visualViewport?.addEventListener('resize', calculateDropdownPosition)
     window.visualViewport?.addEventListener('scroll', calculateDropdownPosition)
+    onCleanup(() => {
+      document.removeEventListener('click', handleClickOutside)
+      window.removeEventListener('scroll', onViewportScroll, true)
+      window.removeEventListener('resize', calculateDropdownPosition)
+      window.visualViewport?.removeEventListener('resize', calculateDropdownPosition)
+      window.visualViewport?.removeEventListener('scroll', calculateDropdownPosition)
+    })
   } else {
     searchQuery.value = ''
     focusedIndex.value = -1
@@ -458,10 +471,6 @@ watch(isOpen, (open) => {
       clearTimeout(remoteSearchTimer)
       remoteSearchTimer = null
     }
-    window.removeEventListener('scroll', calculateDropdownPosition, { capture: true })
-    window.removeEventListener('resize', calculateDropdownPosition)
-    window.visualViewport?.removeEventListener('resize', calculateDropdownPosition)
-    window.visualViewport?.removeEventListener('scroll', calculateDropdownPosition)
   }
 })
 
@@ -562,16 +571,7 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
-onMounted(() => {
-  document.addEventListener('click', handleClickOutside)
-})
-
 onUnmounted(() => {
-  document.removeEventListener('click', handleClickOutside)
-  window.removeEventListener('scroll', calculateDropdownPosition, { capture: true })
-  window.removeEventListener('resize', calculateDropdownPosition)
-  window.visualViewport?.removeEventListener('resize', calculateDropdownPosition)
-  window.visualViewport?.removeEventListener('scroll', calculateDropdownPosition)
   if (remoteSearchTimer) {
     clearTimeout(remoteSearchTimer)
     remoteSearchTimer = null
