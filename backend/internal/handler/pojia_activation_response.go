@@ -1,13 +1,11 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -243,23 +241,6 @@ func writePojiaActivationGeminiResponse(c *gin.Context, model string, stream boo
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 	writePojiaActivationSSEData(c, payload)
-}
-
-func writePojiaActivationWebSocket(ctx context.Context, conn *coderws.Conn, model string) error {
-	frames := pojiaActivationResponsesFrames(model)
-	for _, frame := range frames {
-		payload, err := json.Marshal(frame.payload)
-		if err != nil {
-			return err
-		}
-		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = conn.Write(writeCtx, coderws.MessageText, payload)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func mergePojiaActivationMap(base, extra gin.H) gin.H {
