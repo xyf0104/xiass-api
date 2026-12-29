@@ -169,6 +169,9 @@ func TestAccountUsageService_OpenAINonForceRefreshFailureKeepsFallback(t *testin
 	if usage.SevenDay.Utilization != 13 {
 		t.Fatalf("fallback utilization = %v, want old snapshot 13", usage.SevenDay.Utilization)
 	}
+	if usage.UpdatedAt != nil {
+		t.Fatalf("undated fallback must not get a new observation time: %v", usage.UpdatedAt)
+	}
 	if usage.SevenDay.WindowStats.Cost != 413.92 {
 		t.Fatalf("fallback DB cost = %v, want 413.92", usage.SevenDay.WindowStats.Cost)
 	}
@@ -262,6 +265,9 @@ func TestAccountUsageService_OpenAIForceRefreshReturnsMatchingQuotaAndCostSnapsh
 	}
 	if snapshotAt, parseErr := time.Parse(time.RFC3339Nano, fmt.Sprint(shadow.Extra["codex_usage_updated_at"])); parseErr != nil || !windowRepo.rangeEnd.Equal(snapshotAt) {
 		t.Fatalf("range end = %v, want quota snapshot %v (parse error: %v)", windowRepo.rangeEnd, snapshotAt, parseErr)
+	}
+	if usage.UpdatedAt == nil || !usage.UpdatedAt.Equal(windowRepo.rangeEnd) {
+		t.Fatalf("displayed sample time = %v, want quota snapshot %v", usage.UpdatedAt, windowRepo.rangeEnd)
 	}
 }
 

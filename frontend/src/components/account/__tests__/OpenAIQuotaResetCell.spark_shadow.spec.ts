@@ -222,13 +222,13 @@ describe('OpenAIQuotaResetCell reauthorization evidence', () => {
 
 describe('OpenAIQuotaResetCell ordinary OpenAI Credit display', () => {
   const mountWithQuery = (account: Account) => mount(OpenAIQuotaResetCell, {
-    props: { account, spreadActions: true },
+    props: { account },
     slots: {
       'pre-actions': '<button data-testid="active-query">查询</button>'
     }
   })
 
-  it('keeps the original three-action wrapping layout when no ordinary Credit grant exists', () => {
+  it('shows a confirmed zero balance together with the two referral actions', () => {
     const wrapper = mountWithQuery(makeAccount({
       extra: {
         codex_credits_snapshot: {
@@ -239,14 +239,15 @@ describe('OpenAIQuotaResetCell ordinary OpenAI Credit display', () => {
     }))
 
     const row = wrapper.get('[data-testid="openai-quota-action-row"]')
-    expect(row.attributes('data-action-count')).toBe('3')
+    expect(row.findAll('button')).toHaveLength(6)
     expect(row.classes()).toContain('flex-wrap')
-    expect(row.classes()).toContain('gap-4')
-    expect(wrapper.find('[data-testid="openai-codex-credits"]').exists()).toBe(false)
+    expect(row.get('[data-testid="openai-codex-credits"]').text()).toMatch(/0$/)
+    expect(row.get('[data-testid="referral-count"]').text()).toContain('—')
+    expect(row.get('[data-testid="referral-open"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('shows unlimited Credit as a fourth 10px item without wrapping', () => {
+  it('shows unlimited points and allows groups to wrap on narrow screens', () => {
     const wrapper = mountWithQuery(makeAccount({
       extra: {
         codex_credits_snapshot: {
@@ -258,11 +259,26 @@ describe('OpenAIQuotaResetCell ordinary OpenAI Credit display', () => {
 
     const row = wrapper.get('[data-testid="openai-quota-action-row"]')
     const points = wrapper.get('[data-testid="openai-codex-credits"]')
-    expect(row.attributes('data-action-count')).toBe('4')
-    expect(row.classes()).toContain('whitespace-nowrap')
-    expect(row.classes()).not.toContain('flex-wrap')
+    expect(row.classes()).toContain('flex-wrap')
+    expect(row.findAll('button')).toHaveLength(6)
     expect(points.classes()).toContain('text-[10px]')
     expect(points.text()).toContain('admin.accounts.openaiQuotaReset.codexCreditsUnlimited')
+    wrapper.unmount()
+  })
+
+  it('distinguishes missing points from zero and refreshes without spending a reset credit', async () => {
+    const wrapper = mountWithQuery(makeAccount({}))
+    const points = wrapper.get('[data-testid="openai-codex-credits"]')
+    expect(points.text()).toContain('—')
+    vi.mocked(refreshOpenAIQuota).mockResolvedValueOnce({
+      credits: { has_credits: true, unlimited: false, balance: '200.50' },
+      fetched_at: 1770000000,
+      cache_persisted: true
+    })
+    await points.trigger('click')
+    await flushPromises()
+    expect(points.text()).toContain('200.50')
+    expect(resetOpenAIQuota).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

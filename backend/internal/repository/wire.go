@@ -166,6 +166,7 @@ var ProviderSet = wire.NewSet(
 	NewHTTPUpstream,
 	NewPelicanBenchmarkRepository,
 	NewOpenAIOAuthClient,
+	NewOpenAIReferralClient,
 	NewGrokOAuthClient,
 	NewGeminiOAuthClient,
 	NewGeminiCliCodeAssistClient,

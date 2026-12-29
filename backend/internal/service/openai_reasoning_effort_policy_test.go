@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -25,6 +27,128 @@ func TestCanonicalRequestedReasoningEffort(t *testing.T) {
 	require.Equal(t, "high", *claude)
 
 	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-5.4"}`), "gpt-5.4"))
+
+	// GPT-6.3 Persistent mode: Codex CLI wire value ("disabled") and public API
+	// reasoning.experimental.persistent record as "persistent"; non-GPT-6.3
+	// models ignore both.
+	for _, body := range []string{
+		`{"model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`,
+		`{"model":"gpt-6.3-astra-2026-12-11","reasoning_effort":"DISABLED"}`,
+		`{"model":"gpt-6.3-astra","tools":[{"type":"clock"}],"reasoning":{"summary":"auto","experimental":{"persistent":{"deadline":"24h"}}}}`,
+	} {
+		got := CanonicalRequestedReasoningEffort([]byte(body))
+		require.NotNil(t, got, body)
+		require.Equal(t, "persistent", *got, body)
+	}
+	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-6.2-astra","reasoning":{"effort":"disabled"}}`)))
+	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-6.2-astra","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`)))
+	// Anthropic output_config.effort="disabled" is not an OpenAI persistent wire value.
+	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-6.3-astra","output_config":{"effort":"disabled"}}`)))
+
+	// Mixed top-level effort + experimental.persistent aligns with policy priority:
+	// GPT-6.3 treats experimental.persistent as persistent unless configuration_update overrides it.
+	mixedBody := []byte(`{"model":"gpt-6.3-astra","output_config":{"effort":"low"},"reasoning":{"effort":"low","experimental":{"persistent":{"deadline":"24h"}}}}`)
+	mixedReq := CanonicalRequestedReasoningEffort(mixedBody)
+	require.NotNil(t, mixedReq)
+	require.Equal(t, "persistent", *mixedReq)
+	mixedFwd := extractOpenAIReasoningEffortFromBody(mixedBody, "gpt-6.3-astra")
+	require.NotNil(t, mixedFwd)
+	require.Equal(t, "persistent", *mixedFwd)
+
+	// Flat reasoning_effort="disabled" on ExtractResponsesReasoningEffortFromBody
+	flatResp := ExtractResponsesReasoningEffortFromBody([]byte(`{"model":"gpt-6.3-astra","reasoning_effort":"disabled"}`), "gpt-6.3-astra")
+	require.NotNil(t, flatResp)
+	require.Equal(t, "persistent", *flatResp)
+
+	// ResolveRequestedReasoningEffort never derives model suffixes from admin-mapped target models.
+	require.Nil(t, ResolveRequestedReasoningEffort([]byte(`{"type":"response.create","model":"public","input":"hi"}`), "public", "gpt-5.4-max"))
+	require.Nil(t, ResolveRequestedReasoningEffort([]byte(`{"type":"response.create","model":"gpt-5.4-max","input":"hi"}`), "public", "gpt-5.4-max"))
+	wsPersistent := ResolveRequestedReasoningEffort([]byte(`{"type":"response.create","model":"public","reasoning":{"effort":"disabled"}}`), "public", "gpt-6.3-astra")
+	require.NotNil(t, wsPersistent)
+	require.Equal(t, "persistent", *wsPersistent)
+}
+
+func TestCanonicalRequestedReasoningEffortFromConfigurationUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"current turn", `[{"role":"user","content":"hi"},{"type":"configuration_update","reasoning":{"effort":"high"}}]`, "high"},
+		{"history and partial updates", `[{"type":"configuration_update","reasoning":{"effort":"high"}},{"type":"configuration_update","reasoning":{"effort":"MAX"}},{"type":"configuration_update","text":{"verbosity":"low"}},{"role":"user","content":"next"}]`, "max"},
+		{"thinking off", `[{"type":"configuration_update","reasoning":{"effort":"none"}}]`, "none"},
+		{"escaped type", `[{"type":"configuration\u005fupdate","reasoning":{"effort":"low"}}]`, "low"},
+		{"no effort selected", `[{"type":"configuration_update","text":{"verbosity":"low"}}]`, "medium"},
+		{"non-string effort", `[{"type":"configuration_update","reasoning":{"effort":123}}]`, "medium"},
+		{"nested in message", `[{"role":"user","content":[{"type":"configuration_update","reasoning":{"effort":"low"}}]}]`, "medium"},
+		{"non-array input", `{"item":{"type":"configuration_update","reasoning":{"effort":"low"}}}`, "medium"},
+		{"unknown explicit effort", `[{"type":"configuration_update","reasoning":{"effort":"unknown"}}]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"medium"},"input":` + tc.input + `}`)
+			got := CanonicalRequestedReasoningEffort(body)
+			if tc.want == "" {
+				require.Nil(t, got)
+			} else {
+				require.NotNil(t, got)
+				require.Equal(t, tc.want, *got)
+			}
+		})
+	}
+}
+
+func TestForwardedReasoningEffortFromConfigurationUpdates(t *testing.T) {
+	const astra = "gpt-6.3-astra"
+	for _, tc := range []struct{ name, model, input, want string }{
+		{"latest known effort", astra, `[{"type":"configuration_update","reasoning":{"effort":"high"}},{"type":"configuration_update","reasoning":{"effort":"max"}},{"type":"configuration_update","reasoning":{"effort":"unknown"}}]`, "max"},
+		{"back to xhigh", astra, `[{"type":"configuration_update","reasoning":{"effort":"max"}},{"type":"configuration\u005fupdate","reasoning":{"effort":"xhigh"}},{"type":"configuration_update","text":{"verbosity":"low"}}]`, "xhigh"},
+		{"legacy wire max", "gpt-5.5", `[{"type":"configuration_update","reasoning":{"effort":"max"}}]`, "max"},
+		{"gpt63 persistent records persistent", astra, `[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]`, "persistent"},
+		{"persistent superseded by low", astra, `[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"low"}}]`, "low"},
+		{"non-gpt63 ignores unrecognized disabled update", "gpt-6.2-astra", `[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]`, "low"},
+		{"ignore nested update", astra, `[{"role":"user","content":[{"type":"configuration_update","reasoning":{"effort":"max"}}]}]`, "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":%q,"reasoning":{"effort":"low"},"input":%s}`, tc.model, tc.input))
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			for _, got := range []*string{
+
+				extractOpenAIReasoningEffortFromBody(body, tc.model),
+				extractOpenAIReasoningEffort(parsed, tc.model),
+			} {
+				if tc.want == "" {
+					require.Nil(t, got)
+				} else {
+					require.NotNil(t, got)
+					require.Equal(t, tc.want, *got)
+				}
+			}
+		})
+	}
+
+	// Top-level Codex CLI "disabled" and public API reasoning.experimental.persistent
+	// both extract as "persistent" across Body, Map, and Responses/CC extractors.
+	for _, bodyStr := range []string{
+		`{"model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`,
+		`{"model":"gpt-6.3-astra","tools":[{"type":"clock"}],"reasoning":{"summary":"auto","experimental":{"persistent":{"deadline":"24h"}}}}`,
+	} {
+		body := []byte(bodyStr)
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal(body, &parsed))
+		for _, got := range []*string{
+
+			extractOpenAIReasoningEffortFromBody(body, astra),
+			extractOpenAIReasoningEffort(parsed, astra),
+			ExtractResponsesReasoningEffortFromBody(body, astra),
+		} {
+			require.NotNil(t, got, bodyStr)
+			require.Equal(t, "persistent", *got, bodyStr)
+		}
+	}
+	ccPersistent := extractCCReasoningEffortFromBody([]byte(`{"model":"gpt-6.3-astra","reasoning_effort":"disabled"}`), astra)
+	require.NotNil(t, ccPersistent)
+	require.Equal(t, "persistent", *ccPersistent)
+	require.Nil(t, extractOpenAIReasoningEffortFromBody([]byte(`{"model":"gpt-6.2-astra","reasoning":{"effort":"disabled"}}`), "gpt-6.2-astra"))
+	require.Nil(t, extractOpenAIReasoningEffortFromBody([]byte(`{"model":"gpt-6.2-astra","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`), "gpt-6.2-astra"))
 }
 
 func TestRequestedReasoningEffortContext(t *testing.T) {
@@ -35,6 +159,29 @@ func TestRequestedReasoningEffortContext(t *testing.T) {
 	got := RequestedReasoningEffortFromContext(ctx)
 	require.NotNil(t, got)
 	require.Equal(t, "max", *got)
+
+	pendingCtx := WithPendingPersistentReasoningEffort(context.Background())
+	require.Nil(t, RequestedReasoningEffortFromContext(pendingCtx))
+	require.Nil(t, RequestedReasoningEffortFromContextForModels(pendingCtx, "gpt-6.2-astra", "public"))
+	// Effective upstream model (first non-empty) wins over intermediate channel-mapped model.
+	require.Nil(t, RequestedReasoningEffortFromContextForModels(pendingCtx, "gpt-6.2-astra", "gpt-6.2-astra", "gpt-6.3-astra"))
+	resolved := RequestedReasoningEffortFromContextForModels(pendingCtx, "gpt-6.3-astra", "public")
+	require.NotNil(t, resolved)
+	require.Equal(t, "persistent", *resolved)
+
+	// Pending persistent overrides fallback fixed effort on GPT-6.3, but falls back on non-GPT-6.3.
+	mixedPendingCtx := WithPendingPersistentReasoningEffort(WithRequestedReasoningEffort(context.Background(), "low"))
+	resolvedMixed63 := RequestedReasoningEffortFromContextForModels(mixedPendingCtx, "gpt-6.3-astra", "public")
+	require.NotNil(t, resolvedMixed63)
+	require.Equal(t, "persistent", *resolvedMixed63)
+	resolvedMixed62 := RequestedReasoningEffortFromContextForModels(mixedPendingCtx, "gpt-6.2-astra", "public")
+	require.NotNil(t, resolvedMixed62)
+	require.Equal(t, "low", *resolvedMixed62)
+
+	require.True(t, ReasoningEffortValuesEqual("persistent", "Persistent"))
+	require.True(t, ReasoningEffortValuesEqual("x-high", "xhigh"))
+	require.False(t, ReasoningEffortValuesEqual("none", "persistent"))
+	require.False(t, ReasoningEffortValuesEqual("persistent", "high"))
 }
 
 func TestNormalizeMaxReasoningEffort(t *testing.T) {

@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
   Account,
   CreateAccountRequest,
@@ -933,6 +934,23 @@ export async function refreshOpenAIQuota(id: number): Promise<OpenAIQuotaRefresh
   return data
 }
 
+export async function refreshOpenAIReferrals(id: number): Promise<OpenAIReferralRefreshResult> {
+  const { data } = await apiClient.post<OpenAIReferralRefreshResult>(
+    `/admin/openai/accounts/${id}/referrals/refresh`
+  )
+  return data
+}
+
+export async function sendOpenAIReferralInvite(
+  id: number,
+  input: { email: string; program_id: string; confirmed: boolean }
+): Promise<OpenAIReferralSendResult> {
+  const { data } = await apiClient.post<OpenAIReferralSendResult>(
+    `/admin/openai/accounts/${id}/referrals/invite`, input, { timeout: 90_000 }
+  )
+  return data
+}
+
 /**
  * Consume one rate-limit-reset credit for an OpenAI/Codex OAuth account.
  *
@@ -1131,6 +1149,8 @@ export const accountsAPI = {
   setPrivacy,
   revertProxyFallback,
   refreshOpenAIQuota,
+  refreshOpenAIReferrals,
+  sendOpenAIReferralInvite,
   resetOpenAIQuota,
   reconcileOpenAIQuotaReset,
   createSparkShadow,

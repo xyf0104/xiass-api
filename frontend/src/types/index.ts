@@ -1424,6 +1424,7 @@ export interface Account {
       credits?: { expires_at?: string }[]
     }
     codex_credits_enabled?: boolean
+    codex_referral_snapshot?: import('./openaiReferrals').OpenAIReferralEligibility | null
     codex_credits_snapshot?: {
       credits?: {
         has_credits?: boolean

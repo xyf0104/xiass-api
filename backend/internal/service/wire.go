@@ -178,12 +178,14 @@ func ProvideOpenAIQuotaService(
 	proxyRepo ProxyRepository,
 	tokenProvider *OpenAITokenProvider,
 	privacyClientFactory PrivacyClientFactory,
+	referralClient OpenAIReferralClient,
 	openAIGatewayService *OpenAIGatewayService,
 	settings SettingRepository,
 	ledger IdempotencyRepository,
 	recoverer *RateLimitService,
 ) *OpenAIQuotaService {
 	service := NewOpenAIQuotaService(accountRepo, proxyRepo, tokenProvider, privacyClientFactory)
+	service.referralClient = referralClient
 	service.agentIdentityWS = openAIGatewayService
 	service.autoReset = &OpenAIAutoResetService{accounts: accountRepo, settings: settings, ledger: ledger, quota: service, recoverer: recoverer}
 	service.autoReset.Start()

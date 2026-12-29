@@ -130,7 +130,7 @@ func TestChatCompletionsBufferedIntervalTimeoutDoesNotUseReadFailover(t *testing
 	err := errors.New("stream data interval timeout")
 
 	got := (&OpenAIGatewayService{}).newOpenAICompatBufferedReadFailoverError(
-		c, &Account{ID: 40, Platform: PlatformOpenAI}, &http.Response{}, "", err,
+		c, &Account{ID: 40, Platform: PlatformOpenAI}, &http.Response{}, "", err, "gpt-5.6-sol",
 	)
 
 	require.ErrorIs(t, got, err)
@@ -138,7 +138,7 @@ func TestChatCompletionsBufferedIntervalTimeoutDoesNotUseReadFailover(t *testing
 	require.NotErrorAs(t, got, &failoverErr)
 }
 
-func TestAnthropicBufferedResponsesReadErrorKeepsExistingBehavior(t *testing.T) {
+func TestAnthropicBufferedResponsesReadErrorReturnsFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -160,9 +160,9 @@ func TestAnthropicBufferedResponsesReadErrorKeepsExistingBehavior(t *testing.T) 
 		time.Now(),
 	)
 
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	require.Equal(t, io.ErrUnexpectedEOF, err, "Messages 路径必须保持原始读取错误，不引入 Chat failover 包装")
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
-	require.NotErrorAs(t, err, &failoverErr)
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, OpenAIUpstreamStreamReadErrorCode, failoverErr.StreamReadErrorCode)
+	require.Empty(t, rec.Body.String())
 }

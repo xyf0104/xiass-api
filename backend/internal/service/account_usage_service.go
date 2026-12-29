@@ -646,9 +646,6 @@ func (s *AccountUsageService) getPassiveUsageForAccount(ctx context.Context, acc
 		info := &UsageInfo{Source: "passive"}
 		applyExtraToUsage(info, account.Extra, now)
 		applyOpenAIUsageUnauthorized(info, account)
-		if observedAt, ok := openAICodexSnapshotObservationAt(account, now); ok {
-			info.UpdatedAt = &observedAt
-		}
 		// Passive queries keep the aligned estimate in memory without advancing
 		// persisted sampling state or triggering an upstream probe.
 		if stats := s.addOpenAIWindowStats(ctx, account, info, now); stats != nil &&
@@ -770,7 +767,7 @@ func (s *AccountUsageService) syncActiveToPassive(ctx context.Context, accountID
 
 func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
 	now := time.Now()
-	usage := &UsageInfo{UpdatedAt: &now}
+	usage := &UsageInfo{}
 
 	if account == nil {
 		return usage, nil
@@ -839,10 +836,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 					return usage, nil
 				}
 				mergeAccountExtra(account, updates)
-				if usage.UpdatedAt == nil {
-					usage.UpdatedAt = &now
-				}
-				applyExtraToUsage(usage, account.Extra, now)
+				applyExtraToUsage(usage, account.Extra, time.Now())
 				usage.NeedsReauth, usage.ErrorCode, usage.Error = false, "", ""
 			}
 		} else {
@@ -874,10 +868,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 					return usage, nil
 				}
 				mergeAccountExtra(account, updates)
-				if usage.UpdatedAt == nil {
-					usage.UpdatedAt = &now
-				}
-				applyExtraToUsage(usage, account.Extra, now)
+				applyExtraToUsage(usage, account.Extra, time.Now())
 				usage.NeedsReauth, usage.ErrorCode, usage.Error = false, "", ""
 			} else if force {
 				return nil, fmt.Errorf("force refresh openai codex quota failed: upstream returned no quota snapshot")
@@ -1175,6 +1166,12 @@ func mergeAccountExtra(account *Account, updates map[string]any) {
 func applyExtraToUsage(usage *UsageInfo, extra map[string]any, now time.Time) {
 	if usage == nil {
 		return
+	}
+	// Both active and passive reads report when the quota was observed, not
+	// when an operator happened to open the account list.
+	usage.UpdatedAt = nil
+	if observedAt, ok := openAICodexSnapshotObservationAt(&Account{Extra: extra}, now); ok {
+		usage.UpdatedAt = &observedAt
 	}
 	// A refreshed upstream snapshot is authoritative for window presence. Clear
 	// the previous view first so an absent 5h/7d window cannot retain an old

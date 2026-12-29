@@ -1116,12 +1116,27 @@ describe('AccountUsageCell', () => {
     expect(estimate.classes()).toContain('w-full')
     expect(estimate.classes()).toContain('overflow-hidden')
     expect(estimate.classes()).toContain('whitespace-nowrap')
-    expect(wrapper.get('[data-test="stub-footer"]').findComponent({ name: 'OpenAIQuotaResetCell' }).exists()).toBe(true)
+    expect(wrapper.get('[data-test="stub-footer"]').text()).toContain('usageWindow.quotaObservationUnknown')
+    expect(usageLayout.findAllComponents({ name: 'OpenAIQuotaResetCell' })).toHaveLength(1)
     expect(wrapper.get('[data-test="stub-aside"]').find('[data-test="oauth-weekly-estimate"]').exists()).toBe(true)
     expect(estimate.text()).toContain('usage.weeklyEstimate')
     expect(estimate.text()).toContain('$2,888.89')
     expect(estimate.get('span:last-child').classes()).toContain('text-emerald-600')
     expect(estimate.get('span:last-child').classes()).toContain('dark:text-emerald-400')
+  })
+
+  it.each(['five_hour', 'seven_day'])('shows the actual %s sample timestamp, not account metadata', async (window) => {
+    const observedAt = '2026-12-17T14:43:16Z'
+    getUsage.mockResolvedValue({ updated_at: observedAt, [window]: { utilization: 45 } })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ id: window === 'five_hour' ? 9271 : 9272, platform: 'openai' }) },
+      global: { stubs: { UsageProgressBar: billingUsageProgressBarStub, OpenAIQuotaResetCell: true } }
+    })
+    await flushPromises()
+    const sample = wrapper.get('[data-test="openai-quota-observed-at"]')
+    expect(sample.get('time').attributes('datetime')).toBe(observedAt)
+    expect(sample.get('time').text()).toContain('2026')
+    wrapper.unmount()
   })
 
   it('OpenAI OAuth 只展示后端在新整数百分点冻结后的周额度', async () => {

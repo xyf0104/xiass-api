@@ -119,11 +119,17 @@ func bindRequestedReasoningEffort(c *gin.Context, body []byte, model string) {
 	if c == nil || c.Request == nil {
 		return
 	}
-	effort := service.CanonicalRequestedReasoningEffort(body, model)
-	if effort == nil {
-		return
+	effort, pending := service.InspectRequestedReasoningEffort(body, model)
+	ctx := c.Request.Context()
+	if effort != nil {
+		ctx = service.WithRequestedReasoningEffort(ctx, *effort)
 	}
-	c.Request = c.Request.WithContext(service.WithRequestedReasoningEffort(c.Request.Context(), *effort))
+	if pending {
+		ctx = service.WithPendingPersistentReasoningEffort(ctx)
+	}
+	if effort != nil || pending {
+		c.Request = c.Request.WithContext(ctx)
+	}
 }
 
 func stampOpenAIRequestedReasoningEffort(result *service.OpenAIForwardResult, c *gin.Context) {
@@ -133,7 +139,7 @@ func stampOpenAIRequestedReasoningEffort(result *service.OpenAIForwardResult, c 
 	if c == nil || c.Request == nil {
 		return
 	}
-	result.RequestedReasoningEffort = service.RequestedReasoningEffortFromContext(c.Request.Context())
+	result.RequestedReasoningEffort = service.RequestedReasoningEffortFromContextForModels(c.Request.Context(), result.UpstreamModel, result.BillingModel, result.Model)
 }
 
 func stampForwardRequestedReasoningEffort(result *service.ForwardResult, requested *string) {

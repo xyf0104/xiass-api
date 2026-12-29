@@ -19,7 +19,7 @@
         :class="[
           'grid w-full items-center text-[9px] text-gray-500 dark:text-gray-400',
           wide
-            ? 'grid-cols-2 gap-1 sm:grid-cols-[4rem_2rem_6rem_5.75rem]'
+            ? 'grid-cols-2 gap-1 sm:grid-cols-[4.5rem_2.5rem_5.625rem_5.125rem] [&>*]:whitespace-normal [&>*]:[overflow-wrap:anywhere] sm:[&>*]:px-0.5'
             : 'grid-cols-2 gap-1 sm:flex sm:w-auto sm:gap-1.5'
         ]"
         data-test="window-stats-grid"

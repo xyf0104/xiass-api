@@ -123,11 +123,10 @@
     <!-- OpenAI OAuth accounts: single source from /usage API -->
     <template v-else-if="account.platform === 'openai' && account.type === 'oauth'">
       <div
-        v-if="hasOpenAIUsageFallback"
-        class="inline-flex max-w-full"
+        class="inline-flex w-full max-w-full flex-col gap-1 sm:w-[18.5rem]"
         data-test="openai-oauth-usage-layout"
       >
-        <div class="min-w-0 space-y-1" data-test="openai-oauth-original-usage">
+        <div v-if="hasOpenAIUsageFallback" class="min-w-0 space-y-1" data-test="openai-oauth-original-usage">
           <UsageProgressBar
             v-if="openAIFiveHour"
             label="5h"
@@ -153,48 +152,8 @@
             @open-billing-details="openBillingDetails('7d', usageInfo.seven_day.resets_at, 7 * 24 * 60 * 60 * 1000)"
           >
             <template #footer>
-              <!--
-                Upstream codex /wham/usage quota query + reset. The local active-sampling
-                refresh button is rendered via the pre-actions slot so the user sees a
-                single row of related buttons instead of two stacked rows.
-              -->
-              <OpenAIQuotaResetCell
-                :account="account"
-                :spread-actions="true"
-                @account-updated="handleQuotaResetAccountUpdated"
-                @credits-updated="handleQuotaCreditsUpdated"
-                @reauth-status="handleQuotaReauthStatus"
-              >
-                <template #pre-actions="{ compact }">
-                  <button
-                    type="button"
-                    :class="[
-                      'inline-flex min-w-0 shrink items-center gap-0.5 rounded py-0.5 font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30 transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                      compact ? 'px-0.5 text-[10px]' : 'px-1.5 text-[10px]'
-                    ]"
-                    :disabled="activeQueryLoading"
-                    @click="loadActiveUsage"
-                  >
-                    <svg
-                      class="h-2.5 w-2.5"
-                      :class="{ 'animate-spin': activeQueryLoading }"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                      />
-                    </svg>
-                    {{ t('admin.accounts.usageWindow.activeQuery') }}
-                  </button>
-                </template>
-              </OpenAIQuotaResetCell>
+              <OpenAIQuotaObservedAt :value="usageInfo.updated_at" />
             </template>
-
             <template #aside>
               <div
                 class="flex h-full max-h-full w-full min-w-0 flex-row items-center justify-center gap-1 overflow-hidden whitespace-nowrap text-center text-[10px] leading-tight sm:flex-col sm:gap-0.5"
@@ -210,67 +169,42 @@
               </div>
             </template>
           </UsageProgressBar>
+          <OpenAIQuotaObservedAt v-else-if="openAIFiveHour" :value="usageInfo?.updated_at" />
+        </div>
+        <div v-else-if="loading" class="space-y-1.5">
+          <div class="flex items-center gap-1">
+            <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
+          </div>
+          <div class="flex items-center gap-1">
+            <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
+            <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
+          </div>
+        </div>
+        <div v-else class="text-xs text-gray-400">-</div>
 
-          <OpenAIQuotaResetCell
-            v-else
-            :account="account"
-            :spread-actions="true"
-            @account-updated="handleQuotaResetAccountUpdated"
-            @credits-updated="handleQuotaCreditsUpdated"
-            @reauth-status="handleQuotaReauthStatus"
-          >
-            <template #pre-actions="{ compact }">
-              <button
-                type="button"
-                :class="[
-                  'inline-flex min-w-0 shrink items-center gap-0.5 rounded py-0.5 font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30 transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                  compact ? 'px-0.5 text-[10px]' : 'px-1.5 text-[10px]'
-                ]"
-                :disabled="activeQueryLoading"
-                @click="loadActiveUsage"
-              >
-                <svg
-                  class="h-2.5 w-2.5"
-                  :class="{ 'animate-spin': activeQueryLoading }"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                  />
-                </svg>
-                {{ t('admin.accounts.usageWindow.activeQuery') }}
-              </button>
-            </template>
-          </OpenAIQuotaResetCell>
-        </div>
-      </div>
-      <div v-else-if="loading" class="space-y-1.5">
-        <div class="flex items-center gap-1">
-          <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-        </div>
-        <div class="flex items-center gap-1">
-          <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-1.5 w-8 animate-pulse rounded-full bg-gray-200 dark:bg-gray-700"></div>
-          <div class="h-3 w-[32px] animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
-        </div>
-      </div>
-      <div v-else>
-        <div class="text-xs text-gray-400">-</div>
-        <!-- Always allow on-demand upstream quota query, even before local data exists. -->
+        <!-- Keep the invite dialog mounted across usage reloads; the toolbar
+             spans the whole column, including the space below the estimate. -->
         <OpenAIQuotaResetCell
           :account="account"
-          class="mt-1"
           @account-updated="handleQuotaResetAccountUpdated"
           @credits-updated="handleQuotaCreditsUpdated"
           @reauth-status="handleQuotaReauthStatus"
-        />
+        >
+          <template #pre-actions>
+            <button
+              type="button"
+              class="inline-flex items-center gap-0.5 rounded px-0.5 py-0.5 text-[10px] font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+              :disabled="activeQueryLoading"
+              @click="loadActiveUsage"
+            >
+              <Icon name="refresh" size="xs" :class="{ 'animate-spin': activeQueryLoading }" />
+              {{ t('admin.accounts.usageWindow.activeQuery') }}
+            </button>
+          </template>
+        </OpenAIQuotaResetCell>
       </div>
     </template>
 
@@ -772,6 +706,8 @@ import {
 import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
 import { formatCompactNumber, formatRelativeTime } from '@/utils/format'
 import UsageProgressBar from './UsageProgressBar.vue'
+import Icon from '@/components/icons/Icon.vue'
+import OpenAIQuotaObservedAt from './OpenAIQuotaObservedAt.vue'
 import AccountQuotaInfo from './AccountQuotaInfo.vue'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import GrokQuotaProbeCell from './GrokQuotaProbeCell.vue'

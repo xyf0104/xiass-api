@@ -1,92 +1,48 @@
 <template>
   <div v-if="visible" class="space-y-1">
-    <!--
-      Unified action row. Parents that already render their own "local query"
-      affordance (e.g. AccountUsageCell's active-sampling refresh) pass it in
-      via the #pre-actions slot so the user sees a single row of related
-      buttons rather than two near-duplicate "查询" rows.
-
-      The 5h / 7d window bars are deliberately NOT rendered here — the local
-      active-sampling display (UsageProgressBar in AccountUsageCell) already
-      owns that real estate. This cell is purely about the rate-limit reset
-      credit: query its count, consume one if needed.
-    -->
     <div
       data-testid="openai-quota-action-row"
-      :data-action-count="actionCount"
-      :class="[
-        hasVisibleCodexCredits
-          ? 'flex w-full min-w-0 items-center justify-between gap-1 whitespace-nowrap'
-          : ['flex flex-wrap items-center', spreadActions ? 'gap-4' : 'gap-1.5']
-      ]"
+      class="flex w-full min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5"
     >
-      <slot name="pre-actions" :compact="hasVisibleCodexCredits" />
-
-      <button
-        type="button"
-        data-testid="openai-reset-credit-count"
-        :class="[
-          'inline-flex min-w-0 shrink items-center gap-0.5 rounded py-0.5 font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30',
-          hasVisibleCodexCredits ? 'px-0.5 text-[10px]' : 'px-1.5 text-[10px]'
-        ]"
-        :disabled="loading || resetting"
-        :title="countButtonTitle"
-        @click="handleQuery()"
-      >
-        <svg
-          class="h-2.5 w-2.5"
-          :class="{ 'animate-spin': loading }"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+      <div class="flex min-w-0 flex-auto flex-wrap items-center justify-around gap-x-1 whitespace-nowrap">
+        <slot name="pre-actions" />
+        <button
+          type="button"
+          data-testid="openai-reset-credit-count"
+          class="inline-flex items-center gap-0.5 rounded px-0.5 py-0.5 text-[10px] font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+          :disabled="loading || resetting"
+          :title="countButtonTitle"
+          @click="handleQuery()"
         >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-          />
-        </svg>
-        {{ t('admin.accounts.openaiQuotaReset.count') }}<span v-if="data"> {{ availableResetCount }}</span>
-      </button>
-
-      <button
-        type="button"
-        data-testid="openai-reset-credit-reset"
-        :class="[
-          'inline-flex min-w-0 shrink items-center gap-0.5 rounded py-0.5 font-medium text-orange-600 transition-colors hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-400 dark:hover:bg-orange-900/30',
-          hasVisibleCodexCredits ? 'px-0.5 text-[10px]' : 'px-1.5 text-[10px]'
-        ]"
-        :disabled="resetting || loading || !canReset"
-        :title="resetButtonTitle"
-        @click="openResetConfirm"
-      >
-        <svg
-          class="h-2.5 w-2.5"
-          :class="{ 'animate-spin': resetting }"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+          <Icon name="refresh" size="xs" :class="{ 'animate-spin': loading }" />
+          {{ t('admin.accounts.openaiQuotaReset.count') }}<span v-if="data">{{ availableResetCount }}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="openai-reset-credit-reset"
+          class="inline-flex items-center gap-0.5 rounded px-0.5 py-0.5 text-[10px] font-medium text-orange-600 transition-colors hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-400 dark:hover:bg-orange-900/30"
+          :disabled="resetting || loading || !canReset"
+          :title="resetButtonTitle"
+          @click="openResetConfirm"
         >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M20 12a8 8 0 11-2.343-5.657L20 8m0 0V4m0 4h-4"
-          />
-        </svg>
-        {{ t('admin.accounts.openaiQuotaReset.reset') }}
-      </button>
-
-      <span
-        v-if="hasVisibleCodexCredits"
-        data-testid="openai-codex-credits"
-        class="inline-flex min-w-0 shrink items-center gap-0.5 rounded px-0.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
-        :title="codexCreditsTitle"
-      >
-        <span>{{ t('admin.accounts.openaiQuotaReset.codexCredits') }}</span>
-        <span class="max-w-[3.25rem] truncate tabular-nums">{{ codexCreditsDisplay }}</span>
-      </span>
+          <Icon name="refresh" size="xs" :class="{ 'animate-spin': resetting }" />
+          {{ t('admin.accounts.openaiQuotaReset.reset') }}
+        </button>
+      </div>
+      <div class="flex min-w-0 flex-auto flex-wrap items-center justify-around gap-x-1 whitespace-nowrap">
+        <button
+          type="button"
+          data-testid="openai-codex-credits"
+          class="inline-flex items-center gap-0.5 rounded px-0.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
+          :title="codexCreditsTitle"
+          :disabled="loading || resetting"
+          @click="handleQuery()"
+        >
+          {{ t('admin.accounts.openaiQuotaReset.codexCredits') }}
+          <span class="tabular-nums">{{ codexCreditsDisplay }}</span>
+        </button>
+        <OpenAIReferralCell :account="account" />
+      </div>
     </div>
 
     <div v-if="primaryResetCreditExpiry" class="space-y-1">
@@ -174,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, useSlots } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Account } from '@/types'
 import {
@@ -187,12 +143,13 @@ import {
 } from '@/api/admin/accounts'
 import { buildOpenAICredentialGenerationKey } from '@/utils/accountUsageRefresh'
 import { isOpenAIQuotaReauthError } from '@/utils/openAIQuotaReauth'
-import { formatCompactNumber } from '@/utils/format'
+import { formatCompactNumber, formatDateTime } from '@/utils/format'
+import Icon from '@/components/icons/Icon.vue'
+import OpenAIReferralCell from './OpenAIReferralCell.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 
 const props = defineProps<{
   account: Account
-  spreadActions?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -205,7 +162,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const slots = useSlots()
 
 // Visible only for OpenAI OAuth accounts.
 const visible = computed(() => props.account.platform === 'openai' && props.account.type === 'oauth')
@@ -285,54 +241,40 @@ data.value = cachedData.value
 const isShadow = computed(() => props.account.parent_account_id != null)
 
 const availableResetCount = computed(() => data.value?.rate_limit_reset_credits?.available_count ?? 0)
-const cachedCodexCredits = computed<OpenAICredits | null>(() => {
-  const credits = props.account.extra?.codex_credits_snapshot?.credits
-  if (!credits || typeof credits !== 'object' || Array.isArray(credits)) return null
+const normalizeCredits = (credits?: Partial<OpenAICredits> | null): OpenAICredits | null => {
+  if (typeof credits?.has_credits !== 'boolean' || typeof credits.unlimited !== 'boolean') return null
   return {
-    has_credits: credits.has_credits === true,
-    unlimited: credits.unlimited === true,
+    has_credits: credits.has_credits,
+    unlimited: credits.unlimited,
     balance: typeof credits.balance === 'string' ? credits.balance : null
   }
-})
-const codexCredits = computed(() =>
-  liveCodexCredits.value === undefined ? cachedCodexCredits.value : liveCodexCredits.value
+}
+const codexCredits = computed(() => liveCodexCredits.value === undefined
+  ? normalizeCredits(props.account.extra?.codex_credits_snapshot?.credits)
+  : liveCodexCredits.value
 )
-const hasVisibleCodexCredits = computed(() => {
+const codexCreditsBalance = computed(() => {
   const credits = codexCredits.value
-  return credits?.unlimited === true || credits?.has_credits === true
-})
-const actionCount = computed(() =>
-  (slots['pre-actions'] ? 1 : 0) + 2 + (hasVisibleCodexCredits.value ? 1 : 0)
-)
-const rawCodexCreditsBalance = computed(() => codexCredits.value?.balance?.trim() ?? '')
-const parsedCodexCreditsBalance = computed(() => {
-  const value = rawCodexCreditsBalance.value
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-})
-const codexCreditsDisplay = computed(() => {
-  if (codexCredits.value?.unlimited === true) {
-    return t('admin.accounts.openaiQuotaReset.codexCreditsUnlimited')
-  }
-  if (parsedCodexCreditsBalance.value != null) {
-    // Keep ordinary provider balances verbatim (for example 500.2000 and
-    // 62499.75). Only unusually long values are compacted to keep the four
-    // actions on one line; the title still exposes the full raw value.
-    if (rawCodexCreditsBalance.value.length <= 12) return rawCodexCreditsBalance.value
-    return formatCompactNumber(parsedCodexCreditsBalance.value)
+  if (!credits) return '—'
+  if (credits.unlimited) return t('admin.accounts.openaiQuotaReset.codexCreditsUnlimited')
+  if (!credits.has_credits) return '0'
+  const raw = credits.balance?.trim()
+  if (raw && /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) && Number.isFinite(Number(raw))) {
+    return raw
   }
   return t('admin.accounts.openaiQuotaReset.codexCreditsAvailable')
 })
+const codexCreditsDisplay = computed(() => {
+  const value = codexCreditsBalance.value
+  return value.length > 12 && Number.isFinite(Number(value)) ? formatCompactNumber(Number(value)) : value
+})
 const codexCreditsTitle = computed(() => {
   const description = t('admin.accounts.openaiQuotaReset.codexCreditsTooltip')
-  if (codexCredits.value?.unlimited === true) {
-    return `${description} ${t('admin.accounts.openaiQuotaReset.codexCreditsUnlimited')}`
-  }
-  if (parsedCodexCreditsBalance.value != null) {
-    return `${description} ${rawCodexCreditsBalance.value}`
-  }
-  return `${description} ${t('admin.accounts.openaiQuotaReset.codexCreditsAvailable')}`
+  const at = liveCodexCredits.value === undefined
+    ? props.account.extra?.codex_credits_snapshot?.fetched_at
+    : data.value?.fetched_at
+  const checked = at ? t('admin.accounts.openaiQuotaReset.pointsUpdatedAt', { time: formatDateTime(new Date(at * 1000)) }) : ''
+  return [`${description} ${codexCreditsBalance.value}`, checked].filter(Boolean).join('\n')
 })
 // Prefer the live payload and fall back to the persisted snapshot only when the
 // live state is unknown, so the count and the expirations never come from two
@@ -443,14 +385,8 @@ const applyCodexCreditsFromUsage = (
   usage: OpenAIQuotaUsage | null | undefined,
   persisted: boolean
 ) => {
-  if (!usage || !Object.prototype.hasOwnProperty.call(usage, 'credits')) return
-  const credits = usage.credits
-    ? {
-        has_credits: usage.credits.has_credits === true,
-        unlimited: usage.credits.unlimited === true,
-        balance: typeof usage.credits.balance === 'string' ? usage.credits.balance : null
-      }
-    : null
+  if (!usage) return
+  const credits = normalizeCredits(usage.credits)
   liveCodexCredits.value = credits
   if (!persisted) return
   emit('credits-updated', {

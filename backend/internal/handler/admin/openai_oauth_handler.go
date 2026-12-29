@@ -26,6 +26,7 @@ type OpenAIOAuthHandler struct {
 	adminService             service.AdminService
 	secretEncryptor          service.SecretEncryptor
 	quotaService             openAIQuotaService
+	referralService          openAIReferralService
 	rateLimitService         openAIAccountStateRecoverer
 	settingRepo              service.SettingRepository
 	teamMailboxStore         *openAITeamMailboxStore
@@ -155,6 +156,7 @@ func NewOpenAIOAuthHandler(
 	// `== nil` capability guards below and panic instead of returning 400.
 	if quotaService != nil {
 		h.quotaService = quotaService
+		h.referralService = quotaService
 	}
 	if rateLimitService != nil {
 		h.rateLimitService = rateLimitService

@@ -12,6 +12,7 @@ var ErrOpenAIWeeklyStateInvalidInput = errors.New("invalid OpenAI weekly state C
 // These fields are produced by quota observations, never by account form saves.
 func IsOpenAIQuotaRuntimeExtraKey(key string) bool {
 	return key == "codex_usage_updated_at" ||
+		key == openAIReferralSnapshotKey ||
 		strings.HasPrefix(key, "codex_primary_") ||
 		strings.HasPrefix(key, "codex_secondary_") ||
 		strings.HasPrefix(key, "codex_5h_") ||

@@ -309,7 +309,7 @@ describe('UsageProgressBar', () => {
     expect(layout.classes()).toContain('sm:grid-cols-[auto_5rem]')
     const stats = wrapper.get('[data-test="window-stats-grid"]')
     expect(stats.classes()).toContain('grid-cols-2')
-    expect(stats.classes()).toContain('sm:grid-cols-[4rem_2rem_6rem_5.75rem]')
+    expect(stats.classes()).toContain('sm:grid-cols-[4.5rem_2.5rem_5.625rem_5.125rem]')
     expect(wrapper.get('[data-test="usage-progress-row"]').classes()).toContain('gap-1')
     expect(wrapper.get('[data-test="usage-progress-row"]').classes()).toContain('sm:row-start-2')
     expect(wrapper.get('[data-test="usage-window-footer"]').classes()).toContain('sm:row-start-3')
